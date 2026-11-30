@@ -2185,13 +2185,15 @@ button.activity-line:hover:not(:disabled)::after {
     background-position: 170% 0;
   }
 }
-.tab-kind.running {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 7px;
-  color: var(--cyan);
-  border-color: var(--cyan);
-  box-shadow: 0 0 6px rgb(45 226 255 / 0.35);
+/* 运行中：类型标签换成一个不带框的小信号条 */
+.spinner.tab-spinner {
+  margin: 0 8px 0 6px;
+}
+/* 正在拖动的标签 */
+.tab.dragging {
+  opacity: 0.75;
+  cursor: grabbing;
+  background: rgb(45 226 255 / 0.12);
 }
 .tab-title {
   max-width: 180px;
@@ -3498,39 +3500,266 @@ button.update-check-btn.fail {
   60% { opacity: 0.7; }
   75%, 100% { opacity: 1; transform: none; }
 }
+/* ---------- 新版本弹窗：深色切角面板 + 扫描线 + 霓虹版本号 ---------- */
 .dialog.update-dialog {
-  width: min(560px, calc(100vw - 32px));
+  width: min(580px, calc(100vw - 32px));
+  padding: 18px 22px 18px;
+  background:
+    radial-gradient(120% 60% at 100% 0%, rgb(255 61 154 / 0.12), transparent 60%),
+    radial-gradient(90% 50% at 0% 100%, rgb(45 226 255 / 0.08), transparent 60%),
+    linear-gradient(rgb(45 226 255 / 0.035) 1px, transparent 1px) 0 0 / 100% 22px,
+    var(--deck);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 61 154 / 0.45),
+    inset 0 0 40px rgb(255 61 154 / 0.06);
 }
-.update-notes {
-  margin: 0 0 10px;
-  padding: 10px 12px;
-  max-height: 40vh;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
+/* 顶边亮线换成品红 → 青的渐变，更长 */
+.dialog.update-dialog::before {
+  width: 180px;
+  background: linear-gradient(90deg, var(--magenta), var(--cyan));
+  box-shadow: 0 0 12px var(--magenta);
+}
+/* 右下切角旁一道青色短线 */
+.dialog.update-dialog::after {
+  content: "";
+  position: absolute;
+  right: calc(var(--cut) + 4px);
+  bottom: 0;
+  width: 64px;
+  height: 2px;
+  background: var(--cyan);
+  box-shadow: 0 0 10px var(--cyan);
+}
+/* 一道很淡的扫描光从上往下走 */
+.upd-scan {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgb(45 226 255 / 0.06) 50%, transparent) 0 -120px / 100% 120px no-repeat;
+  animation: upd-scan 5s linear infinite;
+}
+@keyframes upd-scan {
+  to {
+    background-position: 0 calc(100% + 120px);
+  }
+}
+.upd-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+}
+.upd-tag {
+  padding: 1px 8px;
+  color: var(--void);
+  font-weight: 700;
+  background: var(--magenta);
+  box-shadow: var(--glow-magenta);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+.upd-blink {
+  animation: cursor-blink 1s steps(1) infinite;
+}
+.upd-meta {
+  color: var(--dim);
+}
+.dialog h3.upd-title {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 0 0 16px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.upd-from {
+  font-size: 15px;
+  color: var(--dim);
+  text-decoration: line-through rgb(138 132 184 / 0.6);
+}
+.upd-arrow {
   font-size: 13px;
-  line-height: 1.6;
+  color: var(--magenta);
+  letter-spacing: -0.2em;
+  text-shadow: 0 0 8px var(--magenta);
+}
+/* 新版本号：青色霓虹，隔几秒红青错位闪一下 */
+.upd-to {
+  position: relative;
+  font-size: 30px;
+  line-height: 1;
+  color: #fff;
+  text-shadow:
+    0 0 6px var(--cyan),
+    0 0 18px rgb(45 226 255 / 0.6);
+}
+.upd-to::before,
+.upd-to::after {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.upd-to::before {
+  color: var(--magenta);
+  animation: upd-glitch-a 4s steps(1) infinite;
+}
+.upd-to::after {
+  color: var(--cyan);
+  animation: upd-glitch-b 4s steps(1) infinite;
+}
+@keyframes upd-glitch-a {
+  0%, 91%, 100% { opacity: 0; transform: none; }
+  92% { opacity: 0.8; transform: translate(-3px, 1px); clip-path: inset(10% 0 55% 0); }
+  95% { opacity: 0.8; transform: translate(2px, -1px); clip-path: inset(60% 0 8% 0); }
+}
+@keyframes upd-glitch-b {
+  0%, 92%, 100% { opacity: 0; transform: none; }
+  93% { opacity: 0.8; transform: translate(3px, 0); clip-path: inset(40% 0 30% 0); }
+  96% { opacity: 0.8; transform: translate(-2px, 1px); clip-path: inset(5% 0 70% 0); }
+}
+.upd-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  color: var(--cyan);
+}
+.upd-rule {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgb(45 226 255 / 0.5), transparent);
+}
+.upd-count {
+  color: var(--dim);
+}
+.upd-notes {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 4px 0;
+  max-height: 42vh;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.65;
   color: var(--ink);
-  background: var(--void);
-  border-left: 2px solid var(--magenta);
+}
+.upd-notes > li {
+  animation: upd-in 0.35s ease-out both;
+  animation-delay: calc(var(--i, 0) * 45ms + 120ms);
+}
+@keyframes upd-in {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+}
+.upd-item {
+  display: flex;
+  gap: 12px;
+  padding: 7px 10px;
+  border-left: 2px solid transparent;
+  transition: background 0.15s, border-color 0.15s;
+}
+.upd-item + .upd-item {
+  border-top: 1px dashed rgb(70 62 122 / 0.6);
+}
+.upd-item:hover {
+  background: rgb(45 226 255 / 0.05);
+  border-left-color: var(--cyan);
+}
+.upd-idx {
+  flex-shrink: 0;
+  min-width: 22px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--magenta);
+  text-shadow: 0 0 6px rgb(255 61 154 / 0.5);
+}
+.upd-notes code {
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--cyan);
+  background: rgb(45 226 255 / 0.08);
+}
+.upd-sub {
+  margin: 10px 0 2px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--amber);
+}
+.upd-sub::before {
+  content: "# ";
+  color: var(--dim);
+}
+.upd-text {
+  padding: 4px 10px;
+  color: var(--dim);
+}
+.upd-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dim);
+  background: rgb(255 193 77 / 0.05);
+  border-left: 2px solid var(--amber);
+}
+.upd-warn-tag {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  color: var(--void);
+  background: var(--amber);
 }
 .update-progress {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
 }
+.upd-progress-head {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--cyan);
+}
+.upd-pct {
+  font-weight: 700;
+  text-shadow: 0 0 8px var(--cyan);
+}
+/* 进度条：分段信号格 */
 .update-bar {
   position: relative;
-  height: 6px;
+  height: 10px;
+  padding: 2px;
   overflow: hidden;
   background: var(--void);
-  border: 1px solid rgb(45 226 255 / 0.3);
+  border: 1px solid rgb(45 226 255 / 0.35);
 }
 .update-bar-fill {
   height: 100%;
-  background: var(--cyan);
-  box-shadow: 0 0 8px rgb(45 226 255 / 0.7);
+  background: repeating-linear-gradient(90deg, var(--cyan) 0 6px, transparent 6px 8px);
+  filter: drop-shadow(0 0 4px var(--cyan));
   transition: width 0.2s;
 }
 .update-bar-fill.indeterminate {

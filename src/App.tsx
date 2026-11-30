@@ -229,6 +229,49 @@ export default function App() {
     }
   };
 
+  /** 拖动标签排序：按下后横移超过 5px 才算拖动，松开时若拖过就吞掉这次点击 */
+  const drag = useRef<{ key: string; x: number; moved: boolean } | null>(null);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const dragMove = (e: PointerEvent) => {
+    const d = drag.current;
+    const strip = tabStrip.current;
+    if (!d || !strip) return;
+    if (!d.moved) {
+      if (Math.abs(e.clientX - d.x) < 5) return;
+      d.moved = true;
+      setDragKey(d.key);
+    }
+    // 拖到边上自动滚动
+    const box = strip.getBoundingClientRect();
+    if (e.clientX < box.left + 24) strip.scrollLeft -= 12;
+    else if (e.clientX > box.right - 24) strip.scrollLeft += 12;
+    // 新位置 = 中点在指针左边的其他标签个数
+    const mids = new Map<string, number>();
+    strip.querySelectorAll<HTMLElement>(".tab[data-key]").forEach((el) => {
+      const r = el.getBoundingClientRect();
+      mids.set(el.dataset.key!, r.left + r.width / 2);
+    });
+    setTabs((ts) => {
+      const from = ts.findIndex((t) => t.key === d.key);
+      const others = ts.filter((t) => t.key !== d.key);
+      const to = others.filter((t) => (mids.get(t.key) ?? 0) < e.clientX).length;
+      if (from < 0 || to === from) return ts;
+      others.splice(to, 0, ts[from]);
+      return others;
+    });
+  };
+  const dragEnd = () => {
+    if (drag.current?.moved) setDragKey(null);
+    else drag.current = null;
+  };
+  // 窗格按打开顺序挂载、不随标签排序移动：DOM 节点被挪动会丢滚动位置、终端要重绘
+  const bodyOrder = useRef<string[]>([]);
+  bodyOrder.current = [
+    ...bodyOrder.current.filter((k) => tabs.some((t) => t.key === k)),
+    ...tabs.filter((t) => !bodyOrder.current.includes(t.key)).map((t) => t.key),
+  ];
+  const bodies = bodyOrder.current.map((k) => tabs.find((t) => t.key === k)!);
+
   const closeTab = (key: string) => {
     setTabs((t) => {
       const rest = t.filter((x) => x.key !== key);
@@ -589,9 +632,28 @@ export default function App() {
               {tabs.map((t) => (
                 <div
                   key={t.key}
-                  className={`tab ${t.key === activeKey ? "active" : ""} ${t.panes.some((p) => runningPanes.has(p.key)) ? "running" : ""}`}
-                  title={`${t.host.name}${t.title ? ` ▸ ${t.title}` : ""}${t.panes.some((p) => runningPanes.has(p.key)) ? "\nClaude 正在回答" : ""}\n中键点击关闭`}
-                  onClick={() => activate(t.key)}
+                  data-key={t.key}
+                  className={`tab ${t.key === activeKey ? "active" : ""} ${t.panes.some((p) => runningPanes.has(p.key)) ? "running" : ""} ${dragKey === t.key ? "dragging" : ""}`}
+                  title={`${t.host.name}${t.title ? ` ▸ ${t.title}` : ""}${t.panes.some((p) => runningPanes.has(p.key)) ? "\nClaude 正在回答" : ""}\n拖动可调整顺序，中键点击关闭`}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+                    drag.current = { key: t.key, x: e.clientX, moved: false };
+                    // 挂在 window 上而不是 setPointerCapture：排序时 React 会挪动标签节点，挪动会让捕获失效
+                    const end = () => {
+                      window.removeEventListener("pointermove", dragMove);
+                      window.removeEventListener("pointerup", end);
+                      window.removeEventListener("pointercancel", end);
+                      dragEnd();
+                    };
+                    window.addEventListener("pointermove", dragMove);
+                    window.addEventListener("pointerup", end);
+                    window.addEventListener("pointercancel", end);
+                  }}
+                  onClick={() => {
+                    const dragged = drag.current?.moved;
+                    drag.current = null;
+                    if (!dragged) activate(t.key);
+                  }}
                   // 中键关闭（和浏览器一致）；mousedown 拦掉中键自动滚动
                   onMouseDown={(e) => e.button === 1 && e.preventDefault()}
                   onAuxClick={(e) => e.button === 1 && closeTab(t.key)}
@@ -599,9 +661,7 @@ export default function App() {
                 >
                   {t.attention && <span className="tab-dot" />}
                   {t.panes.some((p) => runningPanes.has(p.key)) ? (
-                    <span className="tab-kind running">
-                      <span className="spinner" />
-                    </span>
+                    <span className="spinner tab-spinner" />
                   ) : (
                     <span className="tab-kind">{t.panes[0].kind === "chat" ? "对话" : "终端"}</span>
                   )}
@@ -630,7 +690,7 @@ export default function App() {
                   <PopupMenu anchor={newTabBtn} onClose={() => setShowNewTab(false)}>
                     <div className="new-tab-menu">
                     {hosts.map((h) => (
-                      <div key={h.id} className="menu-item new-tab-row">
+                      <div key={h.id} className="menu-item new-tab-row" onMouseEnter={() => api.hostPreconnect(h.id)}>
                         <span className="grow">{h.name}</span>
                         {h.claude && (
                           <button className="primary" onClick={() => openTab(h, undefined, "chat")}>
@@ -706,7 +766,7 @@ export default function App() {
             )}
           </nav>
           <div className="panes">
-            {tabs.map((t) => (
+            {bodies.map((t) => (
               <div
                 key={t.key}
                 className={`tab-body ${t.dir}`}

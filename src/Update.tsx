@@ -88,6 +88,30 @@ export function useUpdater(): Updater {
 
 const mb = (n: number) => (n / 1048576).toFixed(1);
 
+type NoteLine = { kind: "item" | "head" | "text"; text: string };
+
+/** 发版说明（标签说明）拆成行：首行是版本号去掉；「- 」开头是条目，「#」开头是小标题，其余是普通段落 */
+function parseNotes(notes: string, version: string): NoteLine[] {
+  const lines = notes
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines[0]?.replace(/^#+\s*/, "") === `v${version}`) lines.shift();
+  return lines.map((l) => {
+    const text = (s: string) => s.replace(/\*\*(.+?)\*\*/g, "$1");
+    const item = /^[-*•]\s+(.*)$/.exec(l);
+    if (item) return { kind: "item", text: text(item[1]) };
+    const head = /^#+\s+(.*)$/.exec(l);
+    if (head) return { kind: "head", text: text(head[1]) };
+    return { kind: "text", text: text(l) };
+  });
+}
+
+/** 行内 `代码` 单独上色 */
+function inline(text: string) {
+  return text.split(/(`[^`]+`)/).map((p, i) => (p.length > 2 && p.startsWith("`") && p.endsWith("`") ? <code key={i}>{p.slice(1, -1)}</code> : p));
+}
+
 /** 新版本详情：版本号、更新说明、下载进度；安装会重启应用 */
 export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; openTabs: number; onClose: () => void }) {
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
@@ -107,36 +131,72 @@ export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; op
   };
 
   const pct = progress?.total ? Math.min(100, (progress.downloaded / progress.total) * 100) : null;
+  const notes = parseNotes(info.notes, info.version);
+  const items = notes.filter((n) => n.kind === "item").length;
+  let no = 0;
 
   return (
     <div className="terminal-overlay modal-overlay" onKeyDown={(e) => e.key === "Escape" && !installing && onClose()}>
-      <div className="dialog modal host-form update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title">
-        <h3 id="update-title">
-          <span className="modal-mark">↑</span>
-          发现新版本 v{info.version}
+      <div className="dialog modal update-dialog" role="dialog" aria-modal="true" aria-labelledby="update-title">
+        <div className="upd-scan" aria-hidden />
+        <div className="upd-top">
+          <span className="upd-tag">
+            <span className="upd-blink">●</span> NEW BUILD
+          </span>
+          <span className="upd-meta">{info.date ? `RELEASED ${info.date}` : "RELEASE"}</span>
+        </div>
+        <h3 id="update-title" className="upd-title">
+          <span className="upd-from">v{info.current}</span>
+          <span className="upd-arrow" aria-label="升级到">
+            ▸▸
+          </span>
+          <span className="upd-to" data-text={`v${info.version}`}>
+            v{info.version}
+          </span>
         </h3>
-        <p className="muted small">
-          当前 v{info.current}
-          {info.date && ` · 发布于 ${info.date}`}
-        </p>
-        <div className="update-notes">{info.notes.trim() || "这个版本没有写更新说明。"}</div>
+        <div className="upd-label">
+          <span>// 更新内容</span>
+          <span className="upd-rule" />
+          {items > 0 && <span className="upd-count">{items} 项</span>}
+        </div>
+        <ol className="upd-notes">
+          {notes.length === 0 && <li className="upd-text muted">这个版本没有写更新说明。</li>}
+          {notes.map((n, i) =>
+            n.kind === "item" ? (
+              <li key={i} className="upd-item" style={{ "--i": i } as React.CSSProperties}>
+                <span className="upd-idx">{String(++no).padStart(2, "0")}</span>
+                <span>{inline(n.text)}</span>
+              </li>
+            ) : (
+              <li key={i} className={n.kind === "head" ? "upd-sub" : "upd-text"} style={{ "--i": i } as React.CSSProperties}>
+                {inline(n.text)}
+              </li>
+            ),
+          )}
+        </ol>
         {installing ? (
           <div className="update-progress">
+            <div className="upd-progress-head">
+              <span>
+                {pct !== null && pct >= 100
+                  ? "下载完成，正在安装，应用即将重启…"
+                  : progress
+                    ? `下载中 ${mb(progress.downloaded)}${progress.total ? ` / ${mb(progress.total)}` : ""} MB`
+                    : "正在连接…"}
+              </span>
+              {pct !== null && <span className="upd-pct">{pct.toFixed(0).padStart(3, "0")}%</span>}
+            </div>
             <div className="update-bar">
               <div className={`update-bar-fill ${pct === null ? "indeterminate" : ""}`} style={pct === null ? undefined : { width: `${pct}%` }} />
             </div>
-            <span className="muted small">
-              {pct !== null && pct >= 100
-                ? "下载完成，正在安装，应用即将重启…"
-                : progress
-                  ? `已下载 ${mb(progress.downloaded)}${progress.total ? ` / ${mb(progress.total)}` : ""} MB`
-                  : "正在连接…"}
-            </span>
           </div>
         ) : (
-          <p className="muted small">
-            安装时应用会重启
-            {openTabs > 0 ? `，工作区里打开的 ${openTabs} 个标签会断开（接在 tmux 里的终端会话留在云端，重启后可以接回）` : ""}。
+          <p className="upd-warn">
+            <span className="upd-warn-tag">!</span>
+            <span>
+              安装时应用会重启
+              {openTabs > 0 ? `，工作区里打开的 ${openTabs} 个标签会断开（接在 tmux 里的终端会话留在云端，重启后可以接回）` : ""}。
+            </span>
           </p>
         )}
         {error && (

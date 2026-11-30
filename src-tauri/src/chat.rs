@@ -290,7 +290,9 @@ fn user_text(content: &Value) -> String {
 const HISTORY_KEEP_CHARS: usize = 20_000;
 
 /// 第一次读（或缓存对不上）时只取会话文件最后这么多字节，足够显示近期上下文
-const HISTORY_TAIL: u64 = 3_000_000;
+pub const HISTORY_TAIL: u64 = 3_000_000;
+/// 没缓存时先取这么多尽快显示，完整的随后补上
+pub const HISTORY_QUICK_TAIL: u64 = 1_000_000;
 
 /// 本机缓存的一个会话：已读到云端文件的哪个字节（总在行尾），以及该位置之前 4KB 的 sha256（云端算的），
 /// 下次据此确认文件前面没变、只增量拉新增的部分。会话文件只追加（继续聊、改标题、压缩都是追加新行）
@@ -328,10 +330,10 @@ fn write_cache(path: &Path, c: &Cached) -> Result<()> {
 
 /// 读取某个会话的历史，返回瘦身后的用户/Claude 消息行。cache 为本机缓存文件：
 /// - 缓存对得上（文件没变小、读到位置前 4KB 的哈希一致）就只拉新增部分，老会话等于直接读本地；
-/// - 否则（没缓存、文件被重建）取最后 3MB 重来。
+/// - 否则（没缓存、文件被重建）取最后 tail 字节重来。
 /// 云端只交到最后一个完整行为止（正在写的半行留到下次），先滤掉界面用不上的大块内部记录再 gzip 传输。
 /// 输出第一行是「模式 读到的位置 该位置的校验」，后面是 gzip 数据
-pub async fn history(conn: &Arc<Conn>, file: &str, cache: Option<&Path>) -> Result<Vec<Value>> {
+pub async fn history(conn: &Arc<Conn>, file: &str, cache: Option<&Path>, tail: u64) -> Result<Vec<Value>> {
     ensure!(!file.contains("..") && file.ends_with(".jsonl"), "非法的会话文件");
     let cached = cache.and_then(read_cache).filter(|c| c.check.len() == 64 && c.check.chars().all(|ch| ch.is_ascii_hexdigit()));
     let (off, check) = cached.as_ref().map_or((0, String::new()), |c| (c.offset, c.check.clone()));
@@ -357,7 +359,7 @@ tail -c +$(( start + 1 )) -- "$f" | head -c $(( end - start )) \
     .replace("__FILE__", &shell_quote(file))
     .replace("__OFF__", &off.to_string())
     .replace("__CHECK__", &check)
-    .replace("__TAIL__", &HISTORY_TAIL.to_string());
+    .replace("__TAIL__", &tail.to_string());
     let out = conn.exec(&format!("bash -c {}", shell_quote(&script)), None).await?;
     ensure!(out.code == 0, "读取会话失败：{}", String::from_utf8_lossy(&out.stderr).trim());
     let nl = out.stdout.iter().position(|&b| b == b'\n').context("读取会话失败：云端输出格式不对")?;

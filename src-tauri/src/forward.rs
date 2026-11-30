@@ -12,7 +12,7 @@ use tokio::sync::Notify;
 
 use crate::AppState;
 use crate::hosts::Host;
-use crate::ssh::{self, Conn, Credentials, ForwardState, NeedPrompt, NeedSecret, UnknownHostKey};
+use crate::ssh::{self, Conn, Credentials, Forward, ForwardState, NeedPrompt, NeedSecret, UnknownHostKey};
 
 /// 检查连接还在不在、该不该停的间隔
 const TICK: Duration = Duration::from_secs(3);
@@ -145,6 +145,21 @@ async fn reclaim(conn: &Arc<Conn>, port: u16) -> bool {
     }
 }
 
+/// 申请一个云端端口；被本机以前留下的旧会话占着就结束它再申请，不干等服务器回收
+async fn bind(conn: &Arc<Conn>, f: &Forward) -> anyhow::Result<()> {
+    let mut r = conn.forward(f).await;
+    if r.is_err() && reclaim(conn, f.remote_port).await {
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            r = conn.forward(f).await;
+            if r.is_ok() {
+                break;
+            }
+        }
+    }
+    r
+}
+
 fn ptr(c: &Arc<Conn>) -> usize {
     Arc::as_ptr(c) as usize
 }
@@ -222,26 +237,20 @@ async fn run(app: AppHandle, host_id: String, stop: Arc<Notify>, status: Arc<Mut
         let mut next_bind = Instant::now();
         let stopped = loop {
             if Instant::now() >= next_bind && states.iter().any(|s| s.error.is_some()) {
+                // 各端口同时申请：每条要一个来回，跨境链路上逐条排队，工具多时要好几秒
+                let mut jobs = tokio::task::JoinSet::new();
+                for (i, f) in list.iter().enumerate().filter(|(i, _)| states[*i].error.is_some()) {
+                    let (conn, f) = (conn.clone(), f.clone());
+                    jobs.spawn(async move { (i, bind(&conn, &f).await) });
+                }
                 let mut bound = vec![];
-                for (f, s) in list.iter().zip(&mut states) {
-                    if s.error.is_none() {
-                        continue;
-                    }
-                    let mut r = conn.forward(f).await;
-                    // 被本机以前留下的旧会话占着：结束它再申请一次，不干等服务器回收
-                    if r.is_err() && reclaim(&conn, f.remote_port).await {
-                        for _ in 0..5 {
-                            tokio::time::sleep(Duration::from_millis(400)).await;
-                            r = conn.forward(f).await;
-                            if r.is_ok() {
-                                break;
-                            }
-                        }
-                    }
+                while let Some(done) = jobs.join_next().await {
+                    let Ok((i, r)) = done else { continue };
+                    let f = &list[i];
                     if r.is_ok() {
                         bound.push(f.remote_port);
                     }
-                    s.error = r.err().map(|e| {
+                    states[i].error = r.err().map(|e| {
                         format!(
                             "云端端口 {} 申请失败：{e:#}。可能被占用（另一台电脑连着这台主机用了同一端口，或服务器上别的程序在用，可在「MCP 工具箱 → 这台电脑」里换端口），或服务器禁止转发。每 {} 秒自动重试",
                             f.remote_port,

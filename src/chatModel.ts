@@ -196,7 +196,16 @@ function addAssistant(items: Item[], messageId: string, blocks: Block[]): Item[]
 function addUser(s: ChatState, content: any, at?: number, compactSummary?: boolean): ChatState {
   // CLI 塞进对话的本地记录：压缩摘要不显示（压缩点另有提示），本地命令的回显丢掉、输出转成系统提示
   const text = typeof content === "string" ? content : content?.length === 1 && content[0].type === "text" ? String(content[0].text) : null;
-  if (compactSummary || text?.startsWith("This session is being continued from a previous conversation")) return s;
+  // 摘要/注入的记忆在不同 CLI 版本里可能是字符串、单块或多块：只看第一个文本块的开头
+  // （带 tool_result 的不算，免得把工具结果一起丢了）
+  const first = (
+    typeof content === "string"
+      ? content
+      : Array.isArray(content) && !content.some((b: any) => b?.type === "tool_result")
+        ? String(content.find((b: any) => b?.type === "text")?.text ?? "")
+        : ""
+  ).trimStart();
+  if (compactSummary || /^(This session is being continued from a previous conversation|<system-reminder>)/.test(first)) return s;
   if (text !== null) {
     const t = text.trim();
     const out = /^<local-command-(stdout|stderr)>([\s\S]*)<\/local-command-\1>$/.exec(t);

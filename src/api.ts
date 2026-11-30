@@ -303,6 +303,8 @@ export interface UpdateProgress {
   total: number | null;
 }
 
+const preconnectAt = new Map<string, number>();
+
 export const api = {
   hostsList: () => invoke<Host[]>("hosts_list"),
   /** secret: undefined 不改；"" 删除；其他写入系统凭据管理器 */
@@ -319,6 +321,13 @@ export const api = {
   sshPromptAnswer: (id: string, answers: string[] | null) => invoke<void>("ssh_prompt_answer", { id, answers }),
   /** 检查云主机环境：claude 是否安装、是否登录、有没有 tmux；没连接会自动连上 */
   hostCheck: (hostId: string) => invoke<HostCheck>("host_check", { hostId }),
+  /** 预连：能免交互登录就先把连接建好，打开终端/对话时直接复用；同一台主机 30 秒内只发一次 */
+  hostPreconnect: (hostId: string) => {
+    const now = Date.now();
+    if (now - (preconnectAt.get(hostId) ?? 0) < 30_000) return;
+    preconnectAt.set(hostId, now);
+    invoke<void>("host_preconnect", { hostId }).catch(() => {});
+  },
   /** 检查新版本；proxy 为空走系统代理；没有新版本返回 null */
   updateCheck: (proxy: string) => invoke<UpdateInfo | null>("update_check", { proxy }),
   /** 下载并安装刚检查到的版本，完成后应用重启 */
@@ -372,7 +381,8 @@ export const api = {
   hostTimezone: (hostId: string) => invoke<{ iana: string | null; offsetMin: number }>("host_timezone", { hostId }),
   /** 云端 Claude 最近用过的工作目录（新的在前） */
   chatDirs: (hostId: string) => invoke<string[]>("chat_dirs", { hostId }),
-  chatHistory: (hostId: string, file: string) => invoke<Record<string, any>[]>("chat_history", { hostId, file }),
+  /** quick：没缓存时先显示用，只取最后 1MB、不写缓存 */
+  chatHistory: (hostId: string, file: string, quick = false) => invoke<Record<string, any>[]>("chat_history", { hostId, file, quick }),
   chatHistoryCached: (hostId: string, file: string) => invoke<Record<string, any>[] | null>("chat_history_cached", { hostId, file }),
   chatCacheInfo: () => invoke<ChatCacheInfo>("chat_cache_info"),
   chatCacheSetDir: (dir: string | null) => invoke<ChatCacheInfo>("chat_cache_set_dir", { dir }),

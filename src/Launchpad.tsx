@@ -1,4 +1,5 @@
-import { ChatSession, Host, McpHostStatus } from "./api";
+import { useEffect } from "react";
+import { api, ChatSession, Host, McpHostStatus } from "./api";
 import { Checklist } from "./Checklist";
 import { Logo } from "./Logo";
 import { Step } from "./onboarding";
@@ -70,6 +71,11 @@ export function Launchpad({
   const lastUsed = (h: Host) => Math.max(0, ...recent.filter((r) => r.host.id === h.id).map((r) => r.mtime));
   const shown = [...hosts].sort((a, b) => lastUsed(b) - lastUsed(a)).slice(0, MAX_HOSTS);
   const fresh = hosts.length === 0;
+  // 最近用过的那台大概率马上要用：先连上；其余的鼠标移上去再连
+  const top = shown[0] && lastUsed(shown[0]) > 0 ? shown[0].id : null;
+  useEffect(() => {
+    if (top) api.hostPreconnect(top);
+  }, [top]);
 
   return (
     <div className="launchpad">
@@ -116,7 +122,7 @@ export function Launchpad({
             {shown.map((h) => {
               const online = !!mcpStatus.get(h.id)?.mode;
               return (
-                <div key={h.id} className="launchpad-host">
+                <div key={h.id} className="launchpad-host" onMouseEnter={() => api.hostPreconnect(h.id)}>
                   <div className="launchpad-host-name">
                     <span className={`launchpad-dot ${online ? "on" : ""}`} title={online ? "已连接" : undefined} />
                     <span className="grow">{h.name}</span>
@@ -151,7 +157,7 @@ export function Launchpad({
           <ul className="launchpad-recent">
             {recent.map((r) => (
               <li key={`${r.host.id}/${r.sessionId}`}>
-                <button onClick={() => onChat(r.host, r)} title={r.cwd}>
+                <button onClick={() => onChat(r.host, r)} onMouseEnter={() => api.hostPreconnect(r.host.id)} title={r.cwd}>
                   <span className="launchpad-recent-title">{r.title || "（无标题）"}</span>
                   <span className="muted small">{r.host.name}</span>
                   <span className="muted small launchpad-recent-time">{ago(r.mtime)}</span>

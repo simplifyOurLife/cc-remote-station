@@ -332,6 +332,8 @@ export function ChatView(props: Props) {
   const chatIdRef = useRef<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   sessionIdRef.current = state.sessionId;
+  const itemsRef = useRef(state.items);
+  itemsRef.current = state.items;
   // 「新标签打开」历史会话时用会话所在目录；否则优先主机的默认工作目录（每台电脑可以设得不同），没设才用家目录
   const startDir = props.initialSession?.cwd || props.initialDir || host.dir || "~";
   const [cwd, setCwd] = useState(startDir);
@@ -380,6 +382,11 @@ export function ChatView(props: Props) {
   const filesRef = useRef<{ cwd: string; files: string[] } | null>(null);
   /** 下次启动进程时带 --fork-session：在新会话里接着当前历史聊 */
   const forkRef = useRef(false);
+  /**
+   * 没缓存的会话在读历史时已提前按它启动了进程：事件先攒着，切过去后再回放（不然会落进旧对话的状态）。
+   * dropped：还没切过去就换了别的，这个进程不要了
+   */
+  const early = useRef<{ sessionId: string; events: Record<string, any>[]; dropped: boolean } | null>(null);
   const [titles, setTitles] = useState<Record<string, string>>(loadTitles);
   const [sessionFilter, setSessionFilter] = useState("");
   const [search, setSearch] = useState<{ q: string; index: number } | null>(null);
@@ -643,7 +650,12 @@ export function ChatView(props: Props) {
   const ensureStarted = async () => {
     if (chatIdRef.current) return chatIdRef.current;
     const channel = new Channel<Record<string, any>>();
-    channel.onmessage = onEvent;
+    const buf = early.current;
+    channel.onmessage = (e) => {
+      if (buf?.dropped) return;
+      if (buf && early.current === buf) buf.events.push(e);
+      else onEvent(e);
+    };
     const fork = forkRef.current;
     forkRef.current = false;
     const id = await api.chatStart(
@@ -658,6 +670,10 @@ export function ChatView(props: Props) {
       },
       channel,
     );
+    if (buf?.dropped) {
+      api.chatStop(id);
+      return id;
+    }
     chatIdRef.current = id;
     // 和 Agent SDK 一样先发 initialize：不用等第一条消息就能拿到命令列表和可选模型
     await api.chatSend(id, initializeRequest());
@@ -839,8 +855,14 @@ export function ChatView(props: Props) {
 
   /** 切换到另一个会话：结束当前进程，按新会话（或 --resume）立刻重新预热 */
   const switchTo = (next: ChatState, nextCwd: string) => {
-    if (chatIdRef.current) api.chatStop(chatIdRef.current);
-    chatIdRef.current = null;
+    // 读历史时已为这个会话提前启动的进程：接着用，不重启
+    const pre = next.sessionId && early.current?.sessionId === next.sessionId ? early.current : null;
+    if (early.current && !pre) early.current.dropped = true;
+    early.current = null;
+    if (!pre) {
+      if (chatIdRef.current) api.chatStop(chatIdRef.current);
+      chatIdRef.current = null;
+    }
     filesRef.current = null;
     sessionIdRef.current = next.sessionId;
     cwdRef.current = nextCwd;
@@ -855,6 +877,18 @@ export function ChatView(props: Props) {
     setState((s) => withSavedUsage(next, { rateLimits: s.rateLimits, contextWindow: s.usage.contextWindow }));
     setCwd(nextCwd);
     propsRef.current.onTitle(basename(nextCwd));
+    if (pre) pre.events.forEach(onEvent);
+    else warm();
+  };
+
+  /** 没缓存要等云端读历史：同时就按这个会话把进程起起来（claude --resume 启动要好几秒） */
+  const startEarly = (s: ChatSession) => {
+    if (early.current) early.current.dropped = true;
+    if (chatIdRef.current) api.chatStop(chatIdRef.current);
+    chatIdRef.current = null;
+    sessionIdRef.current = s.sessionId;
+    cwdRef.current = s.cwd;
+    early.current = { sessionId: s.sessionId, events: [], dropped: false };
     warm();
   };
 
@@ -925,11 +959,13 @@ export function ChatView(props: Props) {
    * 先显示了本机缓存：云端结果回来后有新增就补上。期间用户已经发了消息、或又切走了，就不动界面
    * （缓存在后端已经更新，下次打开就是新的）。云端失败只提示一句，缓存内容照常可看
    */
-  const refreshFromCloud = (seq: number, remote: Promise<Record<string, any>[]>, shown: ChatState, shownLines: number) =>
+  const refreshFromCloud = (seq: number, remote: Promise<Record<string, any>[]>, shown: ChatState, shownLines: number, partial: boolean) =>
     remote.then(
       (lines) => {
         if (seq !== resumeSeq.current || lines.length === shownLines) return;
         const h = fromHistory(lines);
+        // 先显示的只是最后 1MB：更早的补在前面，渲染起点跟着后移，画面不跳
+        if (partial && itemsRef.current === shown.items) setShownFrom((f) => Math.max(0, f + h.items.length - shown.items.length));
         setState((st) =>
           // 工具结果和子代理步骤也要换成新的，否则新增部分的工具卡片找不到结果，一直显示 RUN
           st.items === shown.items
@@ -938,7 +974,10 @@ export function ChatView(props: Props) {
         );
       },
       (e) => {
-        if (seq === resumeSeq.current) setState((st) => system(st, `无法从云端更新这个会话，当前显示的是本机缓存：${errorText(e)}`, "error"));
+        if (seq === resumeSeq.current)
+          setState((st) =>
+            system(st, `${partial ? "读取完整历史失败，当前只显示了最近一部分" : "无法从云端更新这个会话，当前显示的是本机缓存"}：${errorText(e)}`, "error"),
+          );
       },
     );
 
@@ -947,16 +986,10 @@ export function ChatView(props: Props) {
     setLoadingSession(s);
     try {
       const t0 = performance.now();
-      // 有本机缓存就先用它立即显示，云端只补新增的部分（下面 refresh）；没有就等云端
+      // 有本机缓存就先用它立即显示，云端只补新增的部分（下面 refresh）
       const cached = await api.chatHistoryCached(host.id, s.file).catch(() => null);
       if (seq !== resumeSeq.current) return;
-      const remote = api.chatHistory(host.id, s.file);
-      remote.catch(() => {}); // 先显示缓存时由 refreshFromCloud 处理失败
-      const lines = cached ?? (await remote);
-      if (seq !== resumeSeq.current) return;
-      const t1 = performance.now();
-      nearBottom.current = true;
-      // 先恢复这个会话上次的权限模式和模型，再切换（预热时就按它们启动）
+      // 先恢复这个会话上次的权限模式和模型，再启动进程（预热时就按它们启动）
       const saved = sessionPrefs()[s.sessionId];
       if (saved) {
         setMode(saved.mode);
@@ -965,6 +998,17 @@ export function ChatView(props: Props) {
         modelRef.current = saved.model;
         lastModel.current = saved.model;
       }
+      let lines = cached;
+      if (!lines) {
+        // 没缓存：进程和读历史同时进行；先读最后 1MB 尽快显示，完整的（最后 3MB，写入缓存）随后补上
+        startEarly(s);
+        lines = await api.chatHistory(host.id, s.file, true);
+        if (seq !== resumeSeq.current) return;
+      }
+      const remote = api.chatHistory(host.id, s.file);
+      remote.catch(() => {}); // 失败由 refreshFromCloud 提示
+      const t1 = performance.now();
+      nearBottom.current = true;
       const hist = fromHistory(lines);
       const t2 = performance.now();
       switchTo({ ...hist, sessionId: s.sessionId }, s.cwd);
@@ -973,17 +1017,19 @@ export function ChatView(props: Props) {
       requestAnimationFrame(() =>
         setTimeout(() =>
           console.info(
-            `[历史会话] ${s.title.slice(0, 20)}：${cached ? "本机缓存" : "云端"}读取 ${Math.round(t1 - t0)}ms（${lines.length} 行）· 解析 ${Math.round(t2 - t1)}ms · 渲染 ${Math.round(performance.now() - t2)}ms（${hist.items.length} 条，先渲染最近 ${Math.min(PAGE, hist.items.length)} 条）`,
+            `[历史会话] ${s.title.slice(0, 20)}：${cached ? "本机缓存" : "云端最后 1MB"}读取 ${Math.round(t1 - t0)}ms（${lines.length} 行）· 解析 ${Math.round(t2 - t1)}ms · 渲染 ${Math.round(performance.now() - t2)}ms（${hist.items.length} 条，先渲染最近 ${Math.min(PAGE, hist.items.length)} 条）`,
           ),
         ),
       );
       propsRef.current.onTitle((loadTitles()[s.sessionId] ?? s.title).slice(0, 30));
-      if (cached) {
-        setLoadingSession(null);
-        refreshFromCloud(seq, remote, hist, cached.length);
-      }
+      setLoadingSession(null);
+      refreshFromCloud(seq, remote, hist, lines.length, !cached);
     } catch (e) {
-      if (seq === resumeSeq.current) setState((st) => system(st, `读取会话失败：${errorText(e)}`, "error"));
+      if (seq === resumeSeq.current) {
+        // 已为它提前启动了进程：照样切过去（claude 那边有完整上下文，能接着聊），只是界面上没有历史
+        if (early.current?.sessionId === s.sessionId) switchTo({ ...emptyState, sessionId: s.sessionId }, s.cwd);
+        setState((st) => system(st, `读取会话失败：${errorText(e)}`, "error"));
+      }
       // 新标签首次载入失败就不会再唤醒，收掉唤醒屏让人看到报错
       if (s === props.initialSession) setBooting(false);
     } finally {

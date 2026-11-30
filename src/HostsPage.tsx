@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { describeForwards, forwardState, Host, hostToolbox, McpHostStatus, toolLabel } from "./api";
+import { api, describeForwards, forwardState, Host, hostToolbox, McpHostStatus, toolLabel } from "./api";
 import { PopupMenu } from "./PopupMenu";
 
 const UNGROUPED = "未分组";
@@ -46,6 +46,7 @@ export function HostsPage(p: Props) {
       <article
         key={h.id}
         className={`host-card ${state === "ok" ? "live" : ""}`}
+        onMouseEnter={() => api.hostPreconnect(h.id)}
         // 双击卡片空白处开对话（没装 Claude Code 的开终端）；双击在按钮上（如快速点两下「打开终端」）不算
         onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && (h.claude ? p.onChat(h) : p.onTerminal(h))}
       >

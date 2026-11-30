@@ -122,6 +122,31 @@ async fn get_or_connect(
     Ok((conn, true))
 }
 
+/// 预连：能免交互登录就先把连接建好放进池里，打开终端/对话时直接复用（省掉握手、认证几个来回）。
+/// 要验证码、密码没保存或主机密钥没确认的跳过，不弹窗；真打开时再走正常流程
+#[tauri::command]
+async fn host_preconnect(state: State<'_, AppState>, host_id: String) -> CmdResult<()> {
+    if alive_conn(&state, &host_id).await.is_some() {
+        return Ok(());
+    }
+    let gate = state.connecting.lock().unwrap().entry(host_id.clone()).or_default().clone();
+    let _connecting = gate.lock().await;
+    if alive_conn(&state, &host_id).await.is_some() {
+        return Ok(());
+    }
+    let host = state.hosts.get(&host_id)?;
+    match ssh::connect(&state.hosts, &state.known_hosts, &host, None, &Credentials::default(), None).await {
+        Ok(c) => {
+            state.conns.lock().await.insert(host_id.clone(), Arc::new(c));
+            if host.mcp {
+                state.forwarders.ensure(&host_id);
+            }
+        }
+        Err(e) => log::info!("预连 {} 跳过：{e:#}", host.name),
+    }
+    Ok(())
+}
+
 /// 主机用的工具；从没配过时只有内置工具
 fn host_tools(host: &Host) -> Vec<HostTool> {
     host.tools.clone().unwrap_or_else(|| vec![HostTool { name: BUILTIN_NAME.into(), remote_port: None }])
@@ -905,18 +930,20 @@ impl AppState {
 }
 
 /// 读历史会话：有本机缓存就只增量拉新增部分，读完更新缓存。
-/// 网络抖一下连接断了（输出不完整）就重连再读一次，不用用户手动重试
+/// 网络抖一下连接断了（输出不完整）就重连再读一次，不用用户手动重试。
+/// quick：没缓存时先显示用，只取最后 1MB、不碰缓存
 #[tauri::command]
-async fn chat_history(state: State<'_, AppState>, host_id: String, file: String) -> CmdResult<Vec<Value>> {
+async fn chat_history(state: State<'_, AppState>, host_id: String, file: String, quick: bool) -> CmdResult<Vec<Value>> {
     let root = state.cache_root();
     let cache = chat::cache_path(&root, &host_id, &file);
+    let (cache, tail) = if quick { (None, chat::HISTORY_QUICK_TAIL) } else { (Some(cache.as_path()), chat::HISTORY_TAIL) };
     let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
-    let lines = match chat::history(&conn, &file, Some(&cache)).await {
+    let lines = match chat::history(&conn, &file, cache, tail).await {
         Ok(l) => l,
         Err(e) if conn.handle.is_closed() || conn.dead() => {
             log::warn!("读取会话时连接断开，重连重试：{e:#}");
             let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
-            chat::history(&conn, &file, Some(&cache)).await?
+            chat::history(&conn, &file, cache, tail).await?
         }
         Err(e) => return Err(e.into()),
     };
@@ -1198,6 +1225,7 @@ pub fn run() {
             quota_log,
             command_confirm_answer,
             host_check,
+            host_preconnect,
             update::update_check,
             update::update_install,
             terminal_open,
