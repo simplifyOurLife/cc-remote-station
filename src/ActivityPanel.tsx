@@ -1,30 +1,271 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ask, message } from "./modal";
+import { copyText } from "./copy";
 import { Select } from "./Select";
 import { api, AuditEntry, BackupEntry, errorText } from "./api";
+
+/** 审计文件里比 AuditEntry 多记的字段 */
+type Entry = AuditEntry & { host?: string | null; server?: string; bytes?: number; capped?: boolean };
+
+type Kind = "read" | "write" | "cmd" | "clip" | "other" | "ext";
+const KINDS: { id: Kind; label: string }[] = [
+  { id: "read", label: "读取" },
+  { id: "write", label: "写入" },
+  { id: "cmd", label: "命令" },
+  { id: "clip", label: "剪贴板" },
+  { id: "ext", label: "外部工具" },
+  { id: "other", label: "其他" },
+];
+const KIND_OF: Record<string, Kind> = {
+  read_file: "read",
+  list_directory: "read",
+  search_files: "read",
+  view_image: "read",
+  list_allowed_roots: "read",
+  write_file: "write",
+  edit_file: "write",
+  delete_file: "write",
+  move_file: "write",
+  create_directory: "write",
+  run_command: "cmd",
+  command_output: "cmd",
+  stop_command: "cmd",
+  clipboard_read: "clip",
+  clipboard_write: "clip",
+};
+/** 工具箱里外部 MCP 的调用记成「服务名/工具名」 */
+const kindOf = (tool: string): Kind => (tool.includes("/") ? "ext" : (KIND_OF[tool] ?? "other"));
+const kindLabel = (k: Kind) => KINDS.find((x) => x.id === k)!.label;
+
+const RANGES = [
+  { value: "1", label: "今天" },
+  { value: "7", label: "近 7 天" },
+  { value: "30", label: "近 30 天" },
+  { value: "all", label: "全部" },
+];
+/** 一次最多画这么多行，再多点「显示更多」 */
+const PAGE = 200;
+
+const size = (b: number) => (b >= 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : b >= 1024 ? `${(b / 1024).toFixed(1)} KB` : `${b} B`);
+const pad = (n: number) => String(n).padStart(2, "0");
+const localDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const time = (ts: string, withDate: boolean) => {
+  const d = new Date(ts);
+  const t = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return withDate ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${t}` : t;
+};
 
 /** 云端 Claude Code 经 MCP 对本机做过的操作（审计），以及改动前的备份（可恢复） */
 export function ActivityPanel({ refreshKey }: { refreshKey?: unknown }) {
   const [view, setView] = useState<"audit" | "backup">("audit");
-  const [days, setDays] = useState<string[]>([]);
-  const [day, setDay] = useState("");
-  const [entries, setEntries] = useState<AuditEntry[]>([]);
-  const [backups, setBackups] = useState<BackupEntry[]>([]);
-  const [onlyErrors, setOnlyErrors] = useState(false);
+  const [backupQuery, setBackupQuery] = useState("");
+  return (
+    <section className="page-card activity">
+      <div className="segmented activity-tabs">
+        <button className={view === "audit" ? "on" : ""} onClick={() => setView("audit")}>
+          操作审计
+        </button>
+        <button className={view === "backup" ? "on" : ""} onClick={() => setView("backup")}>
+          文件备份
+        </button>
+      </div>
+      {view === "audit" ? (
+        <AuditView
+          refreshKey={refreshKey}
+          onBackups={(path) => {
+            setBackupQuery(path);
+            setView("backup");
+          }}
+        />
+      ) : (
+        <BackupView refreshKey={refreshKey} query={backupQuery} onQuery={setBackupQuery} />
+      )}
+    </section>
+  );
+}
+
+function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups: (path: string) => void }) {
+  const [range, setRange] = useState("1");
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [kinds, setKinds] = useState<Set<Kind>>(new Set());
+  const [host, setHost] = useState("");
+  const [status, setStatus] = useState<"" | "ok" | "fail">("");
+  const [open, setOpen] = useState<Entry | null>(null);
+  const [limit, setLimit] = useState(PAGE);
+  const newest = useRef("");
+  const [freshAfter, setFreshAfter] = useState("");
+
+  // 按范围取那几天的文件；refreshKey 变化（云端又调用了一次）就重新加载
+  useEffect(() => {
+    let stale = false;
+    api.auditDays().then(async (days) => {
+      const from = range === "all" ? "" : localDay(new Date(Date.now() - (Number(range) - 1) * 86400_000));
+      const lists = await Promise.all(days.filter((d) => d >= from).map((d) => api.auditEntries(d)));
+      if (stale) return;
+      const list = lists.flat() as Entry[];
+      // 比上次最新的还新的记录闪入一下；第一次加载不闪
+      const top = list.reduce((m, e) => (e.ts > m ? e.ts : m), "");
+      if (newest.current && top > newest.current) setFreshAfter(newest.current);
+      newest.current = top > newest.current ? top : newest.current;
+      setEntries(list);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [range, refreshKey]);
+
+  useEffect(() => setLimit(PAGE), [range, query, kinds, host, status]);
+
+  const hosts = useMemo(() => [...new Set((entries ?? []).map((e) => e.host).filter((h): h is string => !!h))], [entries]);
+  const q = query.trim().toLowerCase();
+  const shown = (entries ?? []).filter(
+    (e) =>
+      (!kinds.size || kinds.has(kindOf(e.tool))) &&
+      (!host || e.host === host) &&
+      (!status || (status === "ok") === e.ok) &&
+      (!q || `${e.tool} ${JSON.stringify(e.args)} ${e.error ?? ""}`.toLowerCase().includes(q)),
+  );
+  const failed = shown.filter((e) => !e.ok).length;
+  const filtered = q || kinds.size || host || status;
+  const toggleKind = (k: Kind) =>
+    setKinds((s) => {
+      const next = new Set(s);
+      next.has(k) ? next.delete(k) : next.add(k);
+      return next;
+    });
+
+  return (
+    <>
+      <div className="audit-filters">
+        <input className="audit-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索路径、命令、参数或错误信息" spellCheck={false} />
+        <Select value={range} onChange={setRange} options={RANGES} />
+        {hosts.length > 0 && (
+          <Select value={host} onChange={setHost} options={[{ value: "", label: "全部主机" }, ...hosts.map((h) => ({ value: h }))]} />
+        )}
+        <div className="segmented">
+          {(
+            [
+              ["", "全部"],
+              ["ok", "成功"],
+              ["fail", "失败"],
+            ] as const
+          ).map(([v, label]) => (
+            <button key={v} className={status === v ? "on" : ""} onClick={() => setStatus(v)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="audit-kinds">
+        {KINDS.map((k) => (
+          <button key={k.id} className={`audit-chip k-${k.id}${kinds.has(k.id) ? " on" : ""}`} onClick={() => toggleKind(k.id)}>
+            {k.label}
+          </button>
+        ))}
+        <div className="grow" />
+        <span className="muted small">
+          {entries === null ? "加载中…" : `${shown.length} 条${failed ? ` · ${failed} 条失败` : ""}`}
+        </span>
+        {filtered && (
+          <button
+            className="link"
+            onClick={() => {
+              setQuery("");
+              setKinds(new Set());
+              setHost("");
+              setStatus("");
+            }}
+          >
+            清除筛选
+          </button>
+        )}
+      </div>
+
+      <div className="audit-table">
+        <div className="audit-row audit-th">
+          <span>时间</span>
+          <span>主机</span>
+          <span>工具</span>
+          <span>对象</span>
+          <span>耗时</span>
+        </div>
+        {shown.slice(0, limit).map((e, i) => {
+          const k = kindOf(e.tool);
+          const isOpen = open === e;
+          return (
+            <div
+              key={`${e.ts}-${i}`}
+              className={`audit-item${e.ok ? "" : " failed"}${isOpen ? " open" : ""}${freshAfter && e.ts > freshAfter ? " refreshed" : ""}`}
+            >
+              <div className="audit-row" onClick={() => setOpen(isOpen ? null : e)}>
+                <span className="muted mono">{time(e.ts, range !== "1")}</span>
+                <span className="audit-host" title={e.host ?? undefined}>
+                  {e.host ?? (k === "ext" ? "工具箱" : "—")}
+                </span>
+                <span className="audit-tool">
+                  <i className={`audit-dot k-${k}`} title={kindLabel(k)} />
+                  <code>{e.tool}</code>
+                </span>
+                <span className="audit-target" title={summarize(e)}>
+                  {summarize(e)}
+                </span>
+                <span className="muted mono">{e.ms}ms</span>
+              </div>
+              {isOpen && <AuditDetail e={e} onBackups={onBackups} />}
+            </div>
+          );
+        })}
+        {entries !== null && shown.length === 0 && <p className="muted audit-empty">{entries.length ? "没有符合条件的记录" : "这段时间没有云端操作记录"}</p>}
+        {shown.length > limit && (
+          <button className="audit-more" onClick={() => setLimit((n) => n + PAGE)}>
+            显示更多（还有 {shown.length - limit} 条）
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+function AuditDetail({ e, onBackups }: { e: Entry; onBackups: (path: string) => void }) {
+  const args = JSON.stringify(e.args, null, 2);
+  const path = (e.args as Record<string, unknown>).path;
+  return (
+    <div className="audit-detail">
+      <div className="audit-meta">
+        <span>{new Date(e.ts).toLocaleString()}</span>
+        <span>{e.ok ? "成功" : "失败"}</span>
+        <span>{e.ms}ms</span>
+        {e.bytes !== undefined && (
+          <span>
+            返回 {size(e.bytes)}
+            {e.capped && "（已截断）"}
+          </span>
+        )}
+        <div className="grow" />
+        {kindOf(e.tool) === "write" && typeof path === "string" && (
+          <button className="link" onClick={() => onBackups(path)}>
+            查看这个文件的备份
+          </button>
+        )}
+        <button className="link" onClick={() => copyText(args, "参数")}>
+          复制参数
+        </button>
+      </div>
+      {e.error && <pre className="audit-error">{e.error}</pre>}
+      <pre className="audit-args">{args}</pre>
+    </div>
+  );
+}
+
+function BackupView({ refreshKey, query, onQuery }: { refreshKey?: unknown; query: string; onQuery: (q: string) => void }) {
+  const [backups, setBackups] = useState<BackupEntry[] | null>(null);
+  const [reason, setReason] = useState("");
   const [error, setError] = useState("");
 
-  // refreshKey 变化（云端又调用了一次）就重新加载，页面常开时也是最新的
   useEffect(() => {
-    api.auditDays().then((d) => {
-      setDays(d);
-      setDay((cur) => cur || d[0] || "");
-    });
     api.backupsList().then(setBackups);
   }, [refreshKey]);
-
-  useEffect(() => {
-    if (day) api.auditEntries(day).then(setEntries);
-  }, [day, refreshKey]);
 
   const restore = async (b: BackupEntry) => {
     const ok = await ask(`把备份恢复到：\n${b.original}\n\n当前文件会先备份，恢复可以撤销。`, { title: "恢复备份", kind: "warning", okLabel: "恢复" });
@@ -38,69 +279,41 @@ export function ActivityPanel({ refreshKey }: { refreshKey?: unknown }) {
     }
   };
 
-  const shown = onlyErrors ? entries.filter((e) => !e.ok) : entries;
+  const reasons = [...new Set((backups ?? []).map((b) => b.reason))];
+  const q = query.trim().toLowerCase();
+  const shown = (backups ?? []).filter((b) => (!reason || b.reason === reason) && (!q || b.original.toLowerCase().includes(q)));
 
   return (
-    <section className="page-card activity">
-        <div className="row activity-head">
-          <h3 className="grow">云端操作记录</h3>
-          <div className="segmented">
-            <button className={view === "audit" ? "on" : ""} onClick={() => setView("audit")}>
-              操作审计
-            </button>
-            <button className={view === "backup" ? "on" : ""} onClick={() => setView("backup")}>
-              文件备份
-            </button>
-          </div>
+    <>
+      <div className="audit-filters">
+        <input className="audit-search" value={query} onChange={(e) => onQuery(e.target.value)} placeholder="搜索文件路径" spellCheck={false} />
+        {reasons.length > 1 && <Select value={reason} onChange={setReason} options={[{ value: "", label: "全部原因" }, ...reasons.map((r) => ({ value: r }))]} />}
+        <div className="grow" />
+        <span className="muted small">{backups === null ? "加载中…" : `${shown.length} 个备份 · 保留 14 天`}</span>
+      </div>
+      {error && <p className="form-error">{error}</p>}
+      <div className="audit-table">
+        <div className="audit-row backup-row audit-th">
+          <span>时间</span>
+          <span>原因</span>
+          <span>原文件</span>
+          <span>大小</span>
+          <span />
         </div>
-        {error && <p className="form-error">{error}</p>}
-
-        {view === "audit" && (
-          <>
-            <div className="row activity-filter">
-              <label>
-                日期：
-                <Select value={day} onChange={setDay} options={days.map((d) => ({ value: d }))} />
-              </label>
-              <label className="checkbox">
-                <input type="checkbox" checked={onlyErrors} onChange={(e) => setOnlyErrors(e.target.checked)} />
-                只看失败
-              </label>
-              <span className="muted">共 {shown.length} 条</span>
-            </div>
-            <div className="activity-table">
-              {shown.map((e, i) => (
-                <div key={i} className={`activity-row ${e.ok ? "" : "failed"}`}>
-                  <span className="muted">{new Date(e.ts).toLocaleTimeString()}</span>
-                  <code>{e.tool}</code>
-                  <span className="activity-args" title={JSON.stringify(e.args, null, 2)}>
-                    {summarize(e)}
-                  </span>
-                  <span className="muted">{e.ms}ms</span>
-                </div>
-              ))}
-              {days.length === 0 && <p className="muted">还没有云端操作记录</p>}
-            </div>
-          </>
-        )}
-
-        {view === "backup" && (
-          <div className="activity-table">
-            {backups.map((b) => (
-              <div key={b.id} className="activity-row">
-                <span className="muted">{new Date(b.ts).toLocaleString()}</span>
-                <code>{b.reason}</code>
-                <span className="activity-args" title={b.original}>
-                  {b.original}
-                </span>
-                <button onClick={() => restore(b)}>恢复</button>
-              </div>
-            ))}
-            {backups.length === 0 && <p className="muted">还没有备份（保留 14 天）</p>}
+        {shown.map((b) => (
+          <div key={b.id} className="audit-row backup-row">
+            <span className="muted mono">{time(b.ts, true)}</span>
+            <code>{b.reason}</code>
+            <span className="audit-target" title={b.original}>
+              {b.original}
+            </span>
+            <span className="muted mono">{size(b.size)}</span>
+            <button onClick={() => restore(b)}>恢复</button>
           </div>
-        )}
-
-    </section>
+        ))}
+        {backups !== null && shown.length === 0 && <p className="muted audit-empty">{backups.length ? "没有符合条件的备份" : "还没有备份"}</p>}
+      </div>
+    </>
   );
 }
 

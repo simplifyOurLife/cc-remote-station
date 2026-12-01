@@ -349,6 +349,8 @@ export function ChatView(props: Props) {
   const [sessions, setSessions] = useState<ChatSession[] | null>(null);
   /** 刚打开、云端 claude 还没响应时显示启动画面 */
   const [booting, setBooting] = useState(true);
+  /** 启动画面是因为云端有了正常响应才收起的（才播「对焦」收尾；失败/超时直接收掉） */
+  const bootOk = useRef(false);
   /** 左侧会话列表展开/收起（记在本机，所有对话共用） */
   const [showSessions, setShowSessionsState] = useState(() => {
     try {
@@ -626,7 +628,11 @@ export function ChatView(props: Props) {
   const onEvent = (e: Record<string, any>) => {
     if (e.type === "exit") chatIdRef.current = null;
     // 云端 claude 有了第一次响应（握手回复 / init / 退出），启动画面就可以收起了
-    if (e.type === "control_response" || e.type === "system" || e.type === "exit") setBooting(false);
+    if (e.type === "control_response" || e.type === "system") {
+      bootOk.current = true;
+      setBooting(false);
+    }
+    if (e.type === "exit") setBooting(false);
     if (e.type === "result") notify(e.is_error ? "Claude 本轮出错" : "Claude 已完成本轮回复");
     if (e.type === "control_request" && e.request?.subtype === "can_use_tool") notify(`Claude 等待审批：${e.request.tool_name}`);
     // MCP 重连/启停有了结果：成功就重新查状态，失败由 reduce 在对话里提示
@@ -1579,18 +1585,19 @@ export function ChatView(props: Props) {
   return (
     <FileLinkContext.Provider value={fileLinks}>
     <div ref={paneRef} className={`chat-pane terminal-pane ${focused ? "focused" : ""}`} onMouseDown={props.onFocus} onKeyDown={onPaneKeyDown}>
-      {booting &&
-        (firstLoad ? (
-          <ConnectScreen
-            host={host}
-            robot
-            label={`正在载入「${(titles[firstLoad.sessionId] ?? firstLoad.title).slice(0, 40)}」`}
-            detail={<code>{firstLoad.cwd}</code>}
-            progress="读取历史会话"
-          />
-        ) : (
-          <ConnectScreen host={host} robot label="正在唤醒 Claude" detail={<code>{cwd}</code>} progress="启动云端 Claude Code" />
-        ))}
+      {firstLoad ? (
+        <ConnectScreen
+          show={booting}
+          ok={bootOk.current}
+          host={host}
+          robot
+          label={`正在载入「${(titles[firstLoad.sessionId] ?? firstLoad.title).slice(0, 40)}」`}
+          detail={<code>{firstLoad.cwd}</code>}
+          progress="读取历史会话"
+        />
+      ) : (
+        <ConnectScreen show={booting} ok={bootOk.current} host={host} robot label="正在唤醒 Claude" detail={<code>{cwd}</code>} progress="启动云端 Claude Code" />
+      )}
       {showMcp && (
         <McpPanel
           servers={state.mcpServers}

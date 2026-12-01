@@ -29,12 +29,14 @@ pub struct BackupEntry {
 }
 
 const BACKUP_KEEP_DAYS: u64 = 14;
+const AUDIT_KEEP_DAYS: i64 = 90;
 const INDEX: &str = "index.jsonl";
 
 impl Guard {
     pub fn new(settings: Arc<RwLock<Settings>>, data_dir: &Path) -> Self {
         let guard = Self { settings, audit_dir: data_dir.join("audit"), backup_dir: data_dir.join("backups") };
         guard.prune_backups();
+        guard.prune_audit();
         guard
     }
 
@@ -121,13 +123,14 @@ impl Guard {
 
     /// 每次工具调用追加一行 JSON 到当天的审计文件；写失败只记日志，不影响工具本身
     pub fn audit(&self, entry: &Value) {
-        let day = chrono::Local::now().format("%Y-%m-%d");
+        let path = self.audit_dir.join(chrono::Local::now().format("%Y-%m-%d.jsonl").to_string());
+        // 每天第一条顺便清理过期文件：应用开着跨天也会清
+        if !path.exists() {
+            self.prune_audit();
+        }
         let write = || -> Result<()> {
             std::fs::create_dir_all(&self.audit_dir)?;
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(self.audit_dir.join(format!("{day}.jsonl")))?;
+            let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
             writeln!(f, "{entry}")?;
             Ok(())
         };
@@ -158,6 +161,20 @@ impl Guard {
         let mut list: Vec<Value> = read_jsonl(&self.audit_dir.join(format!("{day}.jsonl")));
         list.reverse();
         list
+    }
+
+    /// 删掉 90 天前的审计文件（文件名就是日期，按字符串比较即可）
+    fn prune_audit(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.audit_dir) else {
+            return;
+        };
+        let cutoff = (chrono::Local::now() - chrono::Duration::days(AUDIT_KEEP_DAYS)).format("%Y-%m-%d.jsonl").to_string();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with(".jsonl") && name < cutoff {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
 
     fn prune_backups(&self) {

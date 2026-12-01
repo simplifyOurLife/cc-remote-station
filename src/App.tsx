@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ask, ModalHost } from "./modal";
-import { ChatCachePanel, ChatPrefsPanel } from "./ChatCachePanel";
+import { SettingsGroup, SettingsPage } from "./SettingsPage";
 import { listen } from "@tauri-apps/api/event";
-import { DeviceSettings } from "./AccessSettings";
-import { ActivityPanel, summarize } from "./ActivityPanel";
+import { summarize } from "./ActivityPanel";
+import { McpGroup, McpPage } from "./McpPage";
 import { ChatFork, ChatView } from "./ChatView";
 import { api, AuditEntry, ChatSession, errorText, forwardState, Host, hostToolbox, McpHostStatus, resumeCommand, Settings } from "./api";
 import { HostForm } from "./HostForm";
@@ -11,11 +11,9 @@ import { HostsPage } from "./HostsPage";
 import { HostMcpDialog, McpTab } from "./HostMcpDialog";
 import { ImportDialog } from "./ImportDialog";
 import { Logo } from "./Logo";
-import { PrefsPanel } from "./PrefsPanel";
 import { defaultPrefs, mergePrefs, UiPrefs } from "./prefs";
 import { PaneControl, TerminalView } from "./TerminalView";
 import { TmuxDialog } from "./TmuxDialog";
-import { ToolboxPage } from "./ToolboxPage";
 import { TooltipLayer } from "./Tooltip";
 import { TitleBar } from "./TitleBar";
 import { PopupMenu } from "./PopupMenu";
@@ -23,7 +21,7 @@ import { SshPromptHost } from "./SshPrompt";
 import { CommandConfirmHost } from "./CommandConfirm";
 import { Launchpad } from "./Launchpad";
 import { useOnboarding } from "./onboarding";
-import { UpdateDialog, UpdatePanel, UpdateToast, useUpdater } from "./Update";
+import { UpdateDialog, UpdateToast, useUpdater } from "./Update";
 import { kbd, modKey } from "./platform";
 import { ShortcutsPanel } from "./ShortcutsPanel";
 import { ContextMenuHost, openMenu } from "./ContextMenu";
@@ -84,6 +82,8 @@ function loadOpened() {
 
 export default function App() {
   const [page, setPage] = useState<Page>("hosts");
+  const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("terminal");
+  const [mcpGroup, setMcpGroup] = useState<McpGroup>("tools");
   const [hosts, setHosts] = useState<Host[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -345,7 +345,6 @@ export default function App() {
     reload();
   };
 
-  const toolbox = access?.toolbox ?? [];
   const onboarding = useOnboarding(hosts, hasOpened, access);
   const updater = useUpdater();
   const [showUpdate, setShowUpdate] = useState(false);
@@ -478,7 +477,10 @@ export default function App() {
         <div className="grow" />
         <button
           className="rail-foot activity-line"
-          onClick={() => setPage("toolbox")}
+          onClick={() => {
+            setMcpGroup("log");
+            setPage("toolbox");
+          }}
           title={
             railCollapsed && lastActivity
               ? `工具箱动态：${lastActivity.ok ? "●" : "✕"} ${lastActivity.tool} ${summarize(lastActivity)}\n点击查看全部记录`
@@ -533,89 +535,29 @@ export default function App() {
         )}
 
         {page === "toolbox" && (
-          <div className="page">
-            <header className="page-head">
-              <div>
-                <h1>MCP 工具箱</h1>
-                <p className="muted">把本机的 MCP 服务经 SSH 端口映射共享给云端 Claude Code，每个工具一条映射（本机 → 云端端口）。</p>
-                <p className="muted">步骤：在这里添加工具 → 编辑主机勾选要用的工具 → 对主机点「配置 Claude」。</p>
-              </div>
-            </header>
-
-            <div className="page-columns">
-              <div>
-                <ToolboxPage
-                  builtinPort={access?.remotePort ?? 0}
-                  device={access?.device ?? ""}
-                  builtinAlias={access?.builtinAlias ?? ""}
-                  items={toolbox}
-                  onItemsChange={(items) => setAccess((a) => a && { ...a, toolbox: items })}
-                  onAccessSaved={setAccess}
-                />
-                <ActivityPanel refreshKey={lastActivity?.ts} />
-              </div>
-
-              <div>
-                <section className="page-card">
-                  <h3>主机</h3>
-                  <p className="muted">开启了工具箱的主机和当前的端口映射。点「MCP 工具」选工具并写入 Claude。</p>
-                  {hosts.filter((h) => h.mcp).length === 0 && (
-                    <p className="muted empty-note">还没有主机开启工具箱。在主机卡片上点「工具箱」标签即可开启。</p>
-                  )}
-                  <ul className="root-list access-hosts">
-                    {hosts
-                      .filter((h) => h.mcp)
-                      .map((h) => {
-                        const st = mcpStatus.get(h.id);
-                        return (
-                          <li key={h.id} className="access-host">
-                            <span className="grow">
-                              <b>{h.name}</b>{" "}
-                              {!st && (
-                                <span className="muted">
-                                  {h.mcpAutostart ? "正在启动" : "未连接：打开它的对话或终端后建立映射（可在「MCP 工具」里改成打开应用就建立）"}
-                                </span>
-                              )}
-                              {st && !st.mode && <span className="muted">{st.note ?? "正在连接"}</span>}
-                              {st?.mode && <span className="fwd-via">{st.mode === "own" ? "独立连接" : "借用终端连接"}</span>}
-                              {st?.mode && (
-                                <span className="forward-list">
-                                  {st.forwards.map((f) => (
-                                    <span key={f.name} className={f.error ? "form-error inline" : ""} title={f.error ?? undefined}>
-                                      {f.error ? "✕" : "●"} {f.name}{" "}
-                                      <span className="muted">
-                                        {f.target} → 云端 :{f.remotePort}
-                                      </span>
-                                    </span>
-                                  ))}
-                                </span>
-                              )}
-                            </span>
-                            <button onClick={() => setupClaude(h)}>MCP 工具</button>
-                          </li>
-                        );
-                      })}
-                  </ul>
-                </section>
-                <DeviceSettings onSaved={setAccess} />
-              </div>
-            </div>
-          </div>
+          <McpPage
+            group={mcpGroup}
+            onGroup={setMcpGroup}
+            access={access}
+            onAccess={setAccess}
+            onItemsChange={(items) => setAccess((a) => a && { ...a, toolbox: items })}
+            hosts={hosts}
+            status={mcpStatus}
+            onHostTools={setupClaude}
+            activityKey={lastActivity?.ts}
+          />
         )}
 
         {page === "settings" && (
-          <div className="page">
-            <header className="page-head">
-              <div>
-                <h1>设置</h1>
-                <p className="muted">在线升级、对话偏好、会话缓存，以及终端的外观和快捷命令（保存后立即作用到所有已打开的终端）。</p>
-              </div>
-            </header>
-            <UpdatePanel updater={updater} onShow={() => setShowUpdate(true)} />
-            <ChatPrefsPanel />
-            <ChatCachePanel />
-            <PrefsPanel prefs={prefs} onSave={savePrefs} />
-          </div>
+          <SettingsPage
+            group={settingsGroup}
+            onGroup={setSettingsGroup}
+            prefs={prefs}
+            onSavePrefs={savePrefs}
+            updater={updater}
+            onShowUpdate={() => setShowUpdate(true)}
+            onShortcuts={() => setShowKeys(true)}
+          />
         )}
 
         {/* 工作区始终挂着，只是切到其他页时隐藏：卸载会断开所有终端和对话 */}
@@ -754,6 +696,7 @@ export default function App() {
                         className="menu-item menu-foot"
                         onClick={() => {
                           setShowSnippets(false);
+                          setSettingsGroup("snippets");
                           setPage("settings");
                         }}
                       >
@@ -897,6 +840,7 @@ export default function App() {
           onClose={() => setDialog(null)}
           onManage={() => {
             setDialog(null);
+            setMcpGroup("tools");
             setPage("toolbox");
           }}
         />

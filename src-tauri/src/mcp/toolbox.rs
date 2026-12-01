@@ -218,7 +218,8 @@ pub fn validate(items: &[ToolboxItem], builtin_port: u16) -> Result<()> {
 }
 
 /// 本机命令：把云端发来的 JSON-RPC 转给进程，换回原始 id 后返回
-pub async fn stdio(st: &McpState, item: &ToolboxItem, method: Method, body: Bytes) -> Response {
+/// host：发起请求的主机名（按转发源端口认出），记进审计；本机其他程序直连时为 None
+pub async fn stdio(st: &McpState, item: &ToolboxItem, host: Option<&str>, method: Method, body: Bytes) -> Response {
     match method {
         Method::POST => {}
         // 桥接不分会话，结束会话无事可做
@@ -253,7 +254,7 @@ pub async fn stdio(st: &McpState, item: &ToolboxItem, method: Method, body: Byte
     resp["jsonrpc"] = json!("2.0");
     resp["id"] = id;
     if rpc_method == "tools/call" {
-        audit_call(st, &item.name, &req, call_error(&resp), started);
+        audit_call(st, &item.name, host, &req, call_error(&resp), started);
     }
     Json(resp).into_response()
 }
@@ -267,11 +268,12 @@ fn call_error(resp: &Value) -> Option<String> {
         .then(|| resp["result"]["content"][0]["text"].as_str().unwrap_or("工具返回失败").to_string())
 }
 
-fn audit_call(st: &McpState, server: &str, req: &Value, error: Option<String>, started: Instant) {
+fn audit_call(st: &McpState, server: &str, host: Option<&str>, req: &Value, error: Option<String>, started: Instant) {
     let params = &req["params"];
     let entry = json!({
         "ts": chrono::Local::now().to_rfc3339(),
         "server": server,
+        "host": host,
         "tool": format!("{server}/{}", params["name"].as_str().unwrap_or("")),
         "args": super::abbreviate(params.get("arguments").unwrap_or(&json!({}))),
         "ok": error.is_none(),

@@ -1,7 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { BuiltinSettings } from "./AccessSettings";
-import { api, BUILTIN_CLOUD_NAME, BUILTIN_NAME, defaultCloudName, errorText, KeyValue, Settings, ToolboxItem, ToolboxTest, ToolBrief } from "./api";
+import { api, BUILTIN_CLOUD_NAME, BUILTIN_NAME, defaultCloudName, errorText, KeyValue, ToolboxItem, ToolboxTest, ToolBrief } from "./api";
 import { useLocalPort } from "./HostTools";
 import { ask } from "./modal";
 import { NumberInput } from "./NumberInput";
@@ -84,7 +83,8 @@ export function ToolboxPage({
   builtinAlias,
   items,
   onItemsChange,
-  onAccessSaved,
+  onPerms,
+  onDevice,
 }: {
   /** 内置工具的云端端口 */
   builtinPort: number;
@@ -94,12 +94,15 @@ export function ToolboxPage({
   builtinAlias: string;
   items: ToolboxItem[];
   onItemsChange: (items: ToolboxItem[]) => void;
-  onAccessSaved: (s: Settings) => void;
+  /** 跳到「本机权限」分组 */
+  onPerms: () => void;
+  /** 跳到「这台电脑」分组（内置工具的默认映射在那里） */
+  onDevice: () => void;
 }) {
   const [builtin, setBuiltin] = useState<ToolBrief[]>([]);
   const localPort = useLocalPort();
-  /** 展开的行：名字 + 展开的内容 */
-  const [open, setOpen] = useState<{ name: string; part: "tools" | "settings" } | null>(null);
+  /** 展开了工具列表的行 */
+  const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState<ToolboxItem | "new" | null>(null);
   const [importing, setImporting] = useState(false);
   const [testing, setTesting] = useState<string | null>(null);
@@ -111,8 +114,7 @@ export function ToolboxPage({
     api.toolboxBuiltin().then(setBuiltin).catch(() => {});
   }, []);
 
-  const toggleOpen = (name: string, part: "tools" | "settings") =>
-    setOpen(open?.name === name && open.part === part ? null : { name, part });
+  const toggleOpen = (name: string) => setOpen(open === name ? null : name);
 
   const save = async (next: ToolboxItem[]) => {
     try {
@@ -129,7 +131,7 @@ export function ToolboxPage({
     setRowError((r) => ({ ...r, [item.name]: "" }));
     try {
       testCache.set(item.name, await api.toolboxTest(item));
-      setOpen({ name: item.name, part: "tools" });
+      setOpen(item.name);
     } catch (e) {
       testCache.delete(item.name);
       setRowError((r) => ({ ...r, [item.name]: errorText(e) }));
@@ -140,7 +142,7 @@ export function ToolboxPage({
   };
 
   const remove = async (item: ToolboxItem) => {
-    const ok = await ask(`从工具箱删除「${item.name}」？\n已配置它的主机需要重新「配置 Claude」才会从云端移除。`, {
+    const ok = await ask(`从工具箱删除「${item.name}」？\n用过它的主机要在主机的「MCP 工具」里重新注册，才会从云端移除。`, {
       title: "删除 MCP",
       kind: "warning",
       okLabel: "删除",
@@ -159,8 +161,8 @@ export function ToolboxPage({
     <section className="page-card toolbox">
       <div className="card-head">
         <div>
-          <h3>工具箱</h3>
-          <p className="muted">注册本机可用的 MCP，每个工具带一份主机默认映射（端口 + 名称）。哪台主机转发哪些、注册到 Claude，在主机卡片的「MCP 转发」里设置。</p>
+          <h3>MCP 列表</h3>
+          <p className="muted">每个工具带一份主机默认映射（→ 名称 :云端端口）。哪台主机用哪些，在主机的「MCP 工具」里选。</p>
         </div>
         <div className="card-head-actions">
           <button onClick={() => setImporting(true)} title="从本机 Claude Code / Claude Desktop / Cursor 的配置里批量导入">
@@ -180,8 +182,8 @@ export function ToolboxPage({
             <span className="toolbox-kind">内置</span>
             <div className="grow" />
             <div className="tool-actions">
-              <button onClick={() => toggleOpen(BUILTIN_NAME, "settings")}>
-                {open?.name === BUILTIN_NAME && open.part === "settings" ? "收起" : "编辑"}
+              <button onClick={onPerms} title="云端能访问的目录、能否执行命令">
+                本机权限
               </button>
             </div>
           </div>
@@ -189,22 +191,21 @@ export function ToolboxPage({
             <span className="toolbox-map" title="文件读写与搜索、执行命令、剪贴板、通知">
               <code className="toolbox-desc">127.0.0.1:{localPort ?? "…"}</code>
             </span>
-            <button className="cloud-name" title="主机默认映射，点击修改" onClick={() => setOpen({ name: BUILTIN_NAME, part: "settings" })}>
+            <button className="cloud-name" title="主机默认映射，点击到「这台电脑」修改" onClick={onDevice}>
               → {builtinAlias || defaultCloudName(BUILTIN_NAME, device)} :{builtinPort}
             </button>
             {builtin.length > 0 && (
-              <button className="link" onClick={() => toggleOpen(BUILTIN_NAME, "tools")}>
-                {builtin.length} 个工具 {open?.name === BUILTIN_NAME && open.part === "tools" ? "▴" : "▾"}
+              <button className="link" onClick={() => toggleOpen(BUILTIN_NAME)}>
+                {builtin.length} 个工具 {open === BUILTIN_NAME ? "▴" : "▾"}
               </button>
             )}
           </div>
-          {open?.name === BUILTIN_NAME && open.part === "tools" && <ToolList tools={builtin} />}
-          {open?.name === BUILTIN_NAME && open.part === "settings" && <BuiltinSettings onSaved={onAccessSaved} />}
+          {open === BUILTIN_NAME && <ToolList tools={builtin} />}
         </div>
 
         {items.map((item) => {
           const result = testCache.get(item.name);
-          const isOpen = open?.name === item.name;
+          const isOpen = open === item.name;
           return (
             <div key={item.name} className={`tool-row ${item.enabled ? "" : "off"}`}>
               <div className="tool-row-main">
@@ -242,7 +243,7 @@ export function ToolboxPage({
                   → {item.alias || defaultCloudName(item.name, device)} :{item.remotePort}
                 </button>
                 {result ? (
-                  <button className="link" onClick={() => toggleOpen(item.name, "tools")}>
+                  <button className="link" onClick={() => toggleOpen(item.name)}>
                     {result.tools.length} 个工具 {isOpen ? "▴" : "▾"}
                   </button>
                 ) : (
@@ -466,7 +467,7 @@ function ToolboxForm({
 
         <fieldset className="default-map">
           <legend>主机默认映射</legend>
-          <p className="muted small">每台主机默认这样映射：端口用于端口转发，名称用于注册到 Claude；个别主机可以在主机的「MCP 转发」里另改。</p>
+          <p className="muted small">每台主机默认这样映射：端口用于端口转发，名称用于注册到 Claude；个别主机可以在主机的「MCP 工具」里另改。</p>
           <div className="row">
             <label className="default-map-port">
               默认映射端口：

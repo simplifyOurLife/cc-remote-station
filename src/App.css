@@ -121,6 +121,37 @@ button.danger.zap::after {
     transform: translateX(100%);
   }
 }
+/*
+ * 其余按钮点击（main.tsx 同样挂 .zap）：边框青光一闪 + 文字红青错位跳两下。
+ * 不动 transform（有的按钮靠 translate 定位）；文字链接没有边框，只错位；主按钮在扫光之外再加错位
+ */
+button.zap:not(.primary):not(.danger):not(.link) {
+  animation: btn-hit 0.4s ease-out, btn-rgb 0.24s steps(3);
+}
+button.link.zap,
+button.primary.zap,
+button.danger.zap {
+  animation: btn-rgb 0.24s steps(3);
+}
+@keyframes btn-hit {
+  0% {
+    color: #fff;
+    border-color: var(--cyan);
+    background-color: rgb(45 226 255 / 0.22);
+    box-shadow: 0 0 0 1px var(--cyan), 0 0 16px rgb(45 226 255 / 0.6);
+  }
+}
+@keyframes btn-rgb {
+  0% {
+    text-shadow: -2px 0 rgb(255 61 154 / 0.9), 2px 0 rgb(45 226 255 / 0.9);
+  }
+  50% {
+    text-shadow: 2px 0 rgb(255 61 154 / 0.9), -2px 0 rgb(45 226 255 / 0.9);
+  }
+  100% {
+    text-shadow: none;
+  }
+}
 /* 复制回执（copy.ts）：鼠标旁飘一行终端风字，上飘淡出；点到的按钮边框闪一下 */
 .hud-receipt {
   position: fixed;
@@ -203,53 +234,12 @@ button.refresh-btn .spinner {
     transform: none;
   }
 }
-/* 保存按钮：乱码解码 + HUD 回执（SaveButton.tsx） */
+/* 检查更新按钮的回执容器（Update.tsx） */
 .save-wrap {
   position: relative;
   display: inline-flex;
 }
-button.save-btn {
-  display: inline-grid;
-  font-family: var(--font-mono);
-}
-/* 自己有解码动画，不再叠通用的扫光 */
-button.save-btn.zap::after {
-  content: none;
-}
-.save-btn > span {
-  grid-area: 1 / 1;
-  white-space: pre;
-}
-.save-sizer {
-  display: grid;
-  visibility: hidden;
-}
-.save-sizer > span {
-  grid-area: 1 / 1;
-}
-/* 乱码跳动期间：红青错位 + 轻微抖动 */
-.save-btn.busy .save-text,
-.save-btn.decoding .save-text {
-  animation: glitch-text 0.16s steps(2) infinite;
-}
-button.save-btn.busy:disabled {
-  opacity: 1;
-  cursor: progress;
-}
-/* 成功：锁定成暗底青字的「已写入」状态，解码完成后字不再抖 */
-button.save-btn.ok,
-button.save-btn.ok:hover:not(:disabled) {
-  color: var(--cyan);
-  background: var(--deck-2);
-  box-shadow: inset 0 0 0 1px var(--cyan), inset 0 0 14px rgb(45 226 255 / 0.25);
-  text-shadow: 0 0 8px rgb(45 226 255 / 0.8);
-}
-button.save-btn.fail,
-button.save-btn.fail:hover:not(:disabled) {
-  color: #fff;
-  background: var(--red);
-  animation: glitch-tear 0.45s steps(1);
-}
+/* 乱码跳动：红青错位 + 轻微抖动；失败时横向撕裂（检查更新按钮用） */
 @keyframes glitch-text {
   0% {
     text-shadow: -2px 0 rgb(255 61 154 / 0.9), 2px 0 rgb(45 226 255 / 0.9);
@@ -1062,21 +1052,6 @@ button.activity-line:hover:not(:disabled)::after {
 .page.wide > * {
   max-width: 1680px;
 }
-/* 宽屏两栏：左主右辅；窗口窄了变回单栏 */
-.page-columns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0 18px;
-  align-items: start;
-}
-.page-columns > div {
-  min-width: 0;
-}
-@media (min-width: 1400px) {
-  .page-columns {
-    grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr);
-  }
-}
 .page-head {
   margin-bottom: 20px;
 }
@@ -1128,11 +1103,222 @@ button.activity-line:hover:not(:disabled)::after {
   margin: 0 0 18px;
   line-height: 1.6;
 }
-.page-actions {
+/* ---------- 设置页（SettingsPage.tsx）：左侧分组导航 + 右侧内容 ---------- */
+.settings-page {
+  display: grid;
+  grid-template-columns: 190px minmax(0, 1120px);
+  justify-content: center;
+  gap: 0 36px;
+  align-items: start;
+}
+.settings-page > * {
+  max-width: none;
+  margin: 0;
+}
+.set-nav {
+  position: sticky;
+  top: 0;
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  gap: 2px;
+}
+.set-nav h1 {
+  margin: 0 0 18px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #fff;
+}
+.set-nav-item {
+  display: flex;
   align-items: center;
   gap: 10px;
+  padding: 9px 12px;
+  text-align: left;
+  color: var(--dim);
+  background: none;
+  border: none;
+  border-left: 2px solid transparent;
+  box-shadow: none;
+}
+.set-nav-item:hover {
+  color: var(--ink);
+  background: rgb(45 226 255 / 0.05);
+}
+.set-nav-item.active {
+  color: #fff;
+  background: linear-gradient(90deg, rgb(45 226 255 / 0.14), transparent);
+  border-left-color: var(--cyan);
+  clip-path: polygon(0 0, calc(100% - var(--cut-sm)) 0, 100% var(--cut-sm), 100% 100%, 0 100%);
+}
+.set-nav-icon {
+  width: 16px;
+  text-align: center;
+  color: var(--cyan);
+  opacity: 0.6;
+}
+.set-nav-item.active .set-nav-icon {
+  opacity: 1;
+  text-shadow: 0 0 8px var(--cyan);
+}
+.set-nav-item .rail-count {
+  margin-left: auto;
+}
+.set-nav-foot {
+  margin: 16px 12px 0;
+}
+/* 分组标题（SetRow.tsx 的 SetHead）：切换分组时重新挂载，沿用主按钮的扫光扫过一次 */
+.set-head {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.set-head::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, rgb(45 226 255 / 0.22) 50%, transparent 70%);
+  transform: translateX(100%);
+  animation: btn-sweep 0.45s ease-out;
+}
+.set-tag {
+  display: block;
+  margin-bottom: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--cyan);
+  opacity: 0.75;
+}
+.set-head h2 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #fff;
+}
+.set-head p {
+  margin: 0;
+}
+/* 即时保存后的回执：和复制回执（.hud-receipt）同一套终端风，上飘淡出 */
+.set-saved {
+  align-self: flex-end;
+  padding: 2px 8px;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
+  color: var(--cyan);
+  text-shadow: 0 0 8px rgb(45 226 255 / 0.7);
+  background: rgb(10 8 23 / 0.85);
+  border-left: 2px solid currentColor;
+  animation: hud-float 2s ease-out forwards;
+}
+/* 一行一项：左名称右控件 */
+.set-row {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  padding: 11px 0;
+  border-bottom: 1px dashed var(--wire);
+}
+.set-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.set-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+}
+.set-hint {
+  color: var(--dim);
+  font-size: 12px;
+  cursor: help;
+}
+.set-hint:hover {
+  color: var(--cyan);
+}
+.set-control {
+  max-width: 420px;
+}
+/* 终端分组：左表单右预览，窄了上下排 */
+.set-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 20px;
+  align-items: start;
+}
+@media (min-width: 1250px) {
+  .set-split {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 0.85fr);
+  }
+  .set-preview {
+    position: sticky;
+    top: 0;
+  }
+}
+.settings-page .snippet-list {
+  max-height: none;
+}
+/* MCP 工具箱顶部的总体状态条：每一项点了跳到对应分组 */
+.mcp-status {
+  display: flex;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+  background: var(--deck);
+  box-shadow: inset 0 0 0 1px var(--wire);
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+}
+.mcp-status button {
+  flex: 1 1 auto;
+  padding: 10px 16px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: left;
+  color: var(--dim);
+  background: none;
+  border: none;
+  border-right: 1px solid var(--wire);
+  box-shadow: none;
+}
+.mcp-status button:last-child {
+  border-right: none;
+}
+.mcp-status button:hover {
+  color: var(--ink);
+  background: rgb(45 226 255 / 0.05);
+}
+.mcp-status b {
+  font-weight: 600;
+  color: var(--cyan);
+}
+.mcp-status .bad,
+.mcp-status .bad b {
+  color: var(--red);
+}
+/* 有主机映射失败：数字故障错位几下，提醒一眼看到 */
+.mcp-status .bad b {
+  display: inline-block;
+  animation: glitch-text 0.16s steps(2) 5;
+}
+.mcp-status .warn b {
+  color: var(--amber);
+}
+.mcp-status .dim b {
+  color: var(--dim);
+}
+.set-nav-item .mcp-dot {
+  margin-left: auto;
+}
+.set-keys {
+  align-items: center;
 }
 .page-toolbar {
   display: flex;
@@ -2448,14 +2634,23 @@ button.activity-line:hover:not(:disabled)::after {
 .connect-screen {
   position: absolute;
   inset: 0;
-  z-index: 3;
+  /* 压过对话区里自带层级的元素（拖宽条 5、提问导航/回到底部 6 等），低于断线横幅/警报（12） */
+  z-index: 8;
   display: grid;
-  place-items: center;
+  /* 提示框放在天空里（上下空白 38:62，大约在 38% 高处），下方完整露出城市和地平线 */
+  grid-template-rows: minmax(0, 38fr) auto minmax(0, 62fr);
+  justify-items: center;
   overflow: hidden;
+  /*
+   * 地平线高度：68%，窗格矮时压到提示框下沿以下（下沿 ≈ 38% + 0.62 × 提示框高，--card-h 是提示框大致高度）；
+   * 地平线附近一团品红雾 + 中间淡青光 + 天空渐变（顶上纯黑 → 半空一丝青 → 地平线发紫红，像城市灯光映红的夜空）
+   */
+  --card-h: 170px;
+  --horizon: max(68%, calc(38% + var(--card-h) * 0.62 + 40px));
   background:
-    radial-gradient(ellipse at center, rgb(45 226 255 / 0.08), transparent 65%),
-    repeating-linear-gradient(0deg, rgb(45 226 255 / 0.05) 0 1px, transparent 1px 32px),
-    repeating-linear-gradient(90deg, rgb(45 226 255 / 0.05) 0 1px, transparent 1px 32px),
+    radial-gradient(ellipse 70% 18% at 50% var(--horizon), rgb(255 61 154 / 0.18), transparent 70%),
+    radial-gradient(ellipse at 50% 38%, rgb(45 226 255 / 0.06), transparent 65%),
+    linear-gradient(180deg, transparent, rgb(45 226 255 / 0.025) 35%, rgb(255 61 154 / 0.11) var(--horizon), transparent var(--horizon)),
     var(--void);
   animation: connect-in 0.35s ease-out;
 }
@@ -2465,45 +2660,251 @@ button.activity-line:hover:not(:disabled)::after {
     filter: brightness(2);
   }
 }
-/* 自上而下扫过的亮线，拖一段渐隐的尾巴 */
-.connect-sweep {
+.connect-screen:has(.with-robot) {
+  --card-h: 180px;
+}
+.connect-screen > .connect-card {
+  grid-row: 2;
+}
+/*
+ * 透视地面网格：地平线以下一块地板，网格平面以上边为轴倒向观众，网格线朝观众方向持续流动，
+ * 像在数据通道里往前冲。平面高度要小于 perspective / sin(角度)，否则近端会翻到镜头后面
+ */
+.connect-floor {
   position: absolute;
   left: 0;
   right: 0;
-  top: 0;
-  height: 120px;
-  background: linear-gradient(180deg, transparent, rgb(45 226 255 / 0.08) 85%, rgb(45 226 255 / 0.55) 99%, transparent);
-  animation: connect-sweep 2.6s linear infinite;
+  top: var(--horizon);
+  bottom: 0;
+  overflow: hidden;
   pointer-events: none;
 }
-@keyframes connect-sweep {
-  from {
-    transform: translateY(-120px);
-  }
+.connect-grid {
+  position: absolute;
+  top: 0;
+  left: -50%;
+  width: 200%;
+  height: 330px;
+  transform-origin: 50% 0;
+  transform: perspective(300px) rotateX(60deg);
+  background:
+    linear-gradient(90deg, rgb(45 226 255 / 0.4) 1px, transparent 1px) 0 0 / 44px 44px,
+    linear-gradient(0deg, rgb(45 226 255 / 0.4) 1px, transparent 1px) 0 0 / 44px 44px;
+  /* 远处淡出，免得地平线附近的线挤成一片 */
+  mask-image: linear-gradient(180deg, transparent, #000 30%);
+  animation: grid-run 0.8s linear infinite;
+}
+@keyframes grid-run {
   to {
-    transform: translateY(100vh);
+    background-position: 0 0, 0 44px;
   }
 }
+/*
+ * 城市剪影（ConnectScreen.tsx 的 City）：立在地平线上。远景高楼（带尖塔）是品红雾色、越往上越淡；
+ * 近景楼群（平顶 / 阶梯顶 / 斜顶）深色实底，整条楼顶轮廓一道细青光勾边；
+ * 近景窗户零星亮着青/琥珀灯、部分不规律闪烁，高楼天线顶上红色航标灯慢闪；两端渐隐
+ */
+.connect-city {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 240px;
+  top: calc(var(--horizon) - 240px);
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+/* 星点（ConnectScreen.tsx 的 Stars）：只铺在城市上方的天空，越往下越淡；少数不规律闪一下 */
+.connect-stars {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: calc(var(--horizon) - 100px);
+  pointer-events: none;
+  mask-image: linear-gradient(180deg, #000 40%, transparent);
+}
+.star {
+  fill: var(--ink);
+  opacity: 0.45;
+}
+.star.cyan {
+  fill: var(--cyan);
+}
+.star.blink {
+  animation: star-blink 5s ease-in-out infinite;
+}
+@keyframes star-blink {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.05;
+  }
+  52% {
+    opacity: 1;
+  }
+}
+.city-fog-top {
+  stop-color: var(--magenta);
+  stop-opacity: 0.04;
+}
+.city-fog-bottom {
+  stop-color: var(--magenta);
+  stop-opacity: 0.22;
+}
+.city-near {
+  fill: var(--void);
+}
+.city-edge {
+  fill: none;
+  stroke: rgb(45 226 255 / 0.55);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 0 2px rgb(45 226 255 / 0.6));
+}
+.city-light {
+  fill: var(--cyan);
+  opacity: 0.75;
+}
+.city-light.amber {
+  fill: var(--amber);
+}
+.city-light.blink {
+  animation: city-blink 4s steps(1) infinite;
+}
+@keyframes city-blink {
+  40% {
+    opacity: 0.08;
+  }
+  55% {
+    opacity: 0.75;
+  }
+}
+.city-beacon {
+  fill: var(--red);
+  filter: drop-shadow(0 0 3px var(--red));
+  animation: lost-blink 1.4s steps(1) infinite;
+}
+/* 品红地平线：横贯整个窗格，向上晕开 */
+.connect-horizon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--horizon);
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--magenta) 15%, var(--magenta) 85%, transparent);
+  box-shadow: 0 0 10px rgb(255 61 154 / 0.8), 0 -6px 30px rgb(255 61 154 / 0.35);
+  pointer-events: none;
+}
+/*
+ * 连上后的收尾（ConnectScreen 挂 .leaving，约 0.45s 后卸载）：
+ * 画面被横向切成几条错开、红青偏色，随后放大、模糊、提亮着淡出，像信号锁定后对焦到终端
+ */
+.connect-screen.leaving {
+  pointer-events: none;
+  animation: connect-out 0.45s linear forwards;
+}
+@keyframes connect-out {
+  0% {
+    transform: none;
+    clip-path: none;
+  }
+  12% {
+    transform: translateX(-10px) skewX(-6deg);
+    clip-path: inset(18% 0 52% 0);
+    filter: hue-rotate(60deg);
+  }
+  24% {
+    transform: translateX(8px);
+    clip-path: inset(58% 0 12% 0);
+    filter: hue-rotate(-40deg) saturate(1.6);
+  }
+  36% {
+    transform: translateX(-4px) skewX(4deg);
+    clip-path: inset(4% 0 70% 0);
+  }
+  48% {
+    transform: none;
+    clip-path: none;
+    opacity: 1;
+    filter: brightness(1.8);
+  }
+  100% {
+    transform: scale(1.06);
+    clip-path: none;
+    opacity: 0;
+    filter: brightness(2) blur(8px);
+  }
+}
+/*
+ * 悬浮 HUD 标题：没有底色和边框，四角青色 L 形角标像瞄准框框住信息，居中排版，像投在天空里的全息字幕。
+ * 文字背后垫一层边缘羽化的暗晕保证看得清，楼群和天空仍能透出来；出现时角标从外往里收拢「锁定」
+ */
 .connect-card {
   position: relative;
   min-width: min(440px, 86%);
-  padding: 22px 28px 18px;
-  background: rgb(18 15 38 / 0.86);
-  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.45), 0 0 40px rgb(45 226 255 / 0.12);
-  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+  max-width: 92%;
+  padding: 22px 36px 18px;
+  text-align: center;
+  background: radial-gradient(closest-side, rgb(10 8 23 / 0.88), rgb(10 8 23 / 0.6) 65%, transparent);
 }
+.connect-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --c: var(--cyan);
+  --l: 18px;
+  background:
+    linear-gradient(var(--c), var(--c)) left top / var(--l) 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) left top / 2px var(--l) no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / var(--l) 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) right top / 2px var(--l) no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / var(--l) 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) left bottom / 2px var(--l) no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / var(--l) 2px no-repeat,
+    linear-gradient(var(--c), var(--c)) right bottom / 2px var(--l) no-repeat;
+  filter: drop-shadow(0 0 4px rgb(45 226 255 / 0.8));
+  animation: connect-lock 0.5s cubic-bezier(0.2, 0.8, 0.3, 1.2) both;
+}
+@keyframes connect-lock {
+  0% {
+    opacity: 0;
+    transform: scale(1.18);
+  }
+  60% {
+    opacity: 1;
+  }
+}
+/* 「正在接入」：品红小字拉开字距，两侧各一道渐隐短线 */
 .connect-label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   font-size: 12px;
-  letter-spacing: 0.3em;
+  letter-spacing: 0.4em;
   color: var(--magenta);
+  text-shadow: 0 0 8px rgb(255 61 154 / 0.6);
+}
+.connect-label::before,
+.connect-label::after {
+  content: "";
+  width: 28px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--magenta));
+}
+.connect-label::after {
+  background: linear-gradient(90deg, var(--magenta), transparent);
 }
 .connect-host {
-  margin: 4px 0 2px;
-  font-size: 30px;
+  margin: 6px 0 4px;
+  font-size: 34px;
   font-weight: 700;
   line-height: 1.15;
   color: #fff;
-  text-shadow: 0 0 12px rgb(45 226 255 / 0.5);
+  text-shadow: 0 0 10px rgb(45 226 255 / 0.7), 0 0 28px rgb(45 226 255 / 0.35);
   word-break: break-all;
 }
 .connect-addr {
@@ -2511,16 +2912,17 @@ button.activity-line:hover:not(:disabled)::after {
   font-size: 12.5px;
   color: var(--dim);
 }
+/* 进度行居中，上方一道两端渐隐的细线代替原来的分隔边 */
 .connect-progress {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 12px;
   margin-top: 14px;
   padding-top: 10px;
-  border-top: 1px solid var(--wire);
+  background: linear-gradient(90deg, transparent, var(--wire-hi), transparent) top / 100% 1px no-repeat;
 }
 .connect-progress .cyber-loading {
-  flex: 1;
   min-width: 0;
 }
 .connect-timer {
@@ -2529,12 +2931,26 @@ button.activity-line:hover:not(:disabled)::after {
   color: var(--amber);
   font-variant-numeric: tabular-nums;
 }
-/* 对话启动画面：左侧全息环绕的小机器人，右侧文字 */
+/*
+ * 对话启动画面：全息环绕的小机器人在左、文字在右并左对齐，整块矮一些，不压到城市；
+ * 标签只留右侧短线，进度行的分隔线从左往右淡出
+ */
 .connect-card.with-robot {
   display: flex;
   align-items: center;
-  gap: 26px;
-  padding-left: 22px;
+  gap: 22px;
+  padding-left: 26px;
+  text-align: left;
+}
+.with-robot .connect-label {
+  justify-content: flex-start;
+}
+.with-robot .connect-label::before {
+  display: none;
+}
+.with-robot .connect-progress {
+  justify-content: flex-start;
+  background: linear-gradient(90deg, var(--wire-hi), transparent) top / 100% 1px no-repeat;
 }
 .connect-info {
   flex: 1;
@@ -3007,7 +3423,7 @@ input[type="number"]::-webkit-outer-spin-button {
   border-color: var(--magenta);
 }
 
-/* ---------- 复选框：切角方块，选中时品红填充 + 深色勾 ---------- */
+/* ---------- 复选框：切角方块；选中时品红描边 + 内嵌切角实心块（HUD 指示灯，不用勾） ---------- */
 
 input[type="checkbox"] {
   appearance: none;
@@ -3023,26 +3439,91 @@ input[type="checkbox"] {
   border: 1px solid var(--wire-hi);
   clip-path: polygon(0 0, calc(100% - 4px) 0, 100% 4px, 100% 100%, 0 100%);
   cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
 }
 input[type="checkbox"]:hover {
   border-color: var(--cyan);
+  background: rgb(45 226 255 / 0.08);
+}
+input[type="checkbox"]::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: var(--magenta);
+  clip-path: polygon(0 0, calc(100% - 2px) 0, 100% 2px, 100% 100%, 0 100%);
+  transform: scale(0);
+  transition: transform 0.14s cubic-bezier(0.5, -0.4, 0.3, 1.6);
 }
 input[type="checkbox"]:checked {
-  background: var(--magenta);
   border-color: var(--magenta);
+  background: rgb(255 61 154 / 0.12);
 }
 input[type="checkbox"]:checked::after {
-  content: "";
-  width: 4px;
-  height: 8px;
-  margin-top: -2px;
-  border-right: 2px solid var(--void);
-  border-bottom: 2px solid var(--void);
-  transform: rotate(45deg);
+  transform: scale(1);
 }
 input[type="checkbox"]:focus-visible {
   outline: 1px solid var(--cyan);
   outline-offset: 2px;
+}
+/* 点击时（main.tsx 挂 .zap）信号撕裂抖一下 */
+input[type="checkbox"].zap {
+  animation: glitch-tear 0.3s steps(5);
+}
+
+/*
+ * 拨动开关（设置页 .set-switch）：切角底槽 + 平行四边形滑块 + OFF/ON 等宽字；
+ * 开着时底槽青色斜纹、ON 发光。选择器带 [type] 是为了压过上面的通用复选框规则
+ */
+input[type="checkbox"].set-switch {
+  position: relative;
+  display: inline-block;
+  width: 52px;
+  height: 20px;
+  vertical-align: middle;
+  clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 0 100%);
+}
+input[type="checkbox"].set-switch::before {
+  content: "OFF";
+  position: absolute;
+  top: 50%;
+  right: 7px;
+  transform: translateY(-50%);
+  font: 600 9px/1 var(--font-mono);
+  letter-spacing: 0.08em;
+  color: var(--dim);
+}
+input[type="checkbox"].set-switch::after {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  width: 16px;
+  height: 14px;
+  background: var(--dim);
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+  transform: none;
+  transition: transform 0.2s cubic-bezier(0.6, -0.3, 0.3, 1.4), background 0.15s;
+}
+input[type="checkbox"].set-switch:checked {
+  border-color: var(--cyan);
+  background:
+    repeating-linear-gradient(-45deg, rgb(45 226 255 / 0.18) 0 3px, transparent 3px 6px),
+    rgb(45 226 255 / 0.06);
+}
+input[type="checkbox"].set-switch:checked::before {
+  content: "ON";
+  right: auto;
+  left: 8px;
+  color: var(--cyan);
+  text-shadow: 0 0 6px rgb(45 226 255 / 0.8);
+}
+input[type="checkbox"].set-switch:checked::after {
+  transform: translateX(28px);
+  background: var(--cyan);
+}
+/* 切角会裁掉外发光，键盘焦点改用亮边 */
+input[type="checkbox"].set-switch:focus-visible {
+  outline: none;
+  border-color: var(--ink);
 }
 
 /* ---------- 下拉框（替代原生 select / datalist） ---------- */
@@ -3770,50 +4251,6 @@ button.update-check-btn.fail {
   from { transform: translateX(-100%); }
   to { transform: translateX(340%); }
 }
-/* 内置工具设置：顶部三个标签，下面一次只显示一块 */
-.builtin-settings {
-  padding: 14px 16px 12px;
-}
-.builtin-tabs {
-  margin-bottom: 16px;
-}
-.builtin-tabs button {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  min-width: 150px;
-  padding: 7px 14px;
-  text-align: left;
-}
-.builtin-tab-meta {
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--dim);
-}
-.builtin-pane > p.muted {
-  margin: 0 0 12px;
-  line-height: 1.6;
-}
-.builtin-pane > p.muted:last-child {
-  margin: 10px 0 0;
-}
-.builtin-map-row {
-  gap: 16px;
-  align-items: flex-start;
-}
-.builtin-settings .root-list li {
-  background: var(--deck-2);
-}
-.toolbox-detail.builtin-settings .dialog-actions {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--wire);
-}
 .command-modes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3999,55 +4436,205 @@ button.update-check-btn.fail {
 
 /* ---------- 云端操作记录 ---------- */
 
-.dialog.activity {
-  width: 860px;
+.activity-tabs {
+  margin-bottom: 16px;
 }
-.activity-head {
-  align-items: center;
-}
-.activity-head h3 {
-  margin: 0;
-}
-.activity-filter {
-  align-items: center;
-  gap: 16px;
-  margin: 12px 0;
-}
-.activity-filter label {
+/* 筛选：搜索框 + 范围/主机/状态，下面一行类型标签 */
+.audit-filters {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.audit-filters input.audit-search {
+  flex: 1 1 260px;
+  width: auto;
+}
+.audit-filters .select {
+  width: auto;
+  min-width: 120px;
+}
+.audit-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 10px 0 12px;
+}
+/* 每类一个颜色（只用调色板）：标签、行首圆点共用；外部工具和其他都用暗色 */
+.k-read { --k: var(--cyan); }
+.k-write { --k: var(--amber); }
+.k-cmd { --k: var(--magenta); }
+.k-clip { --k: var(--mint); }
+.k-ext { --k: var(--dim); }
+.k-other { --k: var(--wire-hi); }
+button.audit-chip {
+  display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 3px 10px;
+  font-size: 12px;
   color: var(--dim);
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--wire);
+  clip-path: polygon(0 0, calc(100% - var(--cut-sm)) 0, 100% var(--cut-sm), 100% 100%, 0 100%);
 }
-.activity-filter .select {
-  width: auto;
-  min-width: 130px;
+button.audit-chip::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--k);
 }
-.activity-table {
-  max-height: 55vh;
-  overflow-y: auto;
-  margin-top: 8px;
+button.audit-chip.on {
+  color: #fff;
+  background: color-mix(in srgb, var(--k) 14%, transparent);
+  box-shadow: inset 0 0 0 1px var(--k);
 }
-.activity-row {
+.audit-table {
+  border-top: 1px solid var(--wire);
+}
+.audit-row {
   display: grid;
-  grid-template-columns: 150px 130px 1fr auto;
-  gap: 10px;
+  grid-template-columns: 130px 110px minmax(150px, 210px) minmax(0, 1fr) 64px;
+  gap: 12px;
   align-items: center;
-  padding: 6px 8px;
+  padding: 7px 8px;
   border-bottom: 1px solid var(--wire);
+  cursor: pointer;
 }
-.activity-row code {
-  color: var(--cyan);
+.audit-row > span {
+  min-width: 0;
 }
-.activity-args {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.audit-row:hover {
+  background: rgb(45 226 255 / 0.04);
+}
+.audit-row.audit-th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--dim);
+  background: var(--deck);
+  cursor: default;
+}
+.audit-row .mono {
   font-family: var(--font-mono);
   font-size: 12px;
 }
-.activity-row.failed .activity-args {
+.audit-row > span:last-child {
+  text-align: right;
+}
+.audit-host,
+.audit-target {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.audit-target {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.audit-tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+.audit-tool code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.audit-dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  background: var(--k);
+}
+/* 发光只给「活的」：悬停或展开的那一行 */
+.audit-row:hover .audit-dot,
+.audit-item.open .audit-dot {
+  box-shadow: 0 0 6px var(--k);
+}
+.audit-item.failed .audit-row {
+  box-shadow: inset 2px 0 0 var(--red);
+}
+.audit-item.failed .audit-target {
   color: var(--red);
+}
+.audit-item.open .audit-row {
+  background: rgb(45 226 255 / 0.07);
+}
+.audit-detail {
+  padding: 10px 14px 14px 18px;
+  background: var(--void);
+  border-bottom: 1px solid var(--wire);
+  border-left: 2px solid var(--cyan);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut-sm)), calc(100% - var(--cut-sm)) 100%, 0 100%);
+}
+.audit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.audit-detail pre {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  padding: 8px 10px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  border: 1px solid var(--wire);
+}
+.audit-detail pre.audit-error {
+  margin-bottom: 8px;
+  color: var(--red);
+  border-color: rgb(255 84 112 / 0.4);
+}
+.audit-empty {
+  padding: 18px 8px;
+}
+button.audit-more {
+  display: block;
+  margin: 12px auto;
+}
+/* 操作记录分组：页面固定高度不滚，卡片撑满剩余空间，只有列表自己滚 */
+.settings-page.fill {
+  overflow: hidden;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+.settings-page.fill .set-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.settings-page.fill .page-card.activity {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 0;
+}
+.settings-page.fill .audit-table {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* 备份表：时间 / 原因 / 原文件 / 大小 / 恢复 */
+.audit-row.backup-row {
+  grid-template-columns: 130px 110px minmax(0, 1fr) 80px 64px;
+  cursor: default;
+}
+.backup-row button {
+  padding: 2px 10px;
 }
 .segmented {
   display: flex;
@@ -5462,7 +6049,8 @@ button.outline-item.hit .outline-no {
   background: linear-gradient(90deg, var(--cyan), var(--magenta), var(--amber), var(--cyan));
   background-size: var(--band) 100%;
   background-position: calc(var(--i) * var(--seg) * -1) 0;
-  opacity: 0;
+  /* 没亮的格子留一道暗槽，看得出是条进度条（全透明时和文字之间像空了一截） */
+  opacity: 0.14;
   animation: color-flow 1.4s linear infinite;
 }
 /* 刚出现的一格闪亮一下再稳住 */
@@ -6018,7 +6606,6 @@ button.outline-item.hit .outline-no {
   color: var(--dim);
 }
 .tool-row .mcp-tools,
-.tool-row .toolbox-detail,
 .tool-server {
   margin-left: 17px;
 }
@@ -6144,18 +6731,6 @@ button.outline-item.hit .outline-no {
   color: var(--dim);
   white-space: nowrap;
 }
-.toolbox-detail {
-  margin: 10px 0 4px 15px;
-  padding: 12px 14px;
-  background: var(--void);
-  border-left: 2px solid var(--wire-hi);
-}
-.toolbox-detail > p.muted {
-  margin: 0 0 4px;
-}
-.toolbox-detail .dialog-actions {
-  margin-top: 10px;
-}
 .toolbox-empty {
   margin: 14px 0 0;
   line-height: 1.7;
@@ -6257,12 +6832,6 @@ button.cloud-name:hover {
 }
 .default-map > p.default-map-note {
   margin: 2px 0 0;
-}
-.builtin-port .number-input {
-  width: 160px;
-}
-.device-card .row {
-  align-items: flex-start;
 }
 /* 主机编辑里的工具勾选 */
 .host-tools {

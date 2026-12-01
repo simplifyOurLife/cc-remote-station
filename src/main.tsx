@@ -11,17 +11,18 @@ import { installTitleRedirect } from "./Tooltip";
 installTitleRedirect();
 
 // 不用 StrictMode：开发态的双重 effect 会多建一条 SSH 会话
-// 主按钮点击时扫过一道光带：重新挂上 class 让动画每次都从头播
-const ZAP = "button.primary, button.danger";
+// 点击反馈：按钮、复选框挂上 .zap 播一次点击动效（主按钮扫光、其余按钮青光 + 文字错位、复选框撕裂，见 App.css）。
+// 先摘掉再挂，连点时每次都从头播；500ms 后摘掉，免得和元素自己的动画打架
+const ZAP = "button, input[type=checkbox]";
+const zapTimers = new WeakMap<Element, number>();
 document.addEventListener("click", (e) => {
   const b = (e.target as Element | null)?.closest?.(ZAP);
   if (!b) return;
   b.classList.remove("zap");
   void (b as HTMLElement).offsetWidth;
   b.classList.add("zap");
-});
-document.addEventListener("animationend", (e) => {
-  if ((e as AnimationEvent).animationName === "btn-sweep") (e.target as Element).classList.remove("zap");
+  clearTimeout(zapTimers.get(b));
+  zapTimers.set(b, window.setTimeout(() => b.classList.remove("zap"), 500));
 });
 
 // 正式包里屏蔽 WebView 自带的浏览器快捷键：开发者工具、刷新（会丢掉所有会话状态）、打印、查看源码、页内查找。

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { noise } from "./SaveButton";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, UpdateInfo, UpdateProgress } from "./api";
+
+const GLYPHS = "#%@!&$*<>/\\|=+?01アカサタナ";
+/** n 个随机乱码字符，检查更新按钮跳字用 */
+const noise = (n: number) => Array.from({ length: n }, () => GLYPHS[Math.floor(Math.random() * GLYPHS.length)]).join("");
 
 /** 发布页：在线升级失败时给用户手动下载；仓库地址和 tauri.conf.json 的 updater.endpoints 保持一致 */
 export const RELEASES_URL = "https://github.com/simplifyOurLife/cc-remote-station/releases/latest";

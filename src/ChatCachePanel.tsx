@@ -4,30 +4,31 @@ import { ask } from "./modal";
 import { hud } from "./copy";
 import { api, ChatCacheInfo, errorText } from "./api";
 import { promptSuggestionsOn, setPromptSuggestions } from "./prefs";
+import { SetRow } from "./SetRow";
 
 const size = (b: number) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : b >= 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`);
 
 /** 设置页「对话」：本机的对话偏好，改了即时保存 */
-export function ChatPrefsPanel() {
+export function ChatPrefsPanel({ onSaved }: { onSaved: () => void }) {
   const [suggest, setSuggest] = useState(promptSuggestionsOn);
   return (
     <section className="page-card host-form">
-      <h3>对话</h3>
-      <label className="checkbox">
+      <h3>偏好</h3>
+      <SetRow
+        label="预测下一步"
+        hint="每轮回复后，输入框里用灰字给出预测的下一句（如「按方案 B 调整」）：Tab 填入后可修改，Enter 直接发送，打字即忽略。每轮多一次很小的请求（和对话共用缓存）"
+      >
         <input
           type="checkbox"
+          className="set-switch"
           checked={suggest}
           onChange={(e) => {
             setSuggest(e.target.checked);
             setPromptSuggestions(e.target.checked);
+            onSaved();
           }}
         />
-        预测下一步
-      </label>
-      <p className="muted small">
-        每轮回复后，输入框里用灰字给出预测的下一句（如「按方案 B 调整」）：Tab 填入后可修改，Enter 直接发送，打字即忽略。每轮会多一次很小的请求（和对话共用缓存）。
-        关掉后不再显示；新开或切换的对话不再请求预测。
-      </p>
+      </SetRow>
     </section>
   );
 }

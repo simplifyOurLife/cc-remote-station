@@ -119,6 +119,7 @@ fn authorized(st: &McpState, headers: &HeaderMap) -> bool {
 /// 工具箱里的本机命令；HTTP 条目走自己的端口映射，不经过这里
 async fn proxy(
     State(st): State<Arc<McpState>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(name): Path<String>,
     method: Method,
     headers: HeaderMap,
@@ -129,7 +130,8 @@ async fn proxy(
     }
     match st.toolbox.enabled(&name) {
         Some(item) if matches!(item.source, crate::settings::Source::Stdio { .. }) => {
-            toolbox::stdio(&st, &item, method, body).await
+            let host = crate::ssh::peer_host(peer.port()).and_then(|id| st.hosts.get(&id).ok()).map(|h| h.name);
+            toolbox::stdio(&st, &item, host.as_deref(), method, body).await
         }
         _ => (StatusCode::NOT_FOUND, format!("MCP 工具箱里没有已启用的本机命令「{name}」")).into_response(),
     }

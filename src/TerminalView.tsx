@@ -446,7 +446,7 @@ export function TerminalView(props: Props) {
           </button>
         </div>
       )}
-      {status.kind === "connecting" && <ConnectScreen host={host} />}
+      <ConnectScreen show={status.kind === "connecting"} ok={status.kind === "connected"} host={host} />
       {status.kind === "lost" && (
         <div className="terminal-banner error">
           <span>连接已断开，{status.retryIn} 秒后自动重连</span>
