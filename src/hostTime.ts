@@ -58,11 +58,21 @@ export function hostShortTime(sec: number, tz: HostTz | null, seconds = false): 
   return `${md} ${time}`;
 }
 
-/** 时区说明，放在提示里 */
-export function tzLabel(tz: HostTz | null): string {
-  if (!tz) return "本机时区（还没读到云主机时区）";
+/** 时区简写：Asia/Shanghai，UTC+08:00 */
+export function tzShort(tz: HostTz): string {
   const sign = tz.offsetMin < 0 ? "-" : "+";
   const abs = Math.abs(tz.offsetMin);
   const off = `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
-  return `云主机时间 ${tz.iana ? `${tz.iana}，` : ""}${off}`;
+  return `${tz.iana ? `${tz.iana}，` : ""}${off}`;
+}
+
+/** 时区说明，放在提示里 */
+export function tzLabel(tz: HostTz | null): string {
+  if (!tz) return "本机时区（还没读到云主机时区）";
+  return `云主机时间 ${tzShort(tz)}`;
+}
+
+/** 云主机和本机是不是同一个时区（按当前 UTC 偏移比） */
+export function sameZoneAsLocal(tz: HostTz | null): boolean {
+  return !tz || tz.offsetMin === -new Date().getTimezoneOffset();
 }

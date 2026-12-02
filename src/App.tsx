@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ask, ModalHost } from "./modal";
 import { SettingsGroup, SettingsPage } from "./SettingsPage";
 import { listen } from "@tauri-apps/api/event";
 import { summarize } from "./ActivityPanel";
 import { McpGroup, McpPage } from "./McpPage";
 import { ChatFork, ChatView } from "./ChatView";
-import { api, AuditEntry, ChatSession, errorText, forwardState, Host, hostToolbox, McpHostStatus, resumeCommand, Settings } from "./api";
+import { api, AuditEntry, ChatSession, ConnState, errorText, forwardState, Host, hostToolbox, McpHostStatus, resumeCommand, Settings } from "./api";
 import { HostForm } from "./HostForm";
 import { HostsPage } from "./HostsPage";
 import { HostMcpDialog, McpTab } from "./HostMcpDialog";
@@ -110,6 +110,26 @@ export default function App() {
   const controls = useRef(new Map<string, PaneControl>());
   /** 各主机 MCP 反向转发状态（只含已连接且开启的） */
   const [mcpStatus, setMcpStatus] = useState<Map<string, McpHostStatus>>(new Map());
+  /** 各窗格的连接状态（主机页状态灯用）：窗格 key → 主机 + 状态 */
+  const [paneConn, setPaneConn] = useState<Record<string, { hostId: string; st: ConnState }>>({});
+  const setConn = (key: string, hostId: string, st: ConnState | null) =>
+    setPaneConn((m) => {
+      if (st ? m[key]?.st === st && m[key]?.hostId === hostId : !(key in m)) return m;
+      const next = { ...m };
+      if (st) next[key] = { hostId, st };
+      else delete next[key];
+      return next;
+    });
+  /** 按主机汇总：有一个窗格连上就算连上，其次连接中，再次断线 */
+  const hostConn = useMemo(() => {
+    const rank = { ok: 3, wait: 2, error: 1 } as const;
+    const m = new Map<string, ConnState>();
+    for (const { hostId, st } of Object.values(paneConn)) {
+      const cur = m.get(hostId);
+      if (!cur || rank[st] > rank[cur]) m.set(hostId, st);
+    }
+    return m;
+  }, [paneConn]);
   /** 正在运行（Claude 还在回答）的对话窗格 */
   const [runningPanes, setRunningPanes] = useState<ReadonlySet<string>>(new Set());
   const setPaneRunning = (key: string, on: boolean) =>
@@ -522,6 +542,7 @@ export default function App() {
           <HostsPage
             hosts={hosts}
             mcpStatus={mcpStatus}
+            connStatus={hostConn}
             onAdd={() => setDialog({ kind: "host", host: null })}
             onImport={() => setDialog({ kind: "import" })}
             onEdit={(h) => setDialog({ kind: "host", host: h })}
@@ -605,7 +626,10 @@ export default function App() {
                   {t.panes.some((p) => runningPanes.has(p.key)) ? (
                     <span className="spinner tab-spinner" />
                   ) : (
-                    <span className="tab-kind">{t.panes[0].kind === "chat" ? "对话" : "终端"}</span>
+                    // 用图标区分，省掉「对话 / 终端」两个字：小机器人 = 对话，>_ = 终端
+                    <span className={`tab-kind ${t.panes[0].kind}`} title={t.panes[0].kind === "chat" ? "对话" : "终端"}>
+                      {t.panes[0].kind === "chat" ? <Logo size={14} /> : ">_"}
+                    </span>
                   )}
                   <span className="tab-title">
                     {t.title || t.host.name}
@@ -760,6 +784,7 @@ export default function App() {
                       onTitle={(title) => patchTab(t.key, { title })}
                       onAttention={() => (t.key !== activeKey || page !== "workspace") && patchTab(t.key, { attention: true })}
                       onRunning={(on) => setPaneRunning(p.key, on)}
+                      onConn={(st) => setConn(p.key, t.host.id, st)}
                       initialSession={p.chatSession}
                       initialDir={p.chatDir}
                       onNewChat={(dir) => openTab(t.host, undefined, "chat", undefined, undefined, dir)}
@@ -769,6 +794,7 @@ export default function App() {
                       onOpenSession={(s, newTab) => openChatSession(t, p.key, s, newTab)}
                       onResumeInTerminal={(s) => resumeInTerminal(t, p.key, s)}
                       onRunInTerminal={(cmd) => openTab(t.host, undefined, undefined, undefined, cmd)}
+                      onEditHost={() => setDialog({ kind: "host", host: t.host })}
                     />
                   ) : (
                     <TerminalView
@@ -786,6 +812,8 @@ export default function App() {
                       onSplit={(dir) => splitPane(t.key, dir)}
                       onClose={() => closePane(t, p.key)}
                       onControl={(ctl) => (ctl ? controls.current.set(p.key, ctl) : controls.current.delete(p.key))}
+                      onConn={(st) => setConn(p.key, t.host.id, st)}
+                      onEditHost={() => setDialog({ kind: "host", host: t.host })}
                     />
                   )}
                   </div>
@@ -797,6 +825,7 @@ export default function App() {
                 <Launchpad
                   hosts={hosts}
                   mcpStatus={mcpStatus}
+                  connStatus={hostConn}
                   onboarding={onboarding}
                   onImport={() => setDialog({ kind: "import" })}
                   onTerminal={(h) => openTab(h)}

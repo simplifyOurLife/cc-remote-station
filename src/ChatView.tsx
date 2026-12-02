@@ -4,6 +4,7 @@ import { FilePreview } from "./FilePreview";
 import { FileLinkContext, FileLinks, PreviewTarget } from "./fileLinks";
 import { Loading } from "./Loading";
 import { ConnectScreen } from "./ConnectScreen";
+import { LinkAlert, LinkFailure } from "./LinkAlert";
 import { Logo } from "./Logo";
 import { UserAvatar } from "./UserAvatar";
 import { hostDateTime, hostShortTime, HostTz, tzLabel, useHostTz } from "./hostTime";
@@ -12,7 +13,7 @@ import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { ask, choose } from "./modal";
 import { PlanCard, QuestionCard } from "./InteractiveCards";
-import { api, ChatSession, errorText, Host, PermissionMode, resumeCommand } from "./api";
+import { api, ChatSession, ConnState, errorText, Host, PermissionMode, resumeCommand } from "./api";
 import {
   addLocalUser,
   ChatState,
@@ -52,11 +53,11 @@ import { ChatQueue, Queued, queued } from "./ChatQueue";
 import { openMenu, selectedText } from "./ContextMenu";
 import { copyText } from "./copy";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChatStatus, nextMode } from "./ChatStatus";
+import { ChatStatus, MODES, nextMode } from "./ChatStatus";
 import { PermissionCard, ToolCard } from "./ToolCard";
 import { kbd, modKey } from "./platform";
 import { coldEstimate, observeQuota, pctText, startCold } from "./quota";
-import { promptSuggestionsOn } from "./prefs";
+import { autoContinueOn, promptSuggestionsOn } from "./prefs";
 
 /**
  * 缓存有效期：超过就按完整上下文重新计费。订阅账号下 CLI 和 stream-json 模式写的都是 1 小时缓存
@@ -110,6 +111,20 @@ function idleText(ms: number): string {
   if (m < 60) return `${m} 分钟`;
   const h = Math.floor(m / 60);
   return h < 48 ? `${h} 小时` : `${Math.floor(h / 24)} 天`;
+}
+
+/**
+ * 这一轮是不是因额度用完而中断：是就返回额度重置时间（Unix 秒）。老版本 CLI 的提示里直接带时间
+ * （「Claude AI usage limit reached|1764000000」）；新版本看额度事件里被拒的窗口，几个窗口都被拒就等最晚的那个
+ */
+function limitResetAt(e: Record<string, any>, limits: ChatState["rateLimits"]): number | null {
+  const text = String(e.result ?? "");
+  if (!e.is_error && !/limit/i.test(text)) return null;
+  const now = Date.now() / 1000;
+  const m = text.match(/\|(\d{10})\b/);
+  if (m && Number(m[1]) > now) return Number(m[1]);
+  const at = Object.values(limits).flatMap((r) => (r.status === "rejected" && r.resetsAt && r.resetsAt > now ? [r.resetsAt] : []));
+  return at.length ? Math.max(...at) : null;
 }
 
 /** 耗时：23s / 1m23s / 1h02m */
@@ -226,6 +241,8 @@ interface Props {
   onAttention: () => void;
   /** 本轮开始/结束运行，顶部标签据此显示运行特效 */
   onRunning: (running: boolean) => void;
+  /** 连接状态变化（主机页的状态灯用）；null = 进程已退出或窗格关闭 */
+  onConn: (st: ConnState | null) => void;
   /** 打开时直接继续的历史会话（「新标签打开」） */
   initialSession?: ChatSession;
   /** 新对话的工作目录（从别的对话点「新对话」开过来的） */
@@ -244,6 +261,8 @@ interface Props {
   onResumeInTerminal: (s: ChatSession) => void;
   /** 新开终端标签并执行这条命令（文件预览的「在终端打开」） */
   onRunInTerminal: (command: string) => void;
+  /** 连接失败卡片上的「编辑主机」 */
+  onEditHost?: () => void;
 }
 
 interface Completion {
@@ -258,6 +277,8 @@ interface Completion {
 
 const draftKey = (hostId: string, cwd: string) => `ccws.draft.${hostId}.${cwd}`;
 const TITLES_KEY = "ccws.sessionTitles";
+/** 某个窗格重命名了会话后广播，其他窗格据此刷新标题 */
+const TITLES_EVENT = "ccws-session-renamed";
 const SESSION_PREFS_KEY = "ccws.sessionPrefs";
 
 interface SessionPrefs {
@@ -351,6 +372,26 @@ export function ChatView(props: Props) {
   const [booting, setBooting] = useState(true);
   /** 启动画面是因为云端有了正常响应才收起的（才播「对焦」收尾；失败/超时直接收掉） */
   const bootOk = useRef(false);
+  /**
+   * 还没连上过就失败（读会话列表 / 启动 claude 报错）：不往对话里插错误行，显示和终端同一张「连接失败」卡片；
+   * 两处报的是同一个连接问题，只留一张。连上之后的错误属于这段对话，照旧插在记录里
+   */
+  const [linkErr, setLinkErr] = useState<LinkFailure | null>(null);
+  const [relinking, setRelinking] = useState(false);
+  /** 第几次尝试连接（卡片上的「第 N 次失败」） */
+  const linkTry = useRef(1);
+  const [sessionsFailed, setSessionsFailed] = useState(false);
+  const linkFailed = (e: unknown, done = true) => {
+    if (done) setRelinking(false);
+    setLinkErr({ message: errorText(e), fails: linkTry.current, at: Date.now() });
+  };
+  /** 启动失败：没连上过就出卡片，连上过就在对话里插一行 */
+  const startFailed = (e: unknown, prefix = "启动云端 claude 失败", extra: Partial<ChatState> = {}) => {
+    if (!bootOk.current) {
+      linkFailed(e);
+      if (Object.keys(extra).length) setState((s) => ({ ...s, ...extra }));
+    } else setState((s) => system({ ...s, ...extra }, `${prefix}：${errorText(e)}`, "error"));
+  };
   /** 左侧会话列表展开/收起（记在本机，所有对话共用） */
   const [showSessions, setShowSessionsState] = useState(() => {
     try {
@@ -582,6 +623,8 @@ export function ChatView(props: Props) {
   const loadSessions = (dir: string | null = listQuery.current.dir) => {
     const seq = listQuery.current.seq + 1;
     listQuery.current = { dir, seq };
+    // 重命名只存本机，刷新时也重读一次（兜底：万一错过了其他窗格的广播）
+    setTitles(loadTitles());
     // 先显示上次的列表，云端结果回来再替换（高延迟链路上要等好几个来回）
     setSessions(cachedSessions(host.id, dir));
     return api
@@ -589,13 +632,17 @@ export function ChatView(props: Props) {
       .then((list) => {
         if (listQuery.current.seq !== seq) return;
         setSessions(list);
+        setSessionsFailed(false);
         cacheSessions(host.id, dir, list);
         return `> 已刷新 · ${list.length} 个会话`;
       })
       .catch((e) => {
         if (listQuery.current.seq !== seq) return;
         setSessions([]);
-        setState((s) => system(s, `读取历史会话失败：${errorText(e)}`, "error"));
+        setSessionsFailed(true);
+        // 还没连上：和启动失败合成一张卡片（是否重连完毕以启动结果为准）
+        if (!bootOk.current) linkFailed(e, false);
+        else setState((s) => system(s, `读取历史会话失败：${errorText(e)}`, "error"));
         return false as const;
       });
   };
@@ -607,6 +654,9 @@ export function ChatView(props: Props) {
     setAllDirs(false);
     if (d !== listQuery.current.dir) loadSessions(d);
   };
+
+  // 连接状态报给主机页（启动云端 claude 时连接中，收到第一个响应算连上，见 ensureStarted / onEvent）；关窗格时撤掉
+  useEffect(() => () => propsRef.current.onConn(null), []);
 
   // 运行状态报给顶部标签；窗格关掉时撤掉
   useEffect(() => {
@@ -631,9 +681,22 @@ export function ChatView(props: Props) {
     if (e.type === "control_response" || e.type === "system") {
       bootOk.current = true;
       setBooting(false);
+      setLinkErr(null);
+      setRelinking(false);
+      propsRef.current.onConn("ok");
     }
-    if (e.type === "exit") setBooting(false);
-    if (e.type === "result") notify(e.is_error ? "Claude 本轮出错" : "Claude 已完成本轮回复");
+    if (e.type === "exit") {
+      setBooting(false);
+      propsRef.current.onConn(null);
+    }
+    // 会话文件位置以 init 为准：新对话、/clear、分叉后的新会话也能同步缓存（目录名编码规则同 chat.rs 列会话）
+    if (e.type === "system" && e.subtype === "init" && e.cwd && e.session_id)
+      cacheFile.current = `${String(e.cwd).replace(/[^a-zA-Z0-9]/g, "-")}/${e.session_id}.jsonl`;
+    if (e.type === "result") {
+      notify(e.is_error ? "Claude 本轮出错" : "Claude 已完成本轮回复");
+      syncCache();
+      lastResult.current = e;
+    }
     if (e.type === "control_request" && e.request?.subtype === "can_use_tool") notify(`Claude 等待审批：${e.request.tool_name}`);
     // MCP 重连/启停有了结果：成功就重新查状态，失败由 reduce 在对话里提示
     if (e.type === "control_response" && String(e.response?.request_id ?? "").startsWith(MCP_ACTION_PREFIX)) {
@@ -655,6 +718,7 @@ export function ChatView(props: Props) {
 
   const ensureStarted = async () => {
     if (chatIdRef.current) return chatIdRef.current;
+    propsRef.current.onConn("wait");
     const channel = new Channel<Record<string, any>>();
     const buf = early.current;
     channel.onmessage = (e) => {
@@ -675,7 +739,10 @@ export function ChatView(props: Props) {
         promptSuggestions: promptSuggestionsOn(),
       },
       channel,
-    );
+    ).catch((e) => {
+      propsRef.current.onConn("error");
+      throw e;
+    });
     if (buf?.dropped) {
       api.chatStop(id);
       return id;
@@ -696,8 +763,17 @@ export function ChatView(props: Props) {
   const warm = () =>
     ensureStarted().catch((e) => {
       setBooting(false);
-      setState((s) => system(s, `启动云端 claude 失败：${errorText(e)}`, "error"));
+      propsRef.current.onConn("error");
+      startFailed(e);
     });
+
+  /** 连接失败卡片上的「重新连接」：会话列表和 claude 一起重试 */
+  const relink = () => {
+    linkTry.current++;
+    setRelinking(true);
+    loadSessions();
+    warm();
+  };
 
   const write = async (message: unknown) => {
     const id = chatIdRef.current;
@@ -751,7 +827,7 @@ export function ChatView(props: Props) {
     const req = p === "usage" ? usageRequest() : p === "context" ? contextRequest() : settingsRequest();
     ensureStarted()
       .then(() => write(req))
-      .catch((e) => setState((s) => system(s, `启动云端 claude 失败：${errorText(e)}`, "error")));
+      .catch((e) => startFailed(e));
   };
   const refreshPanel = (p: "usage" | "context") => {
     setState((s) => ({ ...s, native: { ...s.native, [p]: null } }));
@@ -763,7 +839,7 @@ export function ChatView(props: Props) {
     flagsRef.current = { ...flagsRef.current, [key]: value };
     ensureStarted()
       .then(() => write(flagsRequest({ [key]: value })))
-      .catch((err) => setState((s) => system(s, `启动云端 claude 失败：${errorText(err)}`, "error")));
+      .catch((err) => startFailed(err));
   };
   const changeEffort = (e: string) => applyFlag("effortLevel", e);
 
@@ -771,13 +847,18 @@ export function ChatView(props: Props) {
     setShowMcp(true);
     ensureStarted()
       .then(() => write(mcpStatusRequest()))
-      .catch((e) => setState((s) => system(s, `启动云端 claude 失败：${errorText(e)}`, "error")));
+      .catch((e) => startFailed(e));
   };
 
   const mcpAction = (name: string, enabled?: boolean) => {
     setMcpPending(name);
     write(mcpActionRequest(name, enabled));
   };
+
+  /** 额度用完、等重置后自动继续：reset 为额度重置时间，at 为实际发送时间（Unix 秒） */
+  const [autoWait, setAutoWait] = useState<{ reset: number; at: number } | null>(null);
+  /** 最近一轮的 result：额度事件可能晚于它到，到了再判断一次；发下一条时清掉 */
+  const lastResult = useRef<Record<string, any> | null>(null);
 
   /** text 缺省为输入框内容；输入框为空时按 Enter 发预测，就传预测文字 */
   const send = async (text = input) => {
@@ -788,6 +869,8 @@ export function ChatView(props: Props) {
       setCompletion(null);
       return;
     }
+    // 等额度期间手动发消息：取消自动继续，按用户的来
+    setAutoWait(null);
     // 缓存冷了：第一次按发送只拦下提醒（消息留在输入框），再按一次才真发
     if (coldTokens() !== null) {
       if (!coldArmed) return setColdArmed(true);
@@ -807,6 +890,7 @@ export function ChatView(props: Props) {
   };
 
   const dispatch = async (text: string, imgs: string[]) => {
+    lastResult.current = null;
     nearBottom.current = true;
     setSuggestion(null);
     if (!state.items.length) propsRef.current.onTitle(text.trim().slice(0, 30) || basename(cwd));
@@ -815,17 +899,46 @@ export function ChatView(props: Props) {
       const id = await ensureStarted();
       await api.chatSend(id, userMessage(text, imgs, sessionIdRef.current));
     } catch (e) {
-      setState((s) => system({ ...s, running: false }, `发送失败：${errorText(e)}`, "error"));
+      startFailed(e, "发送失败", { running: false });
     }
   };
 
-  // 一轮结束就发下一条候补
+  // 一轮结束就发下一条候补；等额度恢复期间先不发（发了也是立刻被拒）
   useEffect(() => {
-    if (state.running || queuePaused || queueEditing !== null || !queue.length) return;
+    if (state.running || queuePaused || queueEditing !== null || !queue.length || autoWait) return;
     const [next, ...rest] = queue;
     setQueue(rest);
     dispatch(next.text, next.images);
-  }, [state.running, queuePaused, queueEditing, queue]);
+  }, [state.running, queuePaused, queueEditing, queue, autoWait]);
+
+  useEffect(() => {
+    const e = lastResult.current;
+    if (state.running || !e || autoWait || !autoContinueOn()) return;
+    const reset = limitResetAt(e, state.rateLimits);
+    if (!reset) return;
+    lastResult.current = null;
+    // 重置后多等 1 分钟，再随机错开几秒：多个标签同时用完时不会一起发
+    setAutoWait({ reset, at: reset + 60 + Math.floor(Math.random() * 20) });
+  }, [state.running, state.rateLimits]);
+  /** 到点（或点「立即重试」）：有排队的消息就放行队列，否则发「继续」。直接发算用户事先同意冷启动 */
+  const autoGo = () => {
+    setAutoWait(null);
+    if (state.running) return;
+    if (queue.length) {
+      if (coldTokens() !== null) ackCold();
+      setQueuePaused(false);
+      return;
+    }
+    sendText("继续");
+  };
+  const autoGoRef = useRef(autoGo);
+  autoGoRef.current = autoGo;
+  // 按墙上时间检查而不是一个长定时器：电脑睡眠醒来后发现已过点也会马上继续
+  useEffect(() => {
+    if (!autoWait) return;
+    const t = setInterval(() => Date.now() / 1000 >= autoWait.at && autoGoRef.current(), 15_000);
+    return () => clearInterval(t);
+  }, [autoWait]);
 
   const interrupt = () => {
     setQueuePaused(true);
@@ -870,6 +983,7 @@ export function ChatView(props: Props) {
       chatIdRef.current = null;
     }
     filesRef.current = null;
+    cacheFile.current = null;
     sessionIdRef.current = next.sessionId;
     cwdRef.current = nextCwd;
     freshRef.current = !next.sessionId && !next.items.length;
@@ -879,6 +993,8 @@ export function ChatView(props: Props) {
     setQueue([]);
     setQueuePaused(false);
     setQueueEditing(null);
+    setAutoWait(null);
+    lastResult.current = null;
     // 额度是账号级的、窗口大小跟模型走，换会话都不清空
     setState((s) => withSavedUsage(next, { rateLimits: s.rateLimits, contextWindow: s.usage.contextWindow }));
     setCwd(nextCwd);
@@ -960,6 +1076,19 @@ export function ChatView(props: Props) {
     write(usageRequest());
   };
   const resumeSeq = useRef(0);
+  /** 当前会话在云端的会话文件（从历史打开时直接知道，新对话等 init 事件拼出来）；本机缓存按它存 */
+  const cacheFile = useRef<string | null>(null);
+  /** 缓存同步串行进行：同一缓存文件不能两次同时写 */
+  const cacheSync = useRef<Promise<unknown>>(Promise.resolve());
+  /**
+   * 每轮回复结束把新增部分增量拉进本机缓存（只传新增的几 KB）。否则缓存停在打开会话那一刻，
+   * 重启后再打开先显示旧内容，要等连上云端补拉，刚聊的才突然冒出来
+   */
+  const syncCache = () => {
+    const file = cacheFile.current;
+    if (!file || !sessionIdRef.current || !file.includes(sessionIdRef.current)) return;
+    cacheSync.current = cacheSync.current.then(() => api.chatHistory(host.id, file).catch(() => {}));
+  };
 
   /**
    * 先显示了本机缓存：云端结果回来后有新增就补上。期间用户已经发了消息、或又切走了，就不动界面
@@ -1011,13 +1140,15 @@ export function ChatView(props: Props) {
         lines = await api.chatHistory(host.id, s.file, true);
         if (seq !== resumeSeq.current) return;
       }
-      const remote = api.chatHistory(host.id, s.file);
-      remote.catch(() => {}); // 失败由 refreshFromCloud 提示
+      // 排进缓存同步队列，免得和上一轮结束时的同步同时写缓存
+      const remote = cacheSync.current.then(() => api.chatHistory(host.id, s.file));
+      cacheSync.current = remote.catch(() => {}); // 失败由 refreshFromCloud 提示
       const t1 = performance.now();
       nearBottom.current = true;
       const hist = fromHistory(lines);
       const t2 = performance.now();
       switchTo({ ...hist, sessionId: s.sessionId }, s.cwd);
+      cacheFile.current = s.file;
       setShownFrom(Math.max(0, hist.items.length - PAGE));
       // 耗时分段：读取 = SSH 传输 + 解压 + Rust 解析 + IPC；渲染等下一帧画完再记
       requestAnimationFrame(() =>
@@ -1105,6 +1236,8 @@ export function ChatView(props: Props) {
   /** 直接发一条文字消息（常用命令按钮用，不动输入框） */
   const sendText = async (text: string) => {
     setShowCommands(false);
+    setAutoWait(null);
+    lastResult.current = null;
     // 直接点的命令（如提醒卡上的 /compact）算用户已知情
     if (coldTokens() !== null) ackCold();
     setColdArmed(false);
@@ -1115,7 +1248,7 @@ export function ChatView(props: Props) {
       const id = await ensureStarted();
       await api.chatSend(id, userMessage(text, [], sessionIdRef.current));
     } catch (e) {
-      setState((s) => system({ ...s, running: false }, `发送失败：${errorText(e)}`, "error"));
+      startFailed(e, "发送失败", { running: false });
     }
   };
 
@@ -1217,7 +1350,8 @@ export function ChatView(props: Props) {
   }, [host.id, cwd]);
   const commitRename = () => {
     if (!renaming) return;
-    const next = { ...titles };
+    // 以本机存的最新一份为准：其他窗格可能改过别的会话，不能用本窗格的旧副本覆盖
+    const next = { ...loadTitles() };
     if (renaming.value.trim()) next[renaming.id] = renaming.value.trim();
     else delete next[renaming.id];
     setRenaming(null);
@@ -1229,7 +1363,20 @@ export function ChatView(props: Props) {
     } catch {
       // 存不下就只在本次运行里生效
     }
+    // 通知其他对话窗格（同主机、别的主机都一样，标题按会话 id 存）
+    window.dispatchEvent(new CustomEvent(TITLES_EVENT, { detail: { id: renaming.id, title: renaming.value.trim(), titles: next } }));
   };
+
+  // 别的窗格重命名了会话：列表跟着变；改的正是本窗格打开的会话时，标签名也跟着变
+  useEffect(() => {
+    const onRenamed = (e: Event) => {
+      const d = (e as CustomEvent<{ id: string; title: string; titles: Record<string, string> }>).detail;
+      setTitles(d.titles);
+      if (d.id === sessionIdRef.current) propsRef.current.onTitle(d.title || basename(cwd));
+    };
+    window.addEventListener(TITLES_EVENT, onRenamed);
+    return () => window.removeEventListener(TITLES_EVENT, onRenamed);
+  }, [cwd]);
 
   const deleteSession = async (s: ChatSession) => {
     const ok = await ask(`删除云端会话「${titles[s.sessionId] ?? s.title}」？\n会删除云主机上的会话文件，终端里也无法再 --resume，不可恢复。`, {
@@ -1744,7 +1891,17 @@ export function ChatView(props: Props) {
           <input value={sessionFilter} onChange={(e) => setSessionFilter(e.target.value)} placeholder="搜索会话" />
           <div className="chat-session-list">
             {sessions === null && <Loading text={allDirs ? "正在读取全部历史会话" : "正在读取这个目录的会话"} />}
-            {sessions?.length === 0 && <p className="muted">{allDirs ? "还没有历史会话" : "这个目录下还没有历史会话"}</p>}
+            {sessions?.length === 0 &&
+              (sessionsFailed ? (
+                <p className="sessions-failed">
+                  <b>✕</b> 会话列表读取失败{" "}
+                  <button className="link" onClick={() => loadSessions()}>
+                    重试
+                  </button>
+                </p>
+              ) : (
+                <p className="muted">{allDirs ? "还没有历史会话" : "这个目录下还没有历史会话"}</p>
+              ))}
             {grouped.map(([c, list]) => (
               <div key={c}>
                 {allDirs && (
@@ -2066,13 +2223,73 @@ export function ChatView(props: Props) {
               ↑ 加载更早的消息（还有 {shownFrom} 条）
             </button>
           )}
-          {state.items.length === 0 && !state.running && (
-            <div className="placeholder chat-empty">
-              <Logo size={56} className="logo-idle" />
-              在 {host.name} 的 <code>{cwd}</code> 中和 Claude Code 对话
-              <div className="muted small-text">Enter 发送 · Shift+Enter 换行 · / 命令 · @ 引用文件 · 可粘贴截图 · Esc 中断</div>
-            </div>
-          )}
+          {state.items.length === 0 && !state.running && !linkErr && (() => {
+            // 就绪屏：大号霓虹主机名 + 地址目录一行 + 状态一行；侧栏收起时才列最近会话（展开时和侧栏重复）
+            const recent = showSessions ? [] : (sessions ?? []).filter((s) => s.cwd === cwd).slice(0, 3);
+            const boot = booting ? "wait" : bootOk.current ? "ok" : "idle";
+            const home = `/home/${host.user}`;
+            const shortCwd = cwd === home || cwd.startsWith(home + "/") ? "~" + cwd.slice(home.length) : cwd;
+            return (
+              <div className={`chat-ready ${boot}`}>
+                <div className="chat-ready-frame">
+                  <i />
+                  <i />
+                  <i />
+                  <i />
+                  <Logo size={34} className="logo-idle" />
+                  <h2 className="chat-ready-host">{host.name}</h2>
+                  <div className="chat-ready-where" title={`${host.user}@${host.host}:${cwd}`}>
+                    <b>
+                      {host.user}@{host.host}
+                    </b>{" "}
+                    : {shortCwd}
+                  </div>
+                </div>
+                <div className="chat-ready-status">
+                  <span className="dot" />
+                  {boot === "wait" ? (
+                    <span className="st">正在启动 Claude Code…</span>
+                  ) : boot === "ok" ? (
+                    <>
+                      <span className="st">就绪</span>
+                      <i>│</i>
+                      <span>{model || "默认模型"}</span>
+                      <i>│</i>
+                      <span>{MODES.find((m) => m.value === mode)?.label}</span>
+                    </>
+                  ) : (
+                    <span>发第一条消息时启动</span>
+                  )}
+                </div>
+                {boot === "ok" && (
+                  <div className="chat-ready-prompt">
+                    等待指令<span className="chat-cursor" />
+                  </div>
+                )}
+                {recent.length > 0 && (
+                  <div className="chat-recent">
+                    <h3>
+                      接着聊
+                      <button className="link" onClick={() => setShowSessions(true)}>
+                        全部历史
+                      </button>
+                    </h3>
+                    <ul>
+                      {recent.map((s) => (
+                        <li key={s.sessionId}>
+                          <button onClick={() => openSession(s, false, false)} title={`继续这个会话\n${titles[s.sessionId] ?? s.title}`}>
+                            <span className="ar">▸</span>
+                            <span className="t">{titles[s.sessionId] ?? s.title}</span>
+                            <time title={tzLabel(tz)}>{hostDateTime(s.mtime, tz)}</time>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
           {state.items.slice(shownFrom).map((item, i) => {
             const idx = shownFrom + i;
             const hit = matches.includes(item.key) ? (item.key === currentMatch ? " search-current" : " search-hit") : "";
@@ -2119,6 +2336,18 @@ export function ChatView(props: Props) {
               </div>
             );
           })}
+          {linkErr && (
+            <LinkAlert
+              kind={relinking ? "retry" : "fail"}
+              hostName={host.name}
+              target={`${host.user}@${host.host}:${host.port}`}
+              port={host.port}
+              failure={linkErr}
+              note="会话列表和 Claude 都没启动"
+              onRetry={relink}
+              onEditHost={props.onEditHost}
+            />
+          )}
           {state.streaming && (
             <div className={`chat-msg assistant streaming${state.items[state.items.length - 1]?.kind !== "assistant" ? " first" : ""}`}>
               {state.items[state.items.length - 1]?.kind !== "assistant" && <ClaudeRole />}
@@ -2200,7 +2429,22 @@ export function ChatView(props: Props) {
               ))}
             </div>
           )}
-          {coldTokens() !== null && (
+          {autoWait && (
+            <div className="cold-notice auto-wait">
+              <div className="cold-text">
+                额度已用完，将在 <b title={tzLabel(tz)}>{hostShortTime(autoWait.reset, tz)}</b> 重置后自动继续
+                {queue.length ? `（先发排队的 ${queue.length} 条）` : "（发送「继续」）"}，约 {idleText(Math.max(60_000, autoWait.at * 1000 - Date.now()))}后。
+                期间手动发消息会取消自动继续；那时缓存已过期，这一轮会按完整上下文重新计费。
+              </div>
+              <div className="cold-actions">
+                <button onClick={() => autoGoRef.current()}>立即重试</button>
+                <button className="link" onClick={() => setAutoWait(null)}>
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+          {!autoWait && coldTokens() !== null && (
             <div className={`cold-notice${coldArmed ? " armed" : ""}${coldTokens()! >= COLD_HEAVY_TOKENS ? " heavy" : ""}`}>
               <div className="cold-text">
                 {coldTokens()! >= COLD_HEAVY_TOKENS && <div className="cold-head">⚠ 大会话冷启动：下一条消息会把整段上下文重新写入缓存</div>}

@@ -193,6 +193,9 @@ export interface McpHostStatus {
   forwards: ForwardState[];
 }
 
+/** 终端 / 对话窗格的 SSH 连接状态：已连上 / 连接中（含等输密码、确认主机密钥）/ 断线或失败 */
+export type ConnState = "ok" | "wait" | "error";
+
 /** 主机的转发总体状态：有一条失败就算 error；还没连上为 wait；没启动映射为 null */
 export function forwardState(st: McpHostStatus | undefined): "ok" | "error" | "wait" | null {
   if (!st) return null;

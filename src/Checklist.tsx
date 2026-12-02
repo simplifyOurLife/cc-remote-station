@@ -17,7 +17,10 @@ export function Checklist({
   onImport,
   onTerminal,
   onToolbox,
+  initialOpen,
 }: {
+  /** 完成后从启动台那行小字点开时传 true：直接展开到可选步骤 */
+  initialOpen?: boolean;
   steps: Step[];
   done: number;
   total: number;
@@ -28,8 +31,8 @@ export function Checklist({
   onToolbox: () => void;
 }) {
   const finished = done === total;
-  const [open, setOpen] = useState(!finished);
-  const [showOptional, setShowOptional] = useState(false);
+  const [open, setOpen] = useState(initialOpen ?? !finished);
+  const [showOptional, setShowOptional] = useState(!!initialOpen && finished);
   const required = steps.filter((s) => !s.optional);
   const optional = steps.filter((s) => s.optional);
   // 第一个没完成的必做步骤高亮
@@ -48,7 +51,7 @@ export function Checklist({
           </div>
         );
       case "open":
-        return hosts.length > 0 ? <span className="muted small">在下方主机卡片上点「对话」</span> : null;
+        return hosts.length > 0 ? <span className="muted small">在主机列表里双击主机，或点「＋ 新对话」</span> : null;
       case "files":
       case "cmd":
         return <button onClick={onToolbox}>去设置</button>;

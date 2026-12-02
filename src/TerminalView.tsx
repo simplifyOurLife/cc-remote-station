@@ -11,12 +11,13 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
-import { api, CmdError, errorText, Host, NeedSecret, TrustedKey } from "./api";
+import { api, CmdError, ConnState, errorText, Host, NeedSecret, TrustedKey } from "./api";
 import { isMac, kbd, keychainName, modKey } from "./platform";
 import { openMenu } from "./ContextMenu";
 import { copyText } from "./copy";
 import { TerminalPrefs, themes } from "./prefs";
 import { ConnectScreen } from "./ConnectScreen";
+import { LinkAlert } from "./LinkAlert";
 import { TypeAhead } from "./typeahead";
 
 type Status =
@@ -59,6 +60,10 @@ interface Props {
   onSplit: (dir: "row" | "col") => void;
   onClose: () => void;
   onControl: (ctl: PaneControl | null) => void;
+  /** 连接状态变化（主机页的状态灯用）；null = 已退出或窗格关闭 */
+  onConn: (st: ConnState | null) => void;
+  /** 连接失败卡片上的「编辑主机」 */
+  onEditHost?: () => void;
 }
 
 export function TerminalView(props: Props) {
@@ -88,6 +93,12 @@ export function TerminalView(props: Props) {
   const [fails, setFails] = useState({ n: 0, at: 0 });
   const [trust, setTrust] = useState<TrustedKey | null>(null);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
+  // 连接状态报给主机页的状态灯；窗格关掉时撤掉
+  useEffect(() => {
+    const k = status.kind;
+    propsRef.current.onConn(k === "connected" ? "ok" : k === "lost" || k === "error" ? "error" : k === "exited" ? null : "wait");
+  }, [status.kind]);
+  useEffect(() => () => propsRef.current.onConn(null), []);
   const [remember, setRemember] = useState(true);
   const [secretInput, setSecretInput] = useState("");
   const [search, setSearch] = useState<string | null>(null);
@@ -505,22 +516,16 @@ export function TerminalView(props: Props) {
       )}
       {(status.kind === "error" || status.kind === "exited") && (
         <div className="pane-overlay">
-          <div className={`link-alert ${status.kind}`} role="alert">
-            <div className="link-alert-tag">{status.kind === "error" ? "✕ LINK FAILED" : "■ SESSION ENDED"}</div>
-            <h3>{status.kind === "error" ? `连接 ${host.name} 失败` : "会话已结束"}</h3>
-            <pre className="link-alert-msg">{status.kind === "error" ? status.message : `远端程序已退出（退出码 ${status.code}）`}</pre>
-            {status.kind === "error" && fails.n > 0 && (
-              <p className="muted small-text">
-                第 {fails.n} 次失败 · {new Date(fails.at).toLocaleTimeString("zh-CN", { hour12: false })}
-              </p>
-            )}
-            <div className="dialog-actions">
-              {status.kind === "error" && <button onClick={() => copyText(status.message)}>复制错误</button>}
-              <button className="primary" autoFocus onClick={reconnectNow}>
-                重新连接
-              </button>
-            </div>
-          </div>
+          <LinkAlert
+            kind={status.kind === "error" ? "fail" : "exited"}
+            hostName={host.name}
+            target={`${host.user}@${host.host}:${host.port}`}
+            port={host.port}
+            failure={status.kind === "error" ? { message: status.message, fails: fails.n, at: fails.at } : null}
+            exitCode={status.kind === "exited" ? status.code : null}
+            onRetry={reconnectNow}
+            onEditHost={props.onEditHost}
+          />
         </div>
       )}
     </div>

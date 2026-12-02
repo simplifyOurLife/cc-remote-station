@@ -8,7 +8,7 @@ import { Select } from "./Select";
 import { Loading } from "./Loading";
 import { RefreshButton } from "./RefreshButton";
 import { ChatState, McpServer, ModelOption, NativeInfo } from "./chatModel";
-import { hostShortTime, HostTz, tzLabel } from "./hostTime";
+import { hostShortTime, HostTz, sameZoneAsLocal, tzLabel, tzShort } from "./hostTime";
 import { MODES } from "./ChatStatus";
 import { copyText } from "./copy";
 
@@ -137,6 +137,14 @@ function Behaviors({ title, b, onSend, onOpenMcp }: { title: string; b: any; onS
   );
 }
 
+/** 距重置还有多久：12 分钟 / 3 小时 5 分 / 2 天 4 小时 */
+function untilText(sec: number): string {
+  const m = Math.max(1, Math.ceil(sec / 60));
+  if (m < 60) return `${m} 分钟`;
+  const h = Math.floor(m / 60);
+  return h < 48 ? `${h} 小时 ${m % 60} 分` : `${Math.floor(h / 24)} 天 ${h % 24} 小时`;
+}
+
 export function UsagePanel(p: {
   data: NativeInfo["usage"];
   tz: HostTz | null;
@@ -152,6 +160,12 @@ export function UsagePanel(p: {
   const session = ok ? d.session : null;
   const spend = rl?.spend;
   const breakdown: any[] = rl?.seven_day_breakdown?.rows ?? [];
+  // 云主机时钟每秒走，重置倒计时跟着更新
+  const [now, setNow] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now() / 1000), 1000);
+    return () => clearInterval(t);
+  }, []);
   return (
     <Panel
       title={
@@ -164,6 +178,15 @@ export function UsagePanel(p: {
       data={d}
       onClose={p.onClose}
     >
+      {/* 重置时间按云主机时区显示：把云主机现在几点摆在最上面，跨时区也能对上 */}
+      <div className="host-clock" title={tzLabel(p.tz)}>
+        <span className="muted">云主机现在</span>
+        <b>{hostShortTime(now, p.tz, true)}</b>
+        <span className="muted">{p.tz ? tzShort(p.tz) : "还没读到云主机时区，暂按本机"}</span>
+        {!sameZoneAsLocal(p.tz) && (
+          <span className="muted">· 本机 {new Date(now * 1000).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
+        )}
+      </div>
       {!ok && <Failed data={d} what="用量" />}
       {ok && (
         <>
@@ -179,7 +202,7 @@ export function UsagePanel(p: {
                     pct={l.percent ?? 0}
                     value={`${l.percent ?? 0}%`}
                     tone={l.severity && l.severity !== "normal" ? "warn" : undefined}
-                    note={at ? `${hostShortTime(at, p.tz)} 重置` : undefined}
+                    note={at ? `${hostShortTime(at, p.tz)} 重置${at > now ? ` · ${untilText(at - now)}后` : ""}` : undefined}
                   />
                 );
               })}

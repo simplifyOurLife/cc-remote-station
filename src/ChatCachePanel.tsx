@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { ask } from "./modal";
 import { hud } from "./copy";
 import { api, ChatCacheInfo, errorText } from "./api";
-import { promptSuggestionsOn, setPromptSuggestions } from "./prefs";
+import { autoContinueOn, promptSuggestionsOn, setAutoContinue, setPromptSuggestions } from "./prefs";
 import { SetRow } from "./SetRow";
 
 const size = (b: number) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` : b >= 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`);
@@ -11,6 +11,7 @@ const size = (b: number) => (b >= 1 << 30 ? `${(b / (1 << 30)).toFixed(1)} GB` :
 /** 设置页「对话」：本机的对话偏好，改了即时保存 */
 export function ChatPrefsPanel({ onSaved }: { onSaved: () => void }) {
   const [suggest, setSuggest] = useState(promptSuggestionsOn);
+  const [autoGo, setAutoGo] = useState(autoContinueOn);
   return (
     <section className="page-card host-form">
       <h3>偏好</h3>
@@ -25,6 +26,21 @@ export function ChatPrefsPanel({ onSaved }: { onSaved: () => void }) {
           onChange={(e) => {
             setSuggest(e.target.checked);
             setPromptSuggestions(e.target.checked);
+            onSaved();
+          }}
+        />
+      </SetRow>
+      <SetRow
+        label="额度恢复后自动继续"
+        hint="额度用完导致回复中断时，等到额度重置（再多等约 1 分钟）自动发「继续」；有排队的消息就改发排队的。需要工具和这个对话标签一直开着。那时缓存早已过期，这一轮会按完整上下文重新计费"
+      >
+        <input
+          type="checkbox"
+          className="set-switch"
+          checked={autoGo}
+          onChange={(e) => {
+            setAutoGo(e.target.checked);
+            setAutoContinue(e.target.checked);
             onSaved();
           }}
         />

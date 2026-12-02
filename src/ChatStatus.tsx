@@ -23,7 +23,12 @@ const WINDOWS: Record<string, string> = {
   seven_day: "7 天窗口",
   seven_day_opus: "7 天 Opus",
   seven_day_sonnet: "7 天 Sonnet",
+  // CLI 自己把它叫 "Fable limit"：订阅里单独给 Fable 的 7 天额度
+  seven_day_overage_included: "7 天 Fable",
+  overage: "额度外用量",
 };
+/** 状态栏芯片显示的两个主窗口；其余窗口只在悬浮详情里列出 */
+const MAIN_WINDOWS = ["five_hour", "seven_day"];
 
 const kTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
@@ -60,8 +65,15 @@ function windowView(r: RateLimit | undefined, now: number, tz: HostTz | null): C
   const name = WINDOWS[r.window] ?? r.window;
   const remain = r.resetsAt ? r.resetsAt - now : null;
   const at = r.resetsAt ? hostShortTime(r.resetsAt, tz) : "";
-  // 已过重置时间：新窗口还没开始计，就是 0%
-  if (remain !== null && remain <= 0) return { cls: "ok", fill: 0, value: "0%", reset: null, line: `${name}：${at} 已重置，下次回复后刷新` };
+  // 已过重置时间：新窗口还没开始计，就是 0%。附加窗口（如 Fable）可能很久没用，重置时间停在过去
+  if (remain !== null && remain <= 0)
+    return {
+      cls: "ok",
+      fill: 0,
+      value: "0%",
+      reset: null,
+      line: MAIN_WINDOWS.includes(r.window) ? `${name}：${at} 已重置，下次回复后刷新` : `${name}：已用 0%（本周期还没用过）`,
+    };
   const reset = remain !== null ? left(remain) : null;
   if (r.status === "rejected") return { cls: "bad", fill: 100, value: "用尽", reset, line: `${name}：已用尽${at ? `，${at} 恢复` : ""}` };
   const pct = r.usedPct;

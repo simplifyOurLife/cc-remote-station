@@ -64,6 +64,23 @@ export function setPromptSuggestions(on: boolean) {
   }
 }
 
+/** 对话的「额度恢复后自动继续」开关（存本机，默认关）：额度用完时等到重置时间自动发「继续」 */
+const AUTO_CONTINUE_KEY = "ccws.autoContinue";
+export function autoContinueOn(): boolean {
+  try {
+    return localStorage.getItem(AUTO_CONTINUE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+export function setAutoContinue(on: boolean) {
+  try {
+    localStorage.setItem(AUTO_CONTINUE_KEY, on ? "1" : "0");
+  } catch {
+    // 存不下就按默认
+  }
+}
+
 export const themes: Record<TerminalPrefs["theme"], ITheme> = {
   // 与界面同一套夜间配色：紫黑底、青电光标、洋红选区，ANSI 色调成霓虹但保证在深底上可读
   neon: {
