@@ -1,0 +1,15 @@
+/* 全局样式入口：按顺序引入，顺序就是层叠顺序，别调换 */
+@import "./base.css";
+@import "./layout.css";
+@import "./pages.css";
+@import "./hosts.css";
+@import "./tabs-menus.css";
+@import "./panes.css";
+@import "./controls.css";
+@import "./dialogs.css";
+@import "./activity.css";
+@import "./chat.css";
+@import "./chat-messages.css";
+@import "./file-preview.css";
+@import "./chat-content.css";
+@import "./toolbox.css";

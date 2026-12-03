@@ -4,6 +4,7 @@ import { ask } from "./modal";
 import { NumberInput } from "./NumberInput";
 import { copyText } from "./copy";
 import { SetRow } from "./SetRow";
+import { FileAlert, fileAlert, setFileAlert } from "./prefs";
 import { api, BUILTIN_NAME, COMMAND_MODES, CommandMode, defaultCloudName, errorText, Settings, SettingsField } from "./api";
 
 type Patch = Partial<Pick<Settings, SettingsField>>;
@@ -146,6 +147,35 @@ function CommandControl({
   );
 }
 
+const FILE_ALERTS: { value: FileAlert; label: string }[] = [
+  { value: "off", label: "关闭" },
+  { value: "delete", label: "删除和移动" },
+  { value: "all", label: "所有改动" },
+];
+
+/** 云端改动本机文件时弹系统通知 */
+function FileAlertRow() {
+  const [v, setV] = useState(fileAlert);
+  return (
+    <SetRow label="改动提醒" hint="云端 Claude 删除、移动或写入本机文件时弹系统通知；误改可在「操作记录 → 文件备份」恢复">
+      <div className="segmented">
+        {FILE_ALERTS.map((a) => (
+          <button
+            key={a.value}
+            className={v === a.value ? "on" : ""}
+            onClick={() => {
+              setFileAlert(a.value);
+              setV(a.value);
+            }}
+          >
+            {a.label}
+          </button>
+        ))}
+      </div>
+    </SetRow>
+  );
+}
+
 /** 本机权限：云端能访问的目录、命令执行模式和白名单，改了即时保存 */
 export function PermsPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
   const { s, error, commit } = useSettings(onSaved);
@@ -174,6 +204,7 @@ export function PermsPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
           {s.roots.length === 0 && <li className="muted">还没有添加，云端目前访问不到任何文件</li>}
         </ul>
         <button onClick={addRoot}>添加目录…</button>
+        <FileAlertRow />
       </section>
       <CommandControl
         mode={s.commandMode}

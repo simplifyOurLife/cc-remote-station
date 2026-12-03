@@ -1,5 +1,5 @@
 import { RefObject, useEffect, useMemo, useRef, useState } from "react";
-import { Item, itemText } from "./chatModel";
+import { collapsePastes, Item, itemText } from "./chatModel";
 
 /**
  * 对话右侧的提问导航（类似 Codex）：每次提问一条等距短横线，正在看的那一轮加长高亮，
@@ -23,7 +23,7 @@ export function ChatMinimap({
     const list: { key: string; idx: number; text: string; hit: boolean }[] = [];
     items.forEach((it, i) => {
       if (it.kind === "user") {
-        list.push({ key: it.key, idx: i, text: itemText(it).replace(/\s+/g, " ").trim() || "[图片]", hit: false });
+        list.push({ key: it.key, idx: i, text: collapsePastes(itemText(it)).replace(/\s+/g, " ").trim() || "[图片]", hit: false });
       }
       // 命中算在它所属的那一轮（最近的一次提问）上
       if (hitSet.has(it.key) && list.length) list[list.length - 1].hit = true;

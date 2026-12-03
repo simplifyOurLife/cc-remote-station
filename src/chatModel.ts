@@ -513,6 +513,34 @@ export function toMarkdown(s: ChatState, title: string): string {
   return parts.join("\n");
 }
 
+// ---- 粘贴的大段文字：输入框里折叠成卡片，发送时包成 <pasted_text> 拼在消息末尾 ----
+
+export const isLongPaste = (t: string) => t.length > 2000 || t.split("\n").length > 30;
+
+const PASTED_RE = /<pasted_text name="([^"]*)">\n([\s\S]*?)\n<\/pasted_text>/g;
+
+export const pasteName = (i: number) => `粘贴文本${i + 1}.txt`;
+
+export const lineCount = (t: string) => t.split("\n").length;
+
+export function withPastes(text: string, pastes: string[]): string {
+  const blocks = pastes.map((p, i) => `<pasted_text name="${pasteName(i)}">\n${p}\n</pasted_text>`);
+  return [text.trim() ? text : "", ...blocks].filter(Boolean).join("\n\n");
+}
+
+/** 拆成正文和粘贴块，用于渲染卡片、重新编辑 */
+export function splitPastes(text: string): { text: string; pastes: { name: string; body: string }[] } {
+  const pastes: { name: string; body: string }[] = [];
+  const rest = text.replace(PASTED_RE, (_, name, body) => (pastes.push({ name, body }), "")).trim();
+  return { text: rest, pastes };
+}
+
+/** 一行展示用：粘贴块压成「📄 文件名」 */
+export const collapsePastes = (text: string) => text.replace(PASTED_RE, (_, name) => `📄 ${name}`);
+
+/** 复制用：去掉标记只留粘贴的原文 */
+export const unwrapPastes = (text: string) => text.replace(PASTED_RE, (_, __, body) => body);
+
 // ---- 发往云端的消息 ----
 
 export function userMessage(text: string, images: string[], sessionId: string | null) {

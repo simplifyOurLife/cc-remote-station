@@ -81,6 +81,25 @@ export function setAutoContinue(on: boolean) {
   }
 }
 
+/** 云端经 MCP 改动本机文件时的系统通知（存本机）：off 关闭 / delete 删除和移动（默认）/ all 所有改动 */
+export type FileAlert = "off" | "delete" | "all";
+const FILE_ALERT_KEY = "ccws.fileAlert";
+export function fileAlert(): FileAlert {
+  try {
+    const v = localStorage.getItem(FILE_ALERT_KEY);
+    return v === "off" || v === "all" ? v : "delete";
+  } catch {
+    return "delete";
+  }
+}
+export function setFileAlert(v: FileAlert) {
+  try {
+    localStorage.setItem(FILE_ALERT_KEY, v);
+  } catch {
+    // 存不下就按默认
+  }
+}
+
 export const themes: Record<TerminalPrefs["theme"], ITheme> = {
   // 与界面同一套夜间配色：紫黑底、青电光标、洋红选区，ANSI 色调成霓虹但保证在深底上可读
   neon: {

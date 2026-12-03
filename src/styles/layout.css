@@ -1,0 +1,332 @@
+/* ---------- 整体布局 ---------- */
+
+/* 整体：自绘标题栏 + 下方的导航和内容 */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.app {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* 自绘标题栏：可拖动、双击最大化；子元素不接收鼠标，点击都算在标题栏上（按钮除外） */
+.titlebar {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+  flex-shrink: 0;
+  padding-left: 14px;
+  background:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.02) 0 1px, transparent 1px 3px),
+    #0d0a1e;
+  user-select: none;
+}
+.titlebar::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--cyan), rgb(255 61 154 / 0.6) 45%, var(--wire) 80%);
+  opacity: 0.7;
+  pointer-events: none;
+}
+/* macOS：红黄绿灯在左上角（trafficLightPosition 14,16），面包屑往右让 */
+.titlebar.mac {
+  height: 36px;
+  padding-left: 84px;
+}
+.titlebar-crumbs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  /* 留出左侧和上下的空间给旋转菱形的光晕（否则被 overflow 裁掉一块），负外边距抵消，位置不变 */
+  padding: 6px 0 6px 10px;
+  margin: -6px 0 -6px -10px;
+  white-space: nowrap;
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-size: 11.5px;
+  color: var(--dim);
+  pointer-events: none;
+}
+.titlebar-crumbs .current {
+  color: var(--ink);
+}
+.titlebar-sep {
+  margin-right: 8px;
+  color: var(--magenta);
+}
+/* 左端一颗青色菱形，当作应用在线标记 */
+.titlebar-mark {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan);
+}
+.titlebar-controls {
+  display: flex;
+}
+.win-btn {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  padding: 0;
+  color: var(--dim);
+  background: none;
+  border: none;
+  clip-path: none;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.win-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+}
+.win-btn:hover:not(:disabled) {
+  color: var(--cyan);
+  background: rgb(45 226 255 / 0.1);
+  box-shadow: inset 0 -2px 0 var(--cyan);
+}
+.win-btn:hover:not(:disabled) svg {
+  filter: drop-shadow(0 0 3px var(--cyan));
+}
+.win-btn.close:hover:not(:disabled) {
+  color: #fff;
+  background: rgb(255 84 112 / 0.85);
+  box-shadow: 0 0 16px rgb(255 84 112 / 0.5);
+}
+.win-btn.close:hover:not(:disabled) svg {
+  filter: none;
+}
+
+/* 左侧导航：品牌 + 四个页面 + 底部云端活动 */
+.rail {
+  width: 196px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px 10px;
+  overflow: hidden;
+  user-select: none;
+  transition:
+    width 0.18s ease-out,
+    padding 0.18s ease-out;
+  border-right: 1px solid var(--wire);
+  /* 极淡的扫描线，只在导航栏 */
+  background:
+    repeating-linear-gradient(to bottom, rgb(255 255 255 / 0.018) 0 1px, transparent 1px 3px),
+    var(--deck);
+}
+.rail-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 16px 6px 14px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--wire);
+}
+/* 品牌字：青电光标块表示“在线” */
+.brand {
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+.brand::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  margin-left: 4px;
+  vertical-align: -1px;
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan);
+}
+.rail-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.rail-tagline {
+  font-size: 11.5px;
+}
+.logo {
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 4px rgb(255 61 154 / 0.45));
+}
+/* 偶尔眨一下眼，只有这一处动效 */
+.logo-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: logo-blink 6s infinite;
+}
+@keyframes logo-blink {
+  0%, 96%, 100% { transform: scaleY(1); }
+  98% { transform: scaleY(0.15); }
+}
+.rail-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  background: none;
+  border: none;
+  border-left: 2px solid transparent;
+  color: var(--dim);
+  text-align: left;
+  font-size: 13.5px;
+}
+.rail-item:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--deck-2);
+}
+.rail-item.active {
+  color: #fff;
+  background: var(--deck-2);
+  border-left-color: var(--magenta);
+}
+.rail-icon {
+  width: 18px;
+  text-align: center;
+  color: var(--cyan);
+}
+.rail-label {
+  flex: 1;
+  white-space: nowrap;
+}
+.rail-brand-text {
+  white-space: nowrap;
+}
+.rail-count {
+  min-width: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--void);
+  background: var(--cyan);
+}
+/* 收起/展开导航 */
+.rail-toggle {
+  margin-top: 8px;
+  padding: 5px 0;
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-size: 12px;
+  color: var(--dim);
+  background: none;
+  border: none;
+  box-shadow: inset 0 0 0 1px var(--wire);
+  clip-path: none;
+}
+.rail-toggle:hover:not(:disabled) {
+  color: var(--cyan);
+  background: rgb(45 226 255 / 0.06);
+  box-shadow: inset 0 0 0 1px var(--cyan);
+  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+}
+/* 收起后的窄条：只留机器人、页面图标、计数和提醒点，页面名用悬停提示看 */
+.rail.collapsed {
+  width: 56px;
+  padding: 0 6px 10px;
+}
+.rail.collapsed .rail-brand {
+  justify-content: center;
+  padding: 16px 0 14px;
+}
+.rail.collapsed .rail-brand-text,
+.rail.collapsed .rail-label {
+  display: none;
+}
+.rail.collapsed .rail-item {
+  position: relative;
+  justify-content: center;
+  padding: 10px 0;
+}
+.rail.collapsed .rail-icon {
+  width: auto;
+  font-size: 15px;
+}
+.rail.collapsed .rail-count {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  padding: 0 3px;
+  font-size: 10px;
+  line-height: 14px;
+}
+.rail.collapsed .rail-item .tab-dot,
+.rail.collapsed .rail-item .mcp-dot {
+  position: absolute;
+  bottom: 5px;
+  right: 6px;
+  margin: 0;
+}
+/* MCP 转发状态点：在线就发光 */
+.mcp-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 7px;
+  flex-shrink: 0;
+  vertical-align: middle;
+  transform: rotate(45deg);
+}
+.mcp-dot.ok {
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan);
+}
+.mcp-dot.error {
+  background: var(--red);
+}
+/* 映射还没连上（正在连接 / 等终端连接）：琥珀色慢闪 */
+.mcp-dot.wait {
+  background: var(--amber);
+  animation: lost-blink 1.4s ease-in-out infinite;
+}
+/* 工具箱页：映射走的是独立连接还是借用终端连接 */
+.fwd-via {
+  margin-right: 8px;
+  padding: 0 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--cyan);
+  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.35);
+}
+
+.main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.app-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.app-error.app-error {
+  margin: 0;
+}
+.app-error button.icon {
+  margin-left: auto;
+  color: #ffc9d3;
+}

@@ -1,0 +1,208 @@
+/* ---------- 标签栏 ---------- */
+
+.tabs {
+  display: flex;
+  height: 36px;
+  background: var(--deck);
+  border-bottom: 1px solid var(--wire);
+}
+.tab-strip {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  user-select: none;
+  /* 标签栏太矮，滚动条会压在标签上；用滚轮横向滚动 */
+  scrollbar-width: none;
+}
+.tab-strip::-webkit-scrollbar {
+  display: none;
+}
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 16px;
+  color: var(--dim);
+  cursor: pointer;
+  white-space: nowrap;
+  border-right: 1px solid var(--wire);
+}
+.tab:hover {
+  color: var(--ink);
+}
+/* 当前标签：切掉右上角 + 底部洋红光线 */
+.tab.active {
+  color: #fff;
+  background: var(--void);
+  border-right-color: transparent;
+  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
+  box-shadow: inset 0 -2px 0 var(--magenta);
+}
+/* 对话运行中：底部一束青光来回扫，标签底色微微泛青；切走了也一眼看得到 */
+.tab.running {
+  position: relative;
+  color: var(--ink);
+  background: linear-gradient(180deg, transparent 40%, rgb(45 226 255 / 0.08));
+}
+.tab.running.active {
+  background: linear-gradient(180deg, var(--void) 40%, rgb(45 226 255 / 0.1));
+}
+.tab.running::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--cyan), #fff, var(--cyan), transparent) -70% 0 / 40% 2px no-repeat;
+  filter: drop-shadow(0 0 4px var(--cyan));
+  animation: tab-scan 1.6s linear infinite;
+  pointer-events: none;
+}
+@keyframes tab-scan {
+  to {
+    background-position: 170% 0;
+  }
+}
+/* 运行中：类型标签换成一个不带框的小信号条 */
+.spinner.tab-spinner {
+  margin: 0 8px 0 6px;
+}
+/* 正在拖动的标签 */
+.tab.dragging {
+  opacity: 0.75;
+  cursor: grabbing;
+  background: rgb(45 226 255 / 0.12);
+}
+.tab-title {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  transform: rotate(45deg);
+  background: var(--amber);
+  box-shadow: 0 0 8px var(--amber);
+}
+.tab-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-left: 1px solid var(--wire);
+}
+.tab-tools button.act-btn {
+  padding: 2px 8px;
+}
+/* 窗口窄时标签栏的操作只留图标，给标签让位 */
+@media (max-width: 1180px) {
+  .tab-tools button.act-btn span {
+    display: none;
+  }
+}
+
+/* ---------- 菜单 ---------- */
+
+.menu-anchor {
+  position: relative;
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: 30px;
+  min-width: 300px;
+  background: var(--deck);
+  border: 1px solid var(--wire-hi);
+  padding: 4px;
+  z-index: 20;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.5);
+}
+/* 挂在 body 上的菜单（PopupMenu）：位置由脚本算，层级高于页面、低于弹窗 */
+.menu.popup-menu {
+  position: fixed;
+  right: auto;
+  max-width: min(420px, calc(100vw - 16px));
+  z-index: 40;
+}
+.menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 10px;
+  cursor: pointer;
+  border-left: 2px solid transparent;
+}
+.menu-item:hover,
+.menu-item.selected {
+  background: var(--deck-2);
+  border-left-color: var(--cyan);
+}
+/* 右键菜单：左侧功能、右侧快捷键 */
+.menu.context-menu {
+  min-width: 200px;
+  z-index: 120;
+}
+.context-menu .menu-item {
+  align-items: center;
+  padding: 6px 10px;
+}
+.menu-kbd {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--dim);
+}
+.menu-item.danger {
+  color: var(--red);
+}
+.menu-item.danger:hover {
+  border-left-color: var(--red);
+}
+.menu-item.disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.menu-item.disabled:hover {
+  background: none;
+  border-left-color: transparent;
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--wire);
+}
+/* 常用命令：命令名左列不压缩，说明左对齐、太长省略（悬停看全）；太多就在菜单内滚动 */
+.menu.commands-menu {
+  width: min(460px, calc(100vw - 16px));
+  max-width: none;
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+}
+.commands-menu .menu-item {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.commands-menu .menu-item > :first-child {
+  flex-shrink: 0;
+}
+.commands-menu .menu-hint {
+  flex: 1;
+  text-align: left;
+}
+/* 菜单项右侧的说明：太长就截断 */
+.menu-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  text-align: right;
+}
+.menu-foot {
+  border-top: 1px solid var(--wire);
+  margin-top: 4px;
+  color: var(--dim);
+}

@@ -5,18 +5,39 @@ import { FileLinkContext, FileLinks, PreviewTarget } from "./fileLinks";
 import { Loading } from "./Loading";
 import { ConnectScreen } from "./ConnectScreen";
 import { LinkAlert, LinkFailure } from "./LinkAlert";
-import { Logo } from "./Logo";
-import { UserAvatar } from "./UserAvatar";
-import { hostDateTime, hostShortTime, HostTz, tzLabel, useHostTz } from "./hostTime";
+import { useHostTz } from "./hostTime";
+import { AutoWaitNotice, ChatMessage, ClaudeRole, ColdNotice, Elapsed, ReadyScreen } from "./ChatParts";
+import { SessionPicker, SessionSidebar } from "./SessionSidebar";
+import {
+  basename,
+  cacheSessions,
+  cachedSessions,
+  CHAT_WIDTH_DEFAULT,
+  CHAT_WIDTH_KEY,
+  CHAT_WIDTH_MIN,
+  draftKey,
+  limitResetAt,
+  loadTitles,
+  loadUsage,
+  rememberSessionPrefs,
+  savedChatWidth,
+  saveUsage,
+  sessionPrefs,
+  TITLES_EVENT,
+  TITLES_KEY,
+  withSavedUsage,
+} from "./chatShared";
 import { Channel } from "@tauri-apps/api/core";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { ask, choose } from "./modal";
 import { PlanCard, QuestionCard } from "./InteractiveCards";
-import { api, ChatSession, ConnState, errorText, Host, PermissionMode, resumeCommand } from "./api";
+import { api, ChatSession, ConnState, errorText, Host, PermissionMode } from "./api";
 import {
   addLocalUser,
   ChatState,
+  collapsePastes,
   contextRequest,
   controlRequest,
   emptyState,
@@ -24,14 +45,20 @@ import {
   flagsRequest,
   fromHistory,
   initializeRequest,
+  isLongPaste,
   Item,
   itemText,
   lastUserAt,
+  lineCount,
   MCP_ACTION_PREFIX,
   mcpActionRequest,
   mcpStatusRequest,
   PermissionRequest,
+  pasteName,
   SlashCommand,
+  splitPastes,
+  unwrapPastes,
+  withPastes,
   permissionAllow,
   permissionDeny,
   permissionReply,
@@ -44,7 +71,6 @@ import {
 } from "./chatModel";
 import { Markdown } from "./Markdown";
 import { AgentsPanel, ConfigPanel, ContextPanel, ModelPanel, OutputStylePanel, StatusPanel, UsagePanel } from "./NativePanels";
-import { RefreshButton } from "./RefreshButton";
 import { McpPanel } from "./McpPanel";
 import { Combo } from "./Select";
 import { PopupMenu } from "./PopupMenu";
@@ -53,10 +79,10 @@ import { ChatQueue, Queued, queued } from "./ChatQueue";
 import { openMenu, selectedText } from "./ContextMenu";
 import { copyText } from "./copy";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChatStatus, MODES, nextMode } from "./ChatStatus";
-import { PermissionCard, ToolCard } from "./ToolCard";
+import { ChatStatus, nextMode } from "./ChatStatus";
+import { PermissionCard } from "./ToolCard";
 import { kbd, modKey } from "./platform";
-import { coldEstimate, observeQuota, pctText, startCold } from "./quota";
+import { coldEstimate, observeQuota, startCold } from "./quota";
 import { autoContinueOn, promptSuggestionsOn } from "./prefs";
 
 /**
@@ -77,116 +103,6 @@ const PAGE = 60;
 const SUGGEST_QUIET_MS = 2000;
 const MODELS = ["", "opus", "sonnet", "haiku"];
 const SESSIONS_KEY = "ccws.chatSessionsOpen";
-
-/** 历史会话列表的本地缓存（按主机 + 目录），打开时先显示它 */
-const listCacheKey = (hostId: string, dir: string | null) => `ccws.sessionList.${hostId}.${dir ?? "*"}`;
-function cachedSessions(hostId: string, dir: string | null): ChatSession[] | null {
-  try {
-    return JSON.parse(localStorage.getItem(listCacheKey(hostId, dir)) ?? "null");
-  } catch {
-    return null;
-  }
-}
-function cacheSessions(hostId: string, dir: string | null, list: ChatSession[]) {
-  try {
-    localStorage.setItem(listCacheKey(hostId, dir), JSON.stringify(list));
-  } catch {
-    // 存不下就不缓存
-  }
-}
-
-/** Claude 回复上的角色标：小机器人 + CLAUDE */
-function ClaudeRole() {
-  return (
-    <div className="msg-role" aria-hidden="true">
-      <Logo size={18} className="logo-role" />
-      CLAUDE
-    </div>
-  );
-}
-
-/** 闲置多久：8 分钟 / 3 小时 / 2 天 */
-function idleText(ms: number): string {
-  const m = Math.floor(ms / 60_000);
-  if (m < 60) return `${m} 分钟`;
-  const h = Math.floor(m / 60);
-  return h < 48 ? `${h} 小时` : `${Math.floor(h / 24)} 天`;
-}
-
-/**
- * 这一轮是不是因额度用完而中断：是就返回额度重置时间（Unix 秒）。老版本 CLI 的提示里直接带时间
- * （「Claude AI usage limit reached|1764000000」）；新版本看额度事件里被拒的窗口，几个窗口都被拒就等最晚的那个
- */
-function limitResetAt(e: Record<string, any>, limits: ChatState["rateLimits"]): number | null {
-  const text = String(e.result ?? "");
-  if (!e.is_error && !/limit/i.test(text)) return null;
-  const now = Date.now() / 1000;
-  const m = text.match(/\|(\d{10})\b/);
-  if (m && Number(m[1]) > now) return Number(m[1]);
-  const at = Object.values(limits).flatMap((r) => (r.status === "rejected" && r.resetsAt && r.resetsAt > now ? [r.resetsAt] : []));
-  return at.length ? Math.max(...at) : null;
-}
-
-/** 耗时：23s / 1m23s / 1h02m */
-function duration(ms: number): string {
-  const s = Math.max(0, Math.round(ms / 1000));
-  if (s < 60) return `${s}s`;
-  if (s < 3600) return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
-  return `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
-}
-
-/** 正在工作时的实时计时，每秒走一次 */
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  return <span className="elapsed">{duration(now - since)}</span>;
-}
-
-/** 你的消息上的角色标：发送时间 + 你 + 兜帽黑客头像 */
-function UserRole({ at, tz }: { at?: number; tz: HostTz | null }) {
-  return (
-    <div className="msg-role user-role">
-      {at && (
-        <span className="msg-time" title={hostDateTime(at / 1000, tz)}>
-          {hostShortTime(at / 1000, tz)}
-        </span>
-      )}
-      你
-      <UserAvatar size={18} />
-    </div>
-  );
-}
-
-/** 记在本机的用量快照（按主机）：额度只在回复后才报告，先显示上次的 */
-interface SavedUsage {
-  rateLimits: ChatState["rateLimits"];
-  contextWindow: number | null;
-  /** 上次新会话首轮的上下文大小（系统提示 + 工具 + CLAUDE.md），新会话还没回复时拿来预估 */
-  baseContext: number | null;
-}
-const usageKey = (hostId: string) => `ccws.usage.${hostId}`;
-function loadUsage(hostId: string): SavedUsage {
-  try {
-    const v = JSON.parse(localStorage.getItem(usageKey(hostId)) ?? "null");
-    if (v && typeof v === "object") return { rateLimits: v.rateLimits ?? {}, contextWindow: v.contextWindow ?? null, baseContext: v.baseContext ?? null };
-  } catch {
-    // 读不到就当没有
-  }
-  return { rateLimits: {}, contextWindow: null, baseContext: null };
-}
-function saveUsage(hostId: string, u: SavedUsage) {
-  try {
-    localStorage.setItem(usageKey(hostId), JSON.stringify(u));
-  } catch {
-    // 存不下只是下次打开先显示空
-  }
-}
-function withSavedUsage(s: ChatState, u: Omit<SavedUsage, "baseContext">): ChatState {
-  return { ...s, rateLimits: u.rateLimits, usage: { ...s.usage, contextWindow: s.usage.contextWindow ?? u.contextWindow } };
-}
 
 /** 分叉的起点：原会话 id 和截至分叉时的消息、目录、模型和权限模式 */
 export interface ChatFork {
@@ -275,34 +191,6 @@ interface Completion {
   prefix: "/" | "@";
 }
 
-const draftKey = (hostId: string, cwd: string) => `ccws.draft.${hostId}.${cwd}`;
-const TITLES_KEY = "ccws.sessionTitles";
-/** 某个窗格重命名了会话后广播，其他窗格据此刷新标题 */
-const TITLES_EVENT = "ccws-session-renamed";
-const SESSION_PREFS_KEY = "ccws.sessionPrefs";
-
-interface SessionPrefs {
-  mode: PermissionMode;
-  model: string;
-}
-
-/** 每个会话上次用的权限模式和模型（只存本机），继续历史会话时恢复 */
-function sessionPrefs(): Record<string, SessionPrefs> {
-  try {
-    return JSON.parse(localStorage.getItem(SESSION_PREFS_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-
-function rememberSessionPrefs(sessionId: string, prefs: SessionPrefs) {
-  try {
-    localStorage.setItem(SESSION_PREFS_KEY, JSON.stringify({ ...sessionPrefs(), [sessionId]: prefs }));
-  } catch {
-    // 存不下只是下次不恢复
-  }
-}
-
 /** 各对话窗格的搜索高亮：CSS.highlights 是全局注册表，合并后统一写入两个名字 */
 const paneHighlights = new Map<string, { hits: Range[]; cur: Range[] }>();
 function setHighlights(id: string, hits: Range[], cur: Range[]) {
@@ -315,29 +203,6 @@ function setHighlights(id: string, hits: Range[], cur: Range[]) {
   reg.set("chat-current", new Highlight(...all.flatMap((h) => h.cur)));
 }
 
-const CHAT_WIDTH_KEY = "ccws.chatWidth";
-const CHAT_WIDTH_DEFAULT = 900;
-const CHAT_WIDTH_MIN = 600;
-
-/** 对话列宽度（px），0 表示铺满；所有会话共用 */
-function savedChatWidth(): number {
-  try {
-    const v = Number(localStorage.getItem(CHAT_WIDTH_KEY) ?? CHAT_WIDTH_DEFAULT);
-    return v === 0 || v >= CHAT_WIDTH_MIN ? v : CHAT_WIDTH_DEFAULT;
-  } catch {
-    return CHAT_WIDTH_DEFAULT;
-  }
-}
-
-/** 用户重命名过的会话标题（只存本机，不改云端会话文件） */
-function loadTitles(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(TITLES_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-const basename = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
 export function ChatView(props: Props) {
   const { host, visible, focused } = props;
@@ -368,6 +233,10 @@ export function ChatView(props: Props) {
   modeRef.current = mode;
   modelRef.current = model;
   const [sessions, setSessions] = useState<ChatSession[] | null>(null);
+  // 事件回调是启动进程时的闭包，读列表要走 ref
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const listedFor = useRef<string | null>(null);
   /** 刚打开、云端 claude 还没响应时显示启动画面 */
   const [booting, setBooting] = useState(true);
   /** 启动画面是因为云端有了正常响应才收起的（才播「对焦」收尾；失败/超时直接收掉） */
@@ -417,6 +286,8 @@ export function ChatView(props: Props) {
   const listQuery = useRef<{ dir: string | null; seq: number }>({ dir: startDir, seq: 0 });
   const [input, setInput] = useState("");
   const [images, setImages] = useState<string[]>([]);
+  /** 粘贴的大段文字，显示成卡片，发送时拼进消息 */
+  const [pastes, setPastes] = useState<string[]>([]);
   /** 回答进行中发的消息先候补，不插进正在进行的这一轮；中断后暂停，编辑时也先不发 */
   const [queue, setQueue] = useState<Queued[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
@@ -696,6 +567,13 @@ export function ChatView(props: Props) {
       notify(e.is_error ? "Claude 本轮出错" : "Claude 已完成本轮回复");
       syncCache();
       lastResult.current = e;
+      // 新对话第一轮结束时云端才有会话文件：左侧列表里还没有就重读一次（每个会话只补一次）
+      const sid = e.session_id;
+      const list = sessionsRef.current;
+      if (sid && list && listedFor.current !== sid && !list.some((s) => s.sessionId === sid)) {
+        listedFor.current = sid;
+        loadSessions();
+      }
     }
     if (e.type === "control_request" && e.request?.subtype === "can_use_tool") notify(`Claude 等待审批：${e.request.tool_name}`);
     // MCP 重连/启停有了结果：成功就重新查状态，失败由 reduce 在对话里提示
@@ -861,10 +739,11 @@ export function ChatView(props: Props) {
   const lastResult = useRef<Record<string, any> | null>(null);
 
   /** text 缺省为输入框内容；输入框为空时按 Enter 发预测，就传预测文字 */
-  const send = async (text = input) => {
+  const send = async (typed = input) => {
     const imgs = images;
+    const text = withPastes(typed, pastes);
     if (!text.trim() && !imgs.length) return;
-    if (!imgs.length && runLocalCommand(text)) {
+    if (!imgs.length && !pastes.length && runLocalCommand(text)) {
       setInput("");
       setCompletion(null);
       return;
@@ -879,6 +758,7 @@ export function ChatView(props: Props) {
     setColdArmed(false);
     setInput("");
     setImages([]);
+    setPastes([]);
     setCompletion(null);
     if (state.running || queue.length) {
       setQueue((q) => [...q, queued(text, imgs)]);
@@ -893,7 +773,7 @@ export function ChatView(props: Props) {
     lastResult.current = null;
     nearBottom.current = true;
     setSuggestion(null);
-    if (!state.items.length) propsRef.current.onTitle(text.trim().slice(0, 30) || basename(cwd));
+    if (!state.items.length) propsRef.current.onTitle(collapsePastes(text).trim().slice(0, 30) || basename(cwd));
     setState((s) => addLocalUser(s, text, imgs));
     try {
       const id = await ensureStarted();
@@ -1064,7 +944,7 @@ export function ChatView(props: Props) {
   useEffect(() => () => clearTimeout(quietTimer.current), []);
   /** 只在输入框空着、没在回复、没弹补全时显示 */
   const shownSuggestion = () =>
-    suggestion && !suggestQuiet && !input && !images.length && !state.running && !completion ? suggestion : null;
+    suggestion && !suggestQuiet && !input && !images.length && !pastes.length && !state.running && !completion ? suggestion : null;
   /** 估价用的模型：云端实际在用的，进程还没起来就用本窗格选的 */
   const priceModel = state.model ?? (model || null);
   /** 用户确认按冷启动发出：开始实测这一轮。进程已在跑就先查一次额度当「发送前」（新进程启动时本来就会查） */
@@ -1255,7 +1135,9 @@ export function ChatView(props: Props) {
   /** 从本机选文件传到云主机，把远端路径插进输入框，由 Claude 用 Read 读取（支持图片、PDF、文本等） */
   const attachFiles = async () => {
     const picked = await open({ multiple: true });
-    const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+    uploadPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
+  };
+  const uploadPaths = async (paths: string[]) => {
     if (!paths.length) return;
     setUploading(true);
     try {
@@ -1269,6 +1151,26 @@ export function ChatView(props: Props) {
       setUploading(false);
     }
   };
+
+  // 从资源管理器拖文件进来：Tauri 拦截系统拖放并给出本机路径，落在哪个对话窗格就传给哪个
+  const [dropHover, setDropHover] = useState(false);
+  const uploadRef = useRef(uploadPaths);
+  uploadRef.current = uploadPaths;
+  useEffect(() => {
+    const inPane = (p: { x: number; y: number }) => {
+      const el = document.elementFromPoint(p.x / devicePixelRatio, p.y / devicePixelRatio);
+      return !!el && !!paneRef.current?.contains(el);
+    };
+    const un = getCurrentWebview().onDragDropEvent(({ payload: d }) => {
+      if (d.type === "leave") return setDropHover(false);
+      const hit = inPane(d.position);
+      setDropHover(d.type !== "drop" && hit);
+      if (d.type === "drop" && hit) uploadRef.current(d.paths);
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
 
   /** 分叉：先说明并确认，再新开标签带着当前消息在新会话里接着聊；本窗格的会话和正在进行的回答都不动 */
   const fork = async () => {
@@ -1308,8 +1210,6 @@ export function ChatView(props: Props) {
       .catch((e) => setState((s) => system(s, `导出失败：${errorText(e)}`, "error")));
   };
 
-  /** 正在就地重命名的会话（WebView 里的 prompt() 不可靠，改成列表内输入框） */
-  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   /** 正在全屏查看的图片 */
   const [viewImage, setViewImage] = useState<string | null>(null);
   const closeImage = useCallback(() => setViewImage(null), []);
@@ -1348,23 +1248,23 @@ export function ChatView(props: Props) {
       },
     };
   }, [host.id, cwd]);
-  const commitRename = () => {
-    if (!renaming) return;
+  /** 会话列表里就地重命名：value 为空恢复原标题 */
+  const renameSession = (id: string, value: string) => {
+    const title = value.trim();
     // 以本机存的最新一份为准：其他窗格可能改过别的会话，不能用本窗格的旧副本覆盖
     const next = { ...loadTitles() };
-    if (renaming.value.trim()) next[renaming.id] = renaming.value.trim();
-    else delete next[renaming.id];
-    setRenaming(null);
+    if (title) next[id] = title;
+    else delete next[id];
     setTitles(next);
     // 改的是当前打开的会话：标签名跟着变
-    if (renaming.id === state.sessionId) propsRef.current.onTitle(renaming.value.trim() || basename(cwd));
+    if (id === state.sessionId) propsRef.current.onTitle(title || basename(cwd));
     try {
       localStorage.setItem(TITLES_KEY, JSON.stringify(next));
     } catch {
       // 存不下就只在本次运行里生效
     }
     // 通知其他对话窗格（同主机、别的主机都一样，标题按会话 id 存）
-    window.dispatchEvent(new CustomEvent(TITLES_EVENT, { detail: { id: renaming.id, title: renaming.value.trim(), titles: next } }));
+    window.dispatchEvent(new CustomEvent(TITLES_EVENT, { detail: { id, title, titles: next } }));
   };
 
   // 别的窗格重命名了会话：列表跟着变；改的正是本窗格打开的会话时，标签名也跟着变
@@ -1535,14 +1435,16 @@ export function ChatView(props: Props) {
     if (pre) return openMenu(e, [{ label: "复制代码", onClick: () => copyText(pre.innerText) }]);
     const text = itemText(item);
     openMenu(e, [
-      { label: "复制这条消息", onClick: () => copyText(text) },
-      { label: "引用回复", onClick: () => quote(text) },
+      { label: "复制这条消息", onClick: () => copyText(unwrapPastes(text)) },
+      { label: "引用回复", onClick: () => quote(collapsePastes(text)) },
       ...(item.kind === "user"
         ? [
             {
               label: "重新编辑",
               onClick: () => {
-                setInput(text);
+                const s = splitPastes(text);
+                setInput(s.text);
+                setPastes(s.pastes.map((p) => p.body));
                 inputRef.current?.focus();
               },
             },
@@ -1684,10 +1586,16 @@ export function ChatView(props: Props) {
     if (e.key === "Escape" && state.running) interrupt();
   };
 
-  // 粘贴截图作为图片输入
+  // 粘贴截图作为图片输入；大段文字折叠成卡片
   const onPaste = (e: React.ClipboardEvent) => {
     const files = [...e.clipboardData.items].filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile());
-    if (!files.length) return;
+    if (!files.length) {
+      const text = e.clipboardData.getData("text/plain");
+      if (!isLongPaste(text)) return;
+      e.preventDefault();
+      setPastes((ps) => [...ps, text]);
+      return;
+    }
     e.preventDefault();
     for (const f of files) {
       if (!f) continue;
@@ -1732,6 +1640,7 @@ export function ChatView(props: Props) {
   return (
     <FileLinkContext.Provider value={fileLinks}>
     <div ref={paneRef} className={`chat-pane terminal-pane ${focused ? "focused" : ""}`} onMouseDown={props.onFocus} onKeyDown={onPaneKeyDown}>
+      {dropHover && <div className="chat-drop">松开上传到云主机，路径插入输入框</div>}
       {firstLoad ? (
         <ConnectScreen
           show={booting}
@@ -1818,220 +1727,48 @@ export function ChatView(props: Props) {
       )}
       {panel === "config" && <ConfigPanel hostId={host.id} cwd={cwd} onClose={() => setPanel(null)} />}
       {picker && (
-        <div className="pane-overlay" onMouseDown={(e) => e.target === e.currentTarget && setPicker(null)}>
-          <div className="dialog session-picker">
-            <h3>继续哪个会话</h3>
-            <input
-              autoFocus
-              value={picker.q}
-              placeholder="按标题或目录过滤（↑↓ 选择，Enter 继续，Esc 关闭）"
-              onChange={(e) => setPicker({ q: e.target.value, index: 0 })}
-              onKeyDown={(e) => {
-                const n = pickerItems.length;
-                if (e.key === "Escape") setPicker(null);
-                else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n) {
-                  e.preventDefault();
-                  const delta = e.key === "ArrowDown" ? 1 : -1;
-                  setPicker({ ...picker, index: (picker.index + delta + n) % n });
-                } else if (e.key === "Enter" && n) {
-                  pickSession(pickerItems[picker.index % n]);
-                }
-              }}
-            />
-            <div className="picker-list">
-              {sessions === null && <Loading text="正在读取历史会话" />}
-              {sessions !== null && pickerItems.length === 0 && <p className="muted">没有匹配的会话</p>}
-              {pickerItems.map((s, i) => (
-                <div
-                  key={s.sessionId}
-                  className={`menu-item ${i === picker.index % pickerItems.length ? "selected" : ""}`}
-                  onMouseEnter={() => setPicker({ ...picker, index: i })}
-                  onClick={() => pickSession(s)}
-                >
-                  <span className="picker-title">{titles[s.sessionId] ?? s.title}</span>
-                  <span className="muted menu-hint">
-                    {basename(s.cwd)} · {hostDateTime(s.mtime, tz)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
+        <SessionPicker
+          q={picker.q}
+          index={picker.index}
+          onChange={setPicker}
+          items={pickerItems}
+          loading={sessions === null}
+          titles={titles}
+          tz={tz}
+          onPick={pickSession}
+          onClose={() => setPicker(null)}
+        />
       )}
       {showSessions && (
-        <aside className="chat-sessions">
-          <div className="chat-sessions-head">
-            <span>历史会话</span>
-            <button className="icon" title="收起会话列表，给对话让出空间（工具栏的 ☰ 可再展开）" onClick={() => setShowSessions(false)}>
-              «
-            </button>
-          </div>
-          <div className="chat-new">
-            <Combo
-              value={listDir}
-              onChange={(v) => {
-                setListDir(v);
-                // 从建议里选中就立即切换；手动输入的等失焦再读
-                if (dirOptions.some((o) => o.value === v)) showDir(v);
-              }}
-              onBlur={showDir}
-              options={dirOptions}
-              loading={recentDirs === null ? "正在读取最近用过的目录" : undefined}
-              placeholder="工作目录，如 ~/project"
-              title="只显示这个目录的历史会话，「新对话」也在这个目录开始"
-            />
-            <button
-              className="primary"
-              onClick={(e) => newChat(e.shiftKey)}
-              title={"在左侧的工作目录开始新对话。\n本窗格已有对话时新开一个对话标签，当前对话不受影响；按住 Shift 点击则在本窗格开始（会结束当前对话进程）"}
-            >
-              新对话
-            </button>
-          </div>
-          <input value={sessionFilter} onChange={(e) => setSessionFilter(e.target.value)} placeholder="搜索会话" />
-          <div className="chat-session-list">
-            {sessions === null && <Loading text={allDirs ? "正在读取全部历史会话" : "正在读取这个目录的会话"} />}
-            {sessions?.length === 0 &&
-              (sessionsFailed ? (
-                <p className="sessions-failed">
-                  <b>✕</b> 会话列表读取失败{" "}
-                  <button className="link" onClick={() => loadSessions()}>
-                    重试
-                  </button>
-                </p>
-              ) : (
-                <p className="muted">{allDirs ? "还没有历史会话" : "这个目录下还没有历史会话"}</p>
-              ))}
-            {grouped.map(([c, list]) => (
-              <div key={c}>
-                {allDirs && (
-                  <div className="group-head" title={c}>
-                    {basename(c)}
-                  </div>
-                )}
-                {list.map((s) => (
-                  <div
-                    key={s.sessionId}
-                    className={`chat-session ${(loadingSession ? s.sessionId === loadingSession.sessionId : s.sessionId === state.sessionId) ? "active" : ""} ${
-                      s.sessionId === loadingSession?.sessionId ? "loading" : ""
-                    } ${removing.has(s.sessionId) ? "removing" : ""}`}
-                    onClick={(e) => openSession(s, e.ctrlKey || e.metaKey)}
-                    // 中键：新标签打开（按下时拦掉浏览器的自动滚动）
-                    onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-                    onAuxClick={(e) => e.button === 1 && openSession(s, true)}
-                    onContextMenu={(e) =>
-                      openMenu(e, [
-                        { label: "打开", onClick: () => openSession(s, false, false) },
-                        { label: "在新标签打开", hint: kbd("Ctrl+点击"), onClick: () => openSession(s, true) },
-                        { label: "在终端中继续", hint: "claude --resume", onClick: () => resumeInTerminal(s) },
-                        { label: "复制恢复命令", onClick: () => copyText(resumeCommand(s), "恢复命令") },
-                        "sep",
-                        { label: "重命名", onClick: () => setRenaming({ id: s.sessionId, value: titles[s.sessionId] ?? s.title }) },
-                        { label: "删除", danger: true, onClick: () => deleteSession(s) },
-                      ])
-                    }
-                    title={`${titles[s.sessionId] ?? s.title}\n${kbd("中键或 Ctrl+点击")}：在新标签打开`}
-                  >
-                    {renaming?.id === s.sessionId ? (
-                      <input
-                        autoFocus
-                        value={renaming.value}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
-                        onBlur={commitRename}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") commitRename();
-                          if (e.key === "Escape") setRenaming(null);
-                        }}
-                        placeholder="留空恢复原标题（只保存在本机）"
-                      />
-                    ) : (
-                      <div className="chat-session-title">
-                        {titles[s.sessionId] ?? s.title}
-                        {s.sessionId === loadingSession?.sessionId && <span className="spinner" aria-label="正在载入" />}
-                      </div>
-                    )}
-                    <div className="row chat-session-meta">
-                      <span className="muted small-text grow" title={tzLabel(tz)}>
-                        {hostDateTime(s.mtime, tz)}
-                      </span>
-                      <span className="chat-session-actions">
-                        <button
-                          className="icon"
-                          title="在新标签打开"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openSession(s, true);
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-                          </svg>
-                        </button>
-                        <button
-                          className="icon"
-                          title="在终端中继续（新开终端标签执行 claude --resume）"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            resumeInTerminal(s);
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M4 5h16v14H4zM7 9l3 3-3 3M12 15h5" />
-                          </svg>
-                        </button>
-                        <button
-                          className="icon"
-                          title="重命名"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setRenaming({ id: s.sessionId, value: titles[s.sessionId] ?? s.title });
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />
-                          </svg>
-                        </button>
-                        <button
-                          className="icon del"
-                          title="删除"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteSession(s);
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M9 7V4h6v3" />
-                          </svg>
-                        </button>
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-          <div className="row chat-sessions-foot">
-            <RefreshButton className="link" onClick={() => loadSessions()} />
-            <div className="grow" />
-            {allDirs ? (
-              <button className="link" onClick={() => showDir(listDir)}>
-                只看当前目录
-              </button>
-            ) : (
-              <button
-                className="link"
-                title="扫一遍所有目录最近的会话，会慢一些"
-                onClick={() => {
-                  setAllDirs(true);
-                  loadSessions(null);
-                }}
-              >
-                查看全部目录
-              </button>
-            )}
-          </div>
-        </aside>
+        <SessionSidebar
+          listDir={listDir}
+          onListDir={setListDir}
+          dirOptions={dirOptions}
+          dirsLoading={recentDirs === null}
+          onShowDir={showDir}
+          onNewChat={newChat}
+          filter={sessionFilter}
+          onFilter={setSessionFilter}
+          sessions={sessions}
+          failed={sessionsFailed}
+          allDirs={allDirs}
+          grouped={grouped}
+          activeId={loadingSession ? loadingSession.sessionId : state.sessionId}
+          loadingId={loadingSession?.sessionId ?? null}
+          removing={removing}
+          titles={titles}
+          tz={tz}
+          onOpen={openSession}
+          onResumeInTerminal={resumeInTerminal}
+          onRename={renameSession}
+          onDelete={deleteSession}
+          onRefresh={() => loadSessions()}
+          onAllDirs={() => {
+            setAllDirs(true);
+            loadSessions(null);
+          }}
+          onClose={() => setShowSessions(false)}
+        />
       )}
 
       <div className="chat-main">
@@ -2223,78 +1960,24 @@ export function ChatView(props: Props) {
               ↑ 加载更早的消息（还有 {shownFrom} 条）
             </button>
           )}
-          {state.items.length === 0 && !state.running && !linkErr && (() => {
-            // 就绪屏：大号霓虹主机名 + 地址目录一行 + 状态一行；侧栏收起时才列最近会话（展开时和侧栏重复）
-            const recent = showSessions ? [] : (sessions ?? []).filter((s) => s.cwd === cwd).slice(0, 3);
-            const boot = booting ? "wait" : bootOk.current ? "ok" : "idle";
-            const home = `/home/${host.user}`;
-            const shortCwd = cwd === home || cwd.startsWith(home + "/") ? "~" + cwd.slice(home.length) : cwd;
-            return (
-              <div className={`chat-ready ${boot}`}>
-                <div className="chat-ready-frame">
-                  <i />
-                  <i />
-                  <i />
-                  <i />
-                  <Logo size={34} className="logo-idle" />
-                  <h2 className="chat-ready-host">{host.name}</h2>
-                  <div className="chat-ready-where" title={`${host.user}@${host.host}:${cwd}`}>
-                    <b>
-                      {host.user}@{host.host}
-                    </b>{" "}
-                    : {shortCwd}
-                  </div>
-                </div>
-                <div className="chat-ready-status">
-                  <span className="dot" />
-                  {boot === "wait" ? (
-                    <span className="st">正在启动 Claude Code…</span>
-                  ) : boot === "ok" ? (
-                    <>
-                      <span className="st">就绪</span>
-                      <i>│</i>
-                      <span>{model || "默认模型"}</span>
-                      <i>│</i>
-                      <span>{MODES.find((m) => m.value === mode)?.label}</span>
-                    </>
-                  ) : (
-                    <span>发第一条消息时启动</span>
-                  )}
-                </div>
-                {boot === "ok" && (
-                  <div className="chat-ready-prompt">
-                    等待指令<span className="chat-cursor" />
-                  </div>
-                )}
-                {recent.length > 0 && (
-                  <div className="chat-recent">
-                    <h3>
-                      接着聊
-                      <button className="link" onClick={() => setShowSessions(true)}>
-                        全部历史
-                      </button>
-                    </h3>
-                    <ul>
-                      {recent.map((s) => (
-                        <li key={s.sessionId}>
-                          <button onClick={() => openSession(s, false, false)} title={`继续这个会话\n${titles[s.sessionId] ?? s.title}`}>
-                            <span className="ar">▸</span>
-                            <span className="t">{titles[s.sessionId] ?? s.title}</span>
-                            <time title={tzLabel(tz)}>{hostDateTime(s.mtime, tz)}</time>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+          {state.items.length === 0 && !state.running && !linkErr && (
+            <ReadyScreen
+              host={host}
+              cwd={cwd}
+              boot={booting ? "wait" : bootOk.current ? "ok" : "idle"}
+              model={model}
+              mode={mode}
+              // 侧栏收起时才列最近会话（展开时和侧栏重复）
+              recent={showSessions ? [] : (sessions ?? []).filter((s) => s.cwd === cwd).slice(0, 3)}
+              titles={titles}
+              tz={tz}
+              onAllHistory={() => setShowSessions(true)}
+              onOpen={(s) => openSession(s, false, false)}
+            />
+          )}
           {state.items.slice(shownFrom).map((item, i) => {
             const idx = shownFrom + i;
             const hit = matches.includes(item.key) ? (item.key === currentMatch ? " search-current" : " search-hit") : "";
-            // 连续的多条回复（文字、工具调用…）只在第一条上显示角色标
-            const showRole = item.kind !== "system" && state.items[idx - 1]?.kind !== item.kind;
             if (item.kind === "system") {
               return (
                 <div key={item.key} data-key={item.key} className={`chat-system ${item.tone}${hit}`}>
@@ -2303,37 +1986,19 @@ export function ChatView(props: Props) {
               );
             }
             return (
-              <div
+              <ChatMessage
                 key={item.key}
-                data-key={item.key}
-                className={`chat-msg ${item.kind}${showRole ? " first" : ""}${hit}`}
-                onContextMenu={(e) => msgMenu(e, item)}
-              >
-                {showRole && (item.kind === "assistant" ? <ClaudeRole /> : <UserRole at={item.at} tz={tz} />)}
-                <div className="msg-actions">
-                  <button className="icon" title="复制这条消息" onClick={() => copyText(itemText(item))}>
-                    ⧉
-                  </button>
-                </div>
-                {item.blocks.map((b, i) => {
-                  if (b.type === "text") return item.kind === "user" ? <div key={i} className="user-text">{b.text}</div> : <Markdown key={i} text={b.text} />;
-                  if (b.type === "image")
-                    return <img key={i} className="chat-image" src={b.src} title="点击查看大图" onClick={() => setViewImage(b.src)} />;
-                  if (b.type === "thinking")
-                    return (
-                      <details key={i} className="thinking">
-                        <summary>思考过程</summary>
-                        <div className="user-text">{b.text}</div>
-                      </details>
-                    );
-                  return <ToolCard key={i} name={b.name} input={b.input} result={state.results[b.id]} steps={state.subs[b.id]} />;
-                })}
-                {item.kind === "assistant" && item.done && (
-                  <div className="turn-done" title={hostDateTime(item.done.at / 1000, tz)}>
-                    ✻ {hostShortTime(item.done.at / 1000, tz, true)} · 耗时 {duration(item.done.ms)}
-                  </div>
-                )}
-              </div>
+                item={item}
+                // 连续的多条回复（文字、工具调用…）只在第一条上显示角色标
+                showRole={state.items[idx - 1]?.kind !== item.kind}
+                hit={hit}
+                tz={tz}
+                results={state.results}
+                subs={state.subs}
+                onMenu={(e) => msgMenu(e, item)}
+                onCopy={() => copyText(itemText(item))}
+                onImage={setViewImage}
+              />
             );
           })}
           {linkErr && (
@@ -2397,8 +2062,25 @@ export function ChatView(props: Props) {
         </div>
 
         <div className="chat-input">
-          {images.length > 0 && (
+          {(images.length > 0 || pastes.length > 0) && (
             <div className="chat-attachments">
+              {pastes.map((p, i) => (
+                <div key={`p${i}`} className="paste-chip">
+                  <span
+                    title={`${p.slice(0, 600)}${p.length > 600 ? "\n…" : ""}\n\n点击放回输入框编辑`}
+                    onClick={() => {
+                      setInput((v) => (v ? `${v}\n${p}` : p));
+                      setPastes(pastes.filter((_, j) => j !== i));
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    📄 {pasteName(i)} <span className="muted">· {lineCount(p)} 行</span>
+                  </span>
+                  <button className="icon" title="移除" onClick={() => setPastes(pastes.filter((_, j) => j !== i))}>
+                    ×
+                  </button>
+                </div>
+              ))}
               {images.map((src, i) => (
                 <div key={i} className="chat-thumb">
                   <img src={src} title="点击查看大图" onClick={() => setViewImage(src)} />
@@ -2430,57 +2112,29 @@ export function ChatView(props: Props) {
             </div>
           )}
           {autoWait && (
-            <div className="cold-notice auto-wait">
-              <div className="cold-text">
-                额度已用完，将在 <b title={tzLabel(tz)}>{hostShortTime(autoWait.reset, tz)}</b> 重置后自动继续
-                {queue.length ? `（先发排队的 ${queue.length} 条）` : "（发送「继续」）"}，约 {idleText(Math.max(60_000, autoWait.at * 1000 - Date.now()))}后。
-                期间手动发消息会取消自动继续；那时缓存已过期，这一轮会按完整上下文重新计费。
-              </div>
-              <div className="cold-actions">
-                <button onClick={() => autoGoRef.current()}>立即重试</button>
-                <button className="link" onClick={() => setAutoWait(null)}>
-                  取消
-                </button>
-              </div>
-            </div>
+            <AutoWaitNotice
+              reset={autoWait.reset}
+              at={autoWait.at}
+              queued={queue.length}
+              tz={tz}
+              onRetry={() => autoGoRef.current()}
+              onCancel={() => setAutoWait(null)}
+            />
           )}
           {!autoWait && coldTokens() !== null && (
-            <div className={`cold-notice${coldArmed ? " armed" : ""}${coldTokens()! >= COLD_HEAVY_TOKENS ? " heavy" : ""}`}>
-              <div className="cold-text">
-                {coldTokens()! >= COLD_HEAVY_TOKENS && <div className="cold-head">⚠ 大会话冷启动：下一条消息会把整段上下文重新写入缓存</div>}
-                此会话上下文约 <b>{Math.round(coldTokens()! / 1000)}k</b> tokens，已闲置 {idleText(Date.now() - state.lastActive!)}，缓存已过期
-                {(() => {
-                  const est = coldEstimate(coldTokens()!, priceModel);
-                  return (
-                    <span
-                      title={
-                        est.measured >= 2
-                          ? `按此前 ${est.measured} 次冷启动实测的中位数，只算第一次调用重建缓存；之后每次工具调用按缓存读另计`
-                          : "按默认系数估算（Opus 约每 10 万 token 3.5%），只算第一次调用重建缓存。实测几次冷启动后会更准"
-                      }
-                    >
-                      （重新激活预计约消耗 5 小时额度的 <b>{pctText(est.pct)}</b>，之后按任务正常消耗）
-                    </span>
-                  );
-                })()}
-                。发送消息或执行 /compact 都会按完整上下文重新计费一次。只是追问一两句就直接发；还要继续很多轮，先 /compact
-                更省；不需要旧上下文的话，新开会话不消耗额度。
-                {coldArmed && <div className="cold-armed">⚠ 消息还没发出。再按一次发送（Enter）就按冷启动计费发出去。</div>}
-              </div>
-              <div className="cold-actions">
-                <button onClick={() => sendText("/compact")}>/compact</button>
-                <button onClick={() => switchTo(emptyState, cwd)}>新开会话</button>
-                <button
-                  className="link"
-                  onClick={() => {
-                    setColdAck(state.lastActive);
-                    setColdArmed(false);
-                  }}
-                >
-                  知道了
-                </button>
-              </div>
-            </div>
+            <ColdNotice
+              tokens={coldTokens()!}
+              idleMs={Date.now() - state.lastActive!}
+              heavy={coldTokens()! >= COLD_HEAVY_TOKENS}
+              armed={coldArmed}
+              est={coldEstimate(coldTokens()!, priceModel)}
+              onCompact={() => sendText("/compact")}
+              onNew={() => switchTo(emptyState, cwd)}
+              onAck={() => {
+                setColdAck(state.lastActive);
+                setColdArmed(false);
+              }}
+            />
           )}
           {queue.length > 0 && (
             <ChatQueue
@@ -2534,7 +2188,7 @@ export function ChatView(props: Props) {
             <button title="从本机选择文件，上传到云主机后把路径插入输入框" disabled={uploading} onClick={attachFiles}>
               {uploading ? "上传中…" : "⊕ 附件"}
             </button>
-            <button className="primary" disabled={!input.trim() && !images.length} onClick={() => send()}>
+            <button className="primary" disabled={!input.trim() && !images.length && !pastes.length} onClick={() => send()}>
               发送
             </button>
           </div>

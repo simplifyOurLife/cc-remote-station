@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ask, ModalHost } from "./modal";
 import { SettingsGroup, SettingsPage } from "./SettingsPage";
 import { listen } from "@tauri-apps/api/event";
-import { summarize } from "./ActivityPanel";
+import { Entry, fileChangeAlert } from "./ActivityPanel";
 import { McpGroup, McpPage } from "./McpPage";
 import { ChatFork, ChatView } from "./ChatView";
-import { api, AuditEntry, ChatSession, ConnState, errorText, forwardState, Host, hostToolbox, McpHostStatus, resumeCommand, Settings } from "./api";
+import { api, ChatSession, ConnState, errorText, forwardState, Host, hostToolbox, McpHostStatus, resumeCommand, Settings } from "./api";
 import { HostForm } from "./HostForm";
 import { HostsPage } from "./HostsPage";
 import { HostMcpDialog, McpTab } from "./HostMcpDialog";
@@ -25,7 +25,7 @@ import { UpdateDialog, UpdateToast, useUpdater } from "./Update";
 import { kbd, modKey } from "./platform";
 import { ShortcutsPanel } from "./ShortcutsPanel";
 import { ContextMenuHost, openMenu } from "./ContextMenu";
-import "./App.css";
+import "./styles/index.css";
 
 interface Pane {
   key: string;
@@ -140,8 +140,8 @@ export default function App() {
       else next.delete(key);
       return next;
     });
-  /** 云端最近一次调用本机 MCP */
-  const [lastActivity, setLastActivity] = useState<AuditEntry | null>(null);
+  /** 云端最近一次调用本机 MCP 的时间，变了就刷新操作记录 */
+  const [activityKey, setActivityKey] = useState("");
 
   const reload = () =>
     api
@@ -152,13 +152,10 @@ export default function App() {
     reload();
     api.uiPrefsGet().then((raw) => setPrefs(mergePrefs(raw)));
     api.settingsGet().then(setAccess);
-    const unlisten = listen<AuditEntry>("mcp-activity", (e) => setLastActivity(e.payload));
-    // 启动时从审计日志取最近一条，重启后也能显示真实的最后一次调用；已收到新事件就不覆盖
-    api
-      .auditDays()
-      .then((days) => (days[0] ? api.auditEntries(days[0]) : []))
-      .then((entries) => entries[0] && setLastActivity((cur) => cur ?? entries[0]))
-      .catch(() => {});
+    const unlisten = listen<Entry>("mcp-activity", (e) => {
+      setActivityKey(e.payload.ts);
+      fileChangeAlert(e.payload);
+    });
     // 连接建立/断开没有事件，轮询一下转发状态即可（本地调用，开销可忽略）
     const poll = () => api.mcpStatus().then((list) => setMcpStatus(new Map(list.map((s) => [s.hostId, s]))));
     poll();
@@ -495,34 +492,6 @@ export default function App() {
           ),
         )}
         <div className="grow" />
-        <button
-          className="rail-foot activity-line"
-          onClick={() => {
-            setMcpGroup("log");
-            setPage("toolbox");
-          }}
-          title={
-            railCollapsed && lastActivity
-              ? `工具箱动态：${lastActivity.ok ? "●" : "✕"} ${lastActivity.tool} ${summarize(lastActivity)}\n点击查看全部记录`
-              : "云端 Claude 最近一次使用工具箱，点击查看全部记录"
-          }
-        >
-          {/* 收起时只留一个状态点 */}
-          <span className={`activity-dot ${lastActivity ? (lastActivity.ok ? "ok" : "failed") : ""}`}>›_</span>
-          <span className="activity-head">
-            ›_ 工具箱动态<span className="caret">▌</span>
-          </span>
-          <span className="activity-body">
-            {lastActivity ? (
-              <>
-                <span className={lastActivity.ok ? "ok" : "failed"}>{lastActivity.ok ? "●" : "✕"}</span> <code>{lastActivity.tool}</code>{" "}
-                <span className="muted">{summarize(lastActivity)}</span>
-              </>
-            ) : (
-              <span className="muted">云端还没有用过工具箱</span>
-            )}
-          </span>
-        </button>
         <button className="rail-toggle" title={railCollapsed ? "展开导航" : "收起导航，给工作区让出空间"} onClick={toggleRail}>
           {railCollapsed ? "»" : "« 收起"}
         </button>
@@ -565,7 +534,7 @@ export default function App() {
             hosts={hosts}
             status={mcpStatus}
             onHostTools={setupClaude}
-            activityKey={lastActivity?.ts}
+            activityKey={activityKey}
           />
         )}
 

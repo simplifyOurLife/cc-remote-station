@@ -1,0 +1,61 @@
+# 在 main 上预热 Rust 编译缓存，给 release.yml 用。
+# GitHub 的缓存按分支/标签隔离：tag 只能读自己和默认分支(main)存的缓存，
+# 所以只在 tag 上编译的话缓存永远命中不了，每次发版都要从零编译全部依赖。
+# 依赖有变化（Cargo.lock / Cargo.toml）或改了本文件时跑一次；也可以在 Actions 页面手动触发。
+# shared-key 和编译参数必须和 release.yml 一致。
+name: cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src-tauri/Cargo.lock
+      - src-tauri/Cargo.toml
+      - .github/workflows/cache.yml
+  workflow_dispatch:
+
+# 连续推送时只保留最新一次
+concurrency:
+  group: cache
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            key: windows
+            target: ""
+            args: ""
+          - platform: macos-latest
+            key: mac-arm
+            target: aarch64-apple-darwin
+            args: "--target aarch64-apple-darwin"
+          - platform: macos-latest
+            key: mac-intel
+            target: x86_64-apple-darwin
+            args: "--target x86_64-apple-darwin"
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          shared-key: tauri-${{ matrix.key }}
+
+      - run: npm ci
+
+      # 和发版同样的编译（同 profile、同 features），只是不打安装包、不需要签名
+      - run: npx tauri build --no-bundle ${{ matrix.args }}

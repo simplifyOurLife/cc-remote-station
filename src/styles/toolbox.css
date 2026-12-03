@@ -1,0 +1,302 @@
+/* MCP 工具箱：每个工具两行——上行名字/类型/操作，下行云端名字/映射/工具数 */
+.tool-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--wire);
+}
+.tool-row {
+  padding: 14px 12px 14px 10px;
+  border-bottom: 1px solid var(--wire);
+  transition: background-color 0.15s;
+}
+.tool-row:hover {
+  background: rgb(45 226 255 / 0.035);
+}
+.tool-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+.tool-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #fff;
+}
+.tool-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.tool-actions button:not(.icon) {
+  padding: 4px 12px;
+  font-size: 12.5px;
+}
+/* 第二行和名字对齐：跳过状态点（7px）+ 间距（10px） */
+.tool-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  margin: 7px 0 0 17px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.tool-row .mcp-tools,
+.tool-server {
+  margin-left: 17px;
+}
+.tool-server {
+  margin-top: 10px;
+  font-size: 12px;
+}
+.tool-row.off .tool-name,
+.tool-row.off .toolbox-kind,
+.tool-row.off .tool-row-meta {
+  opacity: 0.45;
+}
+/* 卡片头：标题 + 说明在左，主要操作在右 */
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 18px;
+}
+.card-head p {
+  margin: 0;
+  line-height: 1.6;
+}
+.card-head > button {
+  flex-shrink: 0;
+}
+.card-head-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+/* 从本机导入 MCP */
+.toolbox-import {
+  width: 640px;
+}
+.toolbox-import > p.muted {
+  margin: 0 0 12px;
+  line-height: 1.6;
+}
+.import-list {
+  max-height: 50vh;
+  overflow-y: auto;
+  border-top: 1px solid var(--wire);
+}
+.import-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--wire);
+}
+.import-row > input[type="checkbox"] {
+  margin-top: 6px;
+}
+.import-row.exists {
+  opacity: 0.5;
+}
+.import-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.import-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.host-form .import-head input.import-name {
+  width: 200px;
+  padding: 3px 8px;
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+}
+.import-desc {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--dim);
+}
+.import-origin {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-empty {
+  padding: 24px 0;
+  text-align: center;
+}
+.import-skipped {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.toolbox-import .dialog-actions {
+  align-items: center;
+}
+.toolbox-kind {
+  flex-shrink: 0;
+  padding: 0 6px;
+  font-size: 11.5px;
+  color: var(--cyan);
+  border: 1px solid rgb(45 226 255 / 0.35);
+  white-space: nowrap;
+}
+.toolbox-desc {
+  min-width: 0;
+  max-width: 44ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.toolbox-switch {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.toolbox-empty {
+  margin: 14px 0 0;
+  line-height: 1.7;
+}
+.dialog.toolbox-form {
+  width: 620px;
+}
+.toolbox-form textarea {
+  width: 100%;
+  margin-top: 5px;
+  resize: vertical;
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-size: 12.5px;
+}
+.toolbox-kind-field {
+  width: 170px;
+}
+.toolbox-result {
+  margin-top: 4px;
+  padding: 10px 12px;
+  background: var(--void);
+  border-left: 2px solid var(--cyan);
+}
+.toolbox-result .ok {
+  color: var(--cyan);
+}
+.toolbox-result .mcp-tools {
+  margin-left: 0;
+  max-height: 120px;
+  overflow-y: auto;
+}
+/* 工具在云端 Claude 里的名字 */
+.cloud-name {
+  flex-shrink: 0;
+  padding: 0 6px;
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-size: 11.5px;
+  color: var(--magenta);
+  background: transparent;
+  border: 1px dashed rgb(255 61 168 / 0.45);
+  clip-path: none;
+}
+button.cloud-name {
+  cursor: pointer;
+}
+button.cloud-name:hover {
+  background: rgb(255 61 168 / 0.1);
+}
+/* 列表里 mcp-row-head 的按钮统一缩小过，这里恢复成标签尺寸 */
+.mcp-row-head button.cloud-name {
+  padding: 0 6px;
+  font-size: 11.5px;
+}
+/* 端口映射：本机 → 云端 */
+.toolbox-map {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--ink);
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+}
+.toolbox-map .toolbox-desc {
+  color: var(--dim);
+}
+/* 工具箱表单：主机默认映射（端口 + 名称） */
+.default-map {
+  margin: 6px 0 8px;
+  padding: 6px 12px 10px;
+  min-width: 0;
+  background: var(--void);
+  border: none;
+  border-left: 2px solid var(--magenta);
+}
+.default-map legend {
+  float: left;
+  width: 100%;
+  padding: 4px 0 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+.default-map > p {
+  clear: both;
+  margin: 0 0 6px;
+}
+.default-map .row {
+  gap: 14px;
+  align-items: flex-start;
+}
+.host-form .default-map label {
+  margin: 0 0 6px;
+}
+.default-map-port .number-input {
+  width: 160px;
+}
+.default-map code {
+  word-break: break-all;
+}
+.default-map > p.default-map-note {
+  margin: 2px 0 0;
+}
+/* 主机编辑里的工具勾选 */
+.host-tools {
+  margin: -4px 0 12px 24px;
+  padding: 8px 12px;
+  background: var(--void);
+  border-left: 2px solid var(--wire-hi);
+}
+.host-form .host-tools label.checkbox {
+  align-items: center;
+  margin-bottom: 6px;
+  color: var(--ink);
+}
+.host-form .host-tools label .small {
+  display: inline;
+  margin: 0;
+}
+.host-tools label.off {
+  opacity: 0.5;
+}
+.host-tools p.small {
+  margin: 6px 0 0;
+}
+.forward-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 3px;
+  font-size: 12px;
+}

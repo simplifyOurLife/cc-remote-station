@@ -8,7 +8,7 @@
  * 期间别的对话有动静就丢掉这个样本；样本按模型分开，取中位数抵消 1% 的取整和偶发污染。
  *
  * 实测（2026-11-25/26，Opus）：146k 上下文 11 秒内 +5%，77k 8 秒内 +3%，约每 10 万 token 3.5%。
- * rate_limit_event 只在进程第一次请求时来一次，采样主要靠 get_usage 回执。
+ * 前后对比只用 get_usage 回执：rate_limit_event 现在每次请求都来，但比例滞后、各进程不一致，只用于显示。
  */
 import { api } from "./api";
 
@@ -27,6 +27,11 @@ type Point = { pct: number; resetsAt: number };
 
 let samples: Record<Family, number[]> = load();
 let last: Point | null = null;
+/**
+ * 最近一次 get_usage 回执。冷启动前后只拿它对比：rate_limit_event 的比例会滞后、
+ * 各进程报的不一致（实测 19→23→19、新进程报出旧值把「之前」拉低）
+ */
+let lastUsage: Point | null = null;
 /** 各对话进程本轮见过的消息 id（一条 id 一次 API 调用） */
 const calls = new Map<string, Set<string>>();
 /**
@@ -38,6 +43,8 @@ let cold: {
   session: string | null;
   ctx: number;
   family: Family;
+  /** 开始时间（秒） */
+  at: number;
   before: Point | null;
   first: string | null;
   closing: boolean;
@@ -73,6 +80,8 @@ function sample(pct: number, resetsAt: number, source: string, hostId: string) {
   const cur = { pct, resetsAt };
   log(hostId, "sample", { source, pct, resetsAt, prevPct: last?.pct ?? null });
   last = cur;
+  if (source !== "get_usage") return;
+  lastUsage = cur;
   if (!cold) return;
   if (!cold.first) cold.before = cur;
   else if (cold.closing) finishCold(cur);
@@ -82,10 +91,12 @@ function finishCold(after: Point) {
   const c = cold!;
   cold = null;
   const b = c.before;
-  const delta = b && sameWindow(b, after) && after.pct >= b.pct ? after.pct - b.pct : null;
+  // 隔了很久再继续：旧窗口已过期，新窗口就是这次请求开的（开始时间按 10 分钟取整），之前等于 0
+  const fresh = after.resetsAt - 5 * 3600 >= c.at - 600;
+  const delta = b && sameWindow(b, after) ? (after.pct >= b.pct ? after.pct - b.pct : null) : fresh ? after.pct : null;
   const counted = delta !== null && !c.dirty && c.ctx >= MIN_CTX;
   const per100k = delta === null ? null : (delta * 1e5) / c.ctx;
-  log(c.hostId, "cold_result", { ctx: c.ctx, family: c.family, before: b?.pct ?? null, after: after.pct, delta, per100k, dirty: c.dirty, counted });
+  log(c.hostId, "cold_result", { ctx: c.ctx, family: c.family, before: b?.pct ?? null, after: after.pct, fresh, delta, per100k, dirty: c.dirty, counted });
   if (!counted) return;
   samples = { ...samples, [c.family]: [...samples[c.family], per100k!].slice(-KEEP) };
   try {
@@ -150,8 +161,8 @@ export function observeQuota(e: Record<string, any>, chatId: string | null, host
 
 /** 用户确认按冷启动发出：开始实测（「之前」取最近一次采样，第一次回复前到的采样会更新它）；info 是给埋点的当时情形 */
 export function startCold(hostId: string, session: string | null, ctx: number, model: string | null, info: Record<string, unknown>) {
-  cold = { hostId, session, ctx, family: family(model), before: last, first: null, closing: false, dirty: false };
-  log(hostId, "cold_start", { ctx, session, model, beforePct: last?.pct ?? null, ...info });
+  cold = { hostId, session, ctx, family: family(model), at: Date.now() / 1000, before: lastUsage, first: null, closing: false, dirty: false };
+  log(hostId, "cold_start", { ctx, session, model, beforePct: lastUsage?.pct ?? null, ...info });
 }
 
 /** 重新写入 10 万 token 缓存占百分之几：实测 2 次以上取中位数，只有 1 次就和默认值折中 */

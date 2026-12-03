@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { collapsePastes } from "./chatModel";
 
 export type Queued = { id: number; text: string; images: string[] };
 
@@ -102,7 +103,7 @@ export function ChatQueue(p: {
               />
             ) : (
               <div className="chat-queue-text" title="双击编辑" onDoubleClick={() => edit(q)}>
-                {q.text || <span className="muted">（仅图片）</span>}
+                {collapsePastes(q.text) || <span className="muted">（仅图片）</span>}
                 {q.images.length > 0 && <span className="chat-queue-img">🖼 {q.images.length}</span>}
               </div>
             )}

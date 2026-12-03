@@ -1,0 +1,603 @@
+/* cc-remote-station · 夜间接入舱
+ * 颜色只表意：青电 = 连接/活动/焦点，洋红 = 你的操作，琥珀 = 待审批，红 = 错误。
+ * 视觉重点只有一个：切角面板（对话框、当前标签、主按钮、审批卡）。发光只给“活的”状态。 */
+
+:root {
+  --void: #0a0817;
+  --deck: #120f26;
+  --deck-2: #1b1736;
+  --deck-3: #241f45;
+  --wire: #2e2852;
+  --wire-hi: #463e7a;
+  --ink: #e6e3ff;
+  --dim: #8a84b8;
+  --cyan: #2de2ff;
+  --magenta: #ff3d9a;
+  --amber: #ffc14d;
+  --red: #ff5470;
+  --mint: #5cf2b0;
+
+  --glow-cyan: 0 0 0 1px var(--cyan), 0 0 14px rgb(45 226 255 / 0.35);
+  --glow-magenta: 0 0 12px rgb(255 61 154 / 0.45);
+  --cut: 10px;
+  --cut-sm: 6px;
+
+  --font-ui: "Chakra Petch", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, Menlo, "SF Mono", "Microsoft YaHei UI", "PingFang SC", monospace;
+
+  color-scheme: dark;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--void);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--void);
+}
+
+::selection {
+  background: rgb(255 61 154 / 0.35);
+}
+
+/* 细滚动条 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--wire);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--wire-hi);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+/* 横竖滚动条交汇的角：不设会露出浅色小方块 */
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ---------- 基础控件 ---------- */
+
+button {
+  font: inherit;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  background: var(--deck-2);
+  border: 1px solid var(--wire);
+  padding: 5px 12px;
+  cursor: pointer;
+  /* 按钮文字不被拖选/双击选中 */
+  user-select: none;
+  transition: border-color 0.12s, color 0.12s, background 0.12s, box-shadow 0.15s, transform 0.08s, filter 0.12s;
+}
+button:hover:not(:disabled) {
+  border-color: var(--cyan);
+  color: #fff;
+}
+/* 按下：轻微下沉 + 青色电光边（切角按钮的外发光会被裁掉，改用提亮） */
+button:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 1px var(--cyan), 0 0 14px rgb(45 226 255 / 0.55);
+}
+button.primary:active:not(:disabled),
+button.danger:active:not(:disabled) {
+  filter: brightness(1.25) saturate(1.2);
+  box-shadow: inset 0 0 0 1px #fff;
+}
+/* 主按钮点击后：一道扫描光带从左到右扫过（main.tsx 挂 .zap） */
+button.primary,
+button.danger {
+  position: relative;
+}
+button.primary.zap::after,
+button.danger.zap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.75) 48%, rgb(45 226 255 / 0.6) 52%, transparent 70%);
+  mix-blend-mode: screen;
+  animation: btn-sweep 0.4s ease-out;
+}
+@keyframes btn-sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+/*
+ * 其余按钮点击（main.tsx 同样挂 .zap）：边框青光一闪 + 文字红青错位跳两下。
+ * 不动 transform（有的按钮靠 translate 定位）；文字链接没有边框，只错位；主按钮在扫光之外再加错位
+ */
+button.zap:not(.primary):not(.danger):not(.link) {
+  animation: btn-hit 0.4s ease-out, btn-rgb 0.24s steps(3);
+}
+button.link.zap,
+button.primary.zap,
+button.danger.zap {
+  animation: btn-rgb 0.24s steps(3);
+}
+@keyframes btn-hit {
+  0% {
+    color: #fff;
+    border-color: var(--cyan);
+    background-color: rgb(45 226 255 / 0.22);
+    box-shadow: 0 0 0 1px var(--cyan), 0 0 16px rgb(45 226 255 / 0.6);
+  }
+}
+@keyframes btn-rgb {
+  0% {
+    text-shadow: -2px 0 rgb(255 61 154 / 0.9), 2px 0 rgb(45 226 255 / 0.9);
+  }
+  50% {
+    text-shadow: 2px 0 rgb(255 61 154 / 0.9), -2px 0 rgb(45 226 255 / 0.9);
+  }
+  100% {
+    text-shadow: none;
+  }
+}
+/* 复制回执（copy.ts）：鼠标旁飘一行终端风字，上飘淡出；点到的按钮边框闪一下 */
+.hud-receipt {
+  position: fixed;
+  z-index: 200;
+  max-width: min(460px, calc(100vw - 16px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  padding: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.03em;
+  background: rgb(10 8 23 / 0.85);
+  border-left: 2px solid currentColor;
+  animation: hud-float 1.3s ease-out forwards;
+}
+.hud-receipt.ok {
+  color: var(--cyan);
+  text-shadow: 0 0 8px rgb(45 226 255 / 0.7);
+}
+.hud-receipt.fail {
+  color: var(--red);
+  text-shadow: 0 0 8px rgb(255 84 112 / 0.7);
+}
+button.copy-flash {
+  animation: copy-flash 0.5s ease-out;
+}
+button.copy-flash-fail {
+  animation: copy-flash-fail 0.5s ease-out;
+}
+@keyframes copy-flash {
+  0% {
+    color: var(--cyan);
+    border-color: var(--cyan);
+    box-shadow: 0 0 0 1px var(--cyan), 0 0 16px rgb(45 226 255 / 0.6);
+  }
+}
+@keyframes copy-flash-fail {
+  0% {
+    color: var(--red);
+    border-color: var(--red);
+    box-shadow: 0 0 0 1px var(--red), 0 0 16px rgb(255 84 112 / 0.6);
+  }
+}
+/* 设置页「会话缓存」（ChatCachePanel.tsx） */
+.cache-row {
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 10px;
+}
+.cache-dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 刷新按钮（RefreshButton.tsx）：刷新中青字转圈；刷新完内容闪入用 .refreshed */
+button.refresh-btn:disabled {
+  opacity: 1;
+  cursor: progress;
+  color: var(--cyan);
+}
+button.refresh-btn .spinner {
+  margin-left: 10px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+.refreshed {
+  animation: refreshed 0.45s ease-out both;
+}
+@keyframes refreshed {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+    background: rgb(45 226 255 / 0.18);
+  }
+  40% {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* 检查更新按钮的回执容器（Update.tsx） */
+.save-wrap {
+  position: relative;
+  display: inline-flex;
+}
+/* 乱码跳动：红青错位 + 轻微抖动；失败时横向撕裂（检查更新按钮用） */
+@keyframes glitch-text {
+  0% {
+    text-shadow: -2px 0 rgb(255 61 154 / 0.9), 2px 0 rgb(45 226 255 / 0.9);
+    transform: translateX(0);
+  }
+  50% {
+    text-shadow: 2px 0 rgb(255 61 154 / 0.9), -2px 0 rgb(45 226 255 / 0.9);
+    transform: translateX(1px);
+  }
+}
+/* 失败：按钮被横向切成几条错开，像信号撕裂 */
+@keyframes glitch-tear {
+  0% {
+    transform: translateX(-5px) skewX(-8deg);
+    filter: hue-rotate(40deg);
+  }
+  20% {
+    transform: translateX(4px) skewX(6deg);
+  }
+  40% {
+    transform: translateX(-3px);
+    filter: none;
+  }
+  60% {
+    transform: translateX(2px) skewX(-3deg);
+  }
+  80%,
+  100% {
+    transform: none;
+  }
+}
+/* 回执：从按钮上方飘起、淡出，终端等宽字 */
+.save-hud {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  white-space: nowrap;
+  pointer-events: none;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.04em;
+  animation: hud-float 2.2s ease-out forwards;
+}
+.save-hud.ok {
+  color: var(--cyan);
+  text-shadow: 0 0 8px rgb(45 226 255 / 0.7);
+}
+.save-hud.fail {
+  color: var(--red);
+  text-shadow: 0 0 8px rgb(255 84 112 / 0.7);
+}
+@keyframes hud-float {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  12% {
+    opacity: 1;
+    transform: none;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  box-shadow: var(--glow-cyan);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* 主操作：洋红实底 + 右下切角 */
+button.primary {
+  background: var(--magenta);
+  border-color: var(--magenta);
+  color: var(--void);
+  font-weight: 600;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut-sm)), calc(100% - var(--cut-sm)) 100%, 0 100%);
+}
+button.primary:hover:not(:disabled) {
+  color: var(--void);
+  background: #ff5aab;
+  box-shadow: var(--glow-magenta);
+}
+/* 切角按钮的外发光会被 clip-path 裁掉，键盘焦点改用内圈白边 */
+button.primary:focus-visible,
+button.danger:focus-visible {
+  box-shadow: inset 0 0 0 2px #fff;
+}
+/* 不可撤销的操作（删除等） */
+button.danger {
+  background: var(--red);
+  border-color: var(--red);
+  color: var(--void);
+  font-weight: 600;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut-sm)), calc(100% - var(--cut-sm)) 100%, 0 100%);
+}
+button.danger:hover:not(:disabled) {
+  color: var(--void);
+  background: #ff7088;
+  box-shadow: 0 0 12px rgb(255 84 112 / 0.55);
+}
+/* 图标按钮：至少 24×24 的点击区，悬停时青色底 + 内描边，看得出是可点的按钮（原来只变字色，太小不显眼） */
+button.icon {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 6px;
+  font-size: 14px;
+  line-height: 1;
+  background: none;
+  border: none;
+  color: var(--dim);
+}
+button.icon:hover:not(:disabled) {
+  color: var(--cyan);
+  background: rgb(45 226 255 / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.45);
+}
+button.icon.danger:hover:not(:disabled),
+button.icon.del:hover:not(:disabled) {
+  color: var(--red);
+  background: rgb(255 84 112 / 0.12);
+  box-shadow: inset 0 0 0 1px rgb(255 84 112 / 0.5);
+}
+/* 带文字的操作按钮（对话顶栏的搜索/导出/分叉、标签栏的分屏/快捷命令）：图标 + 文字，等宽字；
+ * 悬停青色描边，打开中的常亮。窗格/窗口窄时只留图标（见各处的容器查询/媒体查询） */
+button.act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 3px 9px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--dim);
+  background: transparent;
+  border-color: var(--wire);
+}
+button.act-btn i {
+  font-style: normal;
+  font-size: 14px;
+  line-height: 1;
+}
+button.act-btn:hover:not(:disabled),
+button.act-btn.on {
+  color: var(--cyan);
+  border-color: var(--cyan);
+  background: rgb(45 226 255 / 0.06);
+  text-shadow: 0 0 6px rgb(45 226 255 / 0.5);
+}
+/*
+ * 文字链接式按钮（刷新、查看全部目录、管理工具箱…）：等宽字 + 暗色方括号；
+ * 悬停时文字青色发光、括号变品红、底部一条青光从左往右滑入
+ */
+button.link {
+  position: relative;
+  padding: 2px 4px;
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--dim);
+  text-decoration: none;
+  border: none;
+  clip-path: none;
+  background:
+    linear-gradient(var(--cyan), var(--cyan)) left bottom / 0 1px no-repeat,
+    transparent;
+  transition:
+    color 0.15s,
+    background-size 0.25s ease-out,
+    background-color 0.15s;
+}
+button.link::before,
+button.link::after {
+  color: var(--wire-hi);
+  transition: color 0.15s;
+}
+button.link::before {
+  content: "[";
+  margin-right: 5px;
+}
+button.link::after {
+  content: "]";
+  margin-left: 5px;
+}
+button.link:hover:not(:disabled) {
+  color: var(--cyan);
+  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+  background-size: 100% 1px, auto;
+  background-color: rgb(45 226 255 / 0.07);
+}
+button.link:hover:not(:disabled)::before,
+button.link:hover:not(:disabled)::after {
+  color: var(--magenta);
+  text-shadow: 0 0 6px rgb(255 61 168 / 0.7);
+}
+button.link:disabled {
+  opacity: 0.4;
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: var(--ink);
+  background: var(--void);
+  border: 1px solid var(--wire);
+  padding: 6px 9px;
+  width: 100%;
+  transition: border-color 0.12s;
+}
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--wire-hi);
+}
+input:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--cyan);
+}
+input::placeholder,
+textarea::placeholder {
+  color: #5f5990;
+}
+code {
+  font-family: var(--font-mono);
+}
+
+.muted {
+  color: var(--dim);
+}
+.small {
+  font-size: 12px;
+  margin: -4px 0 6px;
+}
+.small-text {
+  font-size: 11px;
+}
+.row {
+  display: flex;
+  gap: 10px;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.form-error {
+  color: var(--red);
+  padding: 0 12px;
+  white-space: pre-wrap;
+}
+/*
+ * 警报面板：表单/弹窗里的报错、顶部错误条、对话里的错误、终端断线条共用。
+ * 左侧发光红条 + 红色渐变底 + 细扫描线 + 右下切角，前面一个「✕ ERR」标，出现时故障抖一下。
+ * 行内的小报错（.inline / .small）不套面板，只加辉光
+ */
+p.form-error,
+div.form-error:not(.inline):not(.small),
+.app-error,
+.chat-system.error {
+  position: relative;
+  margin: 8px 0;
+  padding: 8px 14px 8px 12px;
+  color: #ffc9d3;
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-shadow: 0 0 6px rgb(255 84 112 / 0.6);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background:
+    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.18) 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, rgb(255 84 112 / 0.2), rgb(255 84 112 / 0.06) 55%, rgb(255 84 112 / 0.02));
+  border: none;
+  border-left: 3px solid var(--red);
+  box-shadow: -4px 0 14px -6px var(--red);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%);
+  animation: err-glitch-in 0.38s steps(1);
+}
+p.form-error::before,
+div.form-error:not(.inline):not(.small)::before,
+.app-error::before,
+.chat-system.error::before {
+  content: "✕ ERR";
+  display: inline-block;
+  margin-right: 10px;
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.6;
+  color: var(--void);
+  text-shadow: none;
+  background: var(--red);
+  box-shadow: 0 0 8px rgb(255 84 112 / 0.8);
+  vertical-align: 1px;
+}
+/* 出现时：横向抖动 + 闪烁 + RGB 错位，然后稳住 */
+@keyframes err-glitch-in {
+  0% {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  20% {
+    opacity: 1;
+    transform: translateX(4px) skewX(-8deg);
+    text-shadow: -2px 0 var(--cyan), 2px 0 var(--magenta);
+  }
+  40% {
+    opacity: 0.4;
+    transform: translateX(-2px);
+  }
+  60% {
+    opacity: 1;
+    transform: translateX(2px);
+    text-shadow: 2px 0 var(--cyan), -2px 0 var(--magenta);
+  }
+  80% {
+    transform: none;
+  }
+}
+.form-error.inline,
+.form-error.small {
+  text-shadow: 0 0 6px rgb(255 84 112 / 0.5);
+}
+/* /mcp 面板、工具箱列表里缩进在行下的报错 */
+div.form-error.mcp-error {
+  margin: 6px 0 0 15px;
+  padding: 6px 12px 6px 10px;
+  font-size: 12px;
+}
+/* 只闪烁不位移：给靠 transform 定位的元素用（如终端断线条） */
+@keyframes err-flicker-in {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+    text-shadow: -2px 0 var(--cyan), 2px 0 var(--magenta);
+  }
+  40% {
+    opacity: 0.4;
+  }
+  60% {
+    opacity: 1;
+    text-shadow: 2px 0 var(--cyan), -2px 0 var(--magenta);
+  }
+}

@@ -3,9 +3,10 @@ import { ask, message } from "./modal";
 import { copyText } from "./copy";
 import { Select } from "./Select";
 import { api, AuditEntry, BackupEntry, errorText } from "./api";
+import { fileAlert } from "./prefs";
 
 /** 审计文件里比 AuditEntry 多记的字段 */
-type Entry = AuditEntry & { host?: string | null; server?: string; bytes?: number; capped?: boolean };
+export type Entry = AuditEntry & { host?: string | null; server?: string; bytes?: number; capped?: boolean };
 
 type Kind = "read" | "write" | "cmd" | "clip" | "other" | "ext";
 const KINDS: { id: Kind; label: string }[] = [
@@ -315,6 +316,38 @@ function BackupView({ refreshKey, query, onQuery }: { refreshKey?: unknown; quer
       </div>
     </>
   );
+}
+
+/** 会触发改动提醒的工具：delete 档只提醒删除和移动，all 档再加写入和修改 */
+const ALERT_VERB: Record<string, { verb: string; level: "delete" | "all" }> = {
+  delete_file: { verb: "删除", level: "delete" },
+  move_file: { verb: "移动", level: "delete" },
+  write_file: { verb: "写入", level: "all" },
+  edit_file: { verb: "修改", level: "all" },
+};
+let alertBuf: { verb: string; target: string; host?: string | null }[] = [];
+let alertTimer = 0;
+
+/** 云端改动了本机文件就弹系统通知；连续改动攒 2 秒合成一条，免得刷屏 */
+export function fileChangeAlert(e: Entry) {
+  const a = ALERT_VERB[e.tool];
+  const mode = fileAlert();
+  if (!e.ok || !a || mode === "off" || (mode === "delete" && a.level !== "delete")) return;
+  alertBuf.push({ verb: a.verb, target: summarize(e), host: e.host });
+  clearTimeout(alertTimer);
+  alertTimer = window.setTimeout(() => {
+    const list = alertBuf;
+    alertBuf = [];
+    const host = list[0].host ? `（${list[0].host}）` : "";
+    const body =
+      list.length === 1
+        ? `${list[0].verb} ${list[0].target}`
+        : `${list.length} 处改动：${list
+            .slice(0, 3)
+            .map((x) => `${x.verb} ${x.target.split(/[\\/]/).pop()}`)
+            .join("、")}${list.length > 3 ? " 等" : ""}`;
+    api.notify(`云端 Claude 改动了本机文件${host}`, `${body}\n可在 MCP 工具箱 → 操作记录 → 文件备份 恢复`).catch(() => {});
+  }, 2000);
 }
 
 /** 一行展示审计要点：失败显示原因，否则显示路径/命令等关键参数 */
