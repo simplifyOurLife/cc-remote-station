@@ -376,6 +376,7 @@ struct SettingsPatch {
     remote_port: u16,
     device: String,
     builtin_alias: String,
+    disabled_tools: Vec<String>,
 }
 
 #[tauri::command]
@@ -404,6 +405,7 @@ fn settings_save(state: State<AppState>, patch: SettingsPatch) -> CmdResult<Sett
     next.remote_port = patch.remote_port;
     next.device = device;
     next.builtin_alias = patch.builtin_alias.trim().to_string();
+    next.disabled_tools = patch.disabled_tools;
     next.check_cloud_names()?;
     next.save(&state.settings_path)?;
     // 内置工具的云端端口变了，端口映射要重建
@@ -493,7 +495,7 @@ fn ui_prefs_set(state: State<AppState>, prefs: Value) -> CmdResult<()> {
 }
 
 #[tauri::command]
-fn audit_days(state: State<AppState>) -> Vec<String> {
+fn audit_days(state: State<AppState>) -> Vec<(String, usize)> {
     state.guard.audit_days()
 }
 
@@ -1019,6 +1021,15 @@ fn save_text(path: String, text: String) -> CmdResult<()> {
     Ok(())
 }
 
+/// 把对话里的图片（data URL）另存到用户选的路径
+#[tauri::command]
+fn save_image(path: String, data_url: String) -> CmdResult<()> {
+    use base64::Engine;
+    let b64 = data_url.split_once("base64,").map_or(data_url.as_str(), |(_, d)| d);
+    std::fs::write(path, base64::engine::general_purpose::STANDARD.decode(b64)?)?;
+    Ok(())
+}
+
 #[tauri::command]
 async fn chat_files(state: State<'_, AppState>, host_id: String, cwd: String) -> CmdResult<Vec<String>> {
     let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
@@ -1270,7 +1281,8 @@ pub fn run() {
             file_preview,
             files_exist,
             file_download,
-            save_text
+            save_text,
+            save_image
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

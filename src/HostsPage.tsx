@@ -199,7 +199,7 @@ export function HostsPage(p: Props) {
           <p className="muted">
             {p.hosts.length
               ? `${p.hosts.length} 台主机${live ? `，${live} 台已连接` : ""}。双击芯片接入。`
-              : "开始对话，用图形界面和云端 Claude Code 协作。"}
+              : "添加一台云主机，让云端 Claude 操作你的电脑。"}
           </p>
         </div>
         {p.hosts.length > 0 && (

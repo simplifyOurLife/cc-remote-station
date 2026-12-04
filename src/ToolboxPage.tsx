@@ -1,7 +1,6 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, BUILTIN_CLOUD_NAME, BUILTIN_NAME, defaultCloudName, errorText, KeyValue, ToolboxItem, ToolboxTest, ToolBrief } from "./api";
-import { useLocalPort } from "./HostTools";
 import { ask } from "./modal";
 import { NumberInput } from "./NumberInput";
 import { Select } from "./Select";
@@ -64,7 +63,7 @@ function cloudUrl(item: ToolboxItem) {
   }
 }
 
-function ToolList({ tools }: { tools: ToolBrief[] }) {
+export function ToolList({ tools }: { tools: ToolBrief[] }) {
   return (
     <div className="mcp-tools">
       {tools.map((t) => (
@@ -76,31 +75,20 @@ function ToolList({ tools }: { tools: ToolBrief[] }) {
   );
 }
 
-/** MCP 工具箱：内置的 cc-remote-station 工具是第一项，其余是用户加的本机/局域网 MCP */
+/** 共享其他 MCP：用户加的本机/局域网 MCP（内置能力在「概览」里） */
 export function ToolboxPage({
   builtinPort,
   device,
-  builtinAlias,
   items,
   onItemsChange,
-  onPerms,
-  onDevice,
 }: {
-  /** 内置工具的云端端口 */
+  /** 内置工具的云端端口：新增时避开 */
   builtinPort: number;
   /** 这台电脑的标识，云端名字的后缀 */
   device: string;
-  /** 内置工具的自定义云端名字 */
-  builtinAlias: string;
   items: ToolboxItem[];
   onItemsChange: (items: ToolboxItem[]) => void;
-  /** 跳到「本机权限」分组 */
-  onPerms: () => void;
-  /** 跳到「这台电脑」分组（内置工具的默认映射在那里） */
-  onDevice: () => void;
 }) {
-  const [builtin, setBuiltin] = useState<ToolBrief[]>([]);
-  const localPort = useLocalPort();
   /** 展开了工具列表的行 */
   const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState<ToolboxItem | "new" | null>(null);
@@ -109,10 +97,6 @@ export function ToolboxPage({
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [, rerender] = useState(0);
-
-  useEffect(() => {
-    api.toolboxBuiltin().then(setBuiltin).catch(() => {});
-  }, []);
 
   const toggleOpen = (name: string) => setOpen(open === name ? null : name);
 
@@ -161,7 +145,7 @@ export function ToolboxPage({
     <section className="page-card toolbox">
       <div className="card-head">
         <div>
-          <h3>MCP 列表</h3>
+          <h3>其他 MCP</h3>
           <p className="muted">每个工具带一份主机默认映射（→ 名称 :云端端口）。哪台主机用哪些，在主机的「MCP 工具」里选。</p>
         </div>
         <div className="card-head-actions">
@@ -175,34 +159,6 @@ export function ToolboxPage({
       </div>
 
       <div className="tool-list">
-        <div className="tool-row">
-          <div className="tool-row-main">
-            <span className="mcp-state ok" />
-            <span className="tool-name">{BUILTIN_CLOUD_NAME}</span>
-            <span className="toolbox-kind">内置</span>
-            <div className="grow" />
-            <div className="tool-actions">
-              <button onClick={onPerms} title="云端能访问的目录、能否执行命令">
-                本机权限
-              </button>
-            </div>
-          </div>
-          <div className="tool-row-meta">
-            <span className="toolbox-map" title="文件读写与搜索、执行命令、剪贴板、通知">
-              <code className="toolbox-desc">127.0.0.1:{localPort ?? "…"}</code>
-            </span>
-            <button className="cloud-name" title="主机默认映射，点击到「这台电脑」修改" onClick={onDevice}>
-              → {builtinAlias || defaultCloudName(BUILTIN_NAME, device)} :{builtinPort}
-            </button>
-            {builtin.length > 0 && (
-              <button className="link" onClick={() => toggleOpen(BUILTIN_NAME)}>
-                {builtin.length} 个工具 {open === BUILTIN_NAME ? "▴" : "▾"}
-              </button>
-            )}
-          </div>
-          {open === BUILTIN_NAME && <ToolList tools={builtin} />}
-        </div>
-
         {items.map((item) => {
           const result = testCache.get(item.name);
           const isOpen = open === item.name;

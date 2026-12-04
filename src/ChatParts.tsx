@@ -108,6 +108,9 @@ export function ChatMessage(p: {
   );
 }
 
+/** 就绪屏的示例提问：都用到本机能力，让新用户一眼看到能做什么 */
+const LOCAL_EXAMPLES = ["列出我允许你访问的本机目录", "读一下我本机项目的 README，概括一下", "把你的回答复制到我的剪贴板"];
+
 /** 空对话的就绪屏：大号霓虹主机名 + 地址目录一行 + 状态一行；recent 非空时列出可接着聊的会话 */
 export function ReadyScreen(p: {
   host: Host;
@@ -120,8 +123,13 @@ export function ReadyScreen(p: {
   tz: HostTz | null;
   onAllHistory: () => void;
   onOpen: (s: ChatSession) => void;
+  /** 本机能力：null 还没读到设置；roots 为开放的目录数，on 为这台主机转发了内置能力 */
+  local: { on: boolean; roots: number; cmd: string } | null;
+  /** 点示例提问：填进输入框 */
+  onExample: (text: string) => void;
 }) {
-  const { host, cwd, boot, tz } = p;
+  const { host, cwd, boot, tz, local } = p;
+  const ready = local?.on && local.roots > 0;
   const home = `/home/${host.user}`;
   const shortCwd = cwd === home || cwd.startsWith(home + "/") ? "~" + cwd.slice(home.length) : cwd;
   return (
@@ -156,6 +164,32 @@ export function ReadyScreen(p: {
           <span>发第一条消息时启动</span>
         )}
       </div>
+      {local && (
+        <div className={`chat-ready-local${ready ? "" : " off"}`}>
+          {ready ? (
+            <>
+              <div className="chat-ready-caps">
+                <b>本机能力</b>
+                <i>│</i>
+                <span>{local.roots} 个目录</span>
+                <i>│</i>
+                <span>命令：{local.cmd}</span>
+              </div>
+              <div className="chat-ready-examples">
+                {LOCAL_EXAMPLES.map((t) => (
+                  <button key={t} onClick={() => p.onExample(t)} title="填进输入框">
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <span className="muted">
+              {local.on ? "本机能力还没开放目录" : "这台主机还没接上本机能力"}：在左侧「MCP 工具箱」里设置后，Claude 就能读写这台电脑的文件
+            </span>
+          )}
+        </div>
+      )}
       {boot === "ok" && (
         <div className="chat-ready-prompt">
           等待指令<span className="chat-cursor" />

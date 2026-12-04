@@ -1,18 +1,20 @@
 import { useState } from "react";
-import { DevicePanel, PermsPanel } from "./AccessSettings";
+import { BuiltinPanel, DevicePanel, PermsPanel } from "./AccessSettings";
 import { ActivityPanel } from "./ActivityPanel";
 import { commandModeLabel, forwardState, Host, McpHostStatus, Settings, ToolboxItem } from "./api";
 import { SetHead } from "./SetRow";
 import { ToolboxPage } from "./ToolboxPage";
 
-export type McpGroup = "tools" | "perms" | "hosts" | "log" | "device";
+export type McpGroup = "builtin" | "perms" | "log" | "tools" | "hosts" | "device";
 
-const GROUPS: { id: McpGroup; icon: string; label: string; tag: string; desc: string }[] = [
-  { id: "tools", icon: "▦", label: "工具", tag: "TOOLS", desc: "把本机的 MCP 经 SSH 端口映射共享给云端 Claude Code，每个工具一条映射" },
-  { id: "perms", icon: "◇", label: "本机权限", tag: "PERMISSIONS", desc: "云端 Claude 能访问本机哪些目录、能不能执行命令" },
-  { id: "hosts", icon: "▣", label: "主机", tag: "HOSTS", desc: "开启了工具箱的主机和每条端口映射的状态" },
-  { id: "log", icon: "☰", label: "操作记录", tag: "AUDIT LOG", desc: "云端经 MCP 对本机做过的操作，以及改动前的文件备份" },
-  { id: "device", icon: "⌂", label: "这台电脑", tag: "DEVICE", desc: "电脑标识、内置工具的默认映射和访问令牌" },
+/** 左侧导航分三段：应用自带的能力、共享的第三方 MCP、两者共用的连接设置 */
+const GROUPS: { id: McpGroup; section: string; icon: string; label: string; tag: string; desc: string }[] = [
+  { id: "builtin", section: "内置能力", icon: "◆", label: "概览", tag: "BUILT-IN", desc: "cc-remote-station 自带的 MCP：让云端 Claude 操作这台电脑" },
+  { id: "perms", section: "内置能力", icon: "◇", label: "权限", tag: "PERMISSIONS", desc: "云端 Claude 能访问本机哪些目录、能不能执行命令" },
+  { id: "log", section: "内置能力", icon: "☰", label: "操作记录", tag: "AUDIT LOG", desc: "云端经 MCP 对本机做过的操作，以及改动前的文件备份" },
+  { id: "tools", section: "共享其他 MCP", icon: "▦", label: "工具", tag: "TOOLS", desc: "把本机的其他 MCP 经 SSH 端口映射共享给云端 Claude Code，每个工具一条映射" },
+  { id: "hosts", section: "连接", icon: "▣", label: "主机", tag: "HOSTS", desc: "开启了工具箱的主机和每条端口映射的状态" },
+  { id: "device", section: "连接", icon: "⌂", label: "这台电脑", tag: "DEVICE", desc: "电脑标识和访问令牌" },
 ];
 
 /** MCP 工具箱页：左侧分组，右侧只显示当前分组，顶部一行总体状态；设置改了即时保存 */
@@ -43,19 +45,24 @@ export function McpPage(p: {
     <div className={`page settings-page mcp-page${p.group === "log" ? " fill" : ""}`}>
       <nav className="set-nav">
         <h1>MCP 工具箱</h1>
-        {GROUPS.map((g) => (
+        {GROUPS.map((g, i) => [
+          g.section !== GROUPS[i - 1]?.section && (
+            <span key={g.section} className="set-nav-sec">
+              {g.section}
+            </span>
+          ),
           <button key={g.id} className={`set-nav-item${g.id === p.group ? " active" : ""}`} onClick={() => p.onGroup(g.id)}>
             <span className="set-nav-icon">{g.icon}</span>
             {g.label}
             {g.id === "hosts" && errHosts > 0 && <span className="mcp-dot error" title="有主机的端口映射建立失败" />}
-          </button>
-        ))}
+          </button>,
+        ])}
         <p className="set-nav-foot muted small">改动即时保存</p>
       </nav>
       <div className="set-body">
         <div className="mcp-status">
           <button onClick={() => p.onGroup("tools")}>
-            <b>{items.filter((i) => i.enabled).length + 1}</b> 个工具
+            内置 + <b>{items.filter((i) => i.enabled).length}</b> 个共享 MCP
           </button>
           <button className={errHosts ? "bad" : ""} onClick={() => p.onGroup("hosts")}>
             <b>{okHosts}</b>/{mcpHosts.length} 台主机已映射{errHosts > 0 && ` · ${errHosts} 台失败`}
@@ -73,14 +80,19 @@ export function McpPage(p: {
           <ToolboxPage
             builtinPort={p.access?.remotePort ?? 0}
             device={p.access?.device ?? ""}
-            builtinAlias={p.access?.builtinAlias ?? ""}
             items={items}
             onItemsChange={(next) => {
               p.onItemsChange(next);
               saved();
             }}
-            onPerms={() => p.onGroup("perms")}
-            onDevice={() => p.onGroup("device")}
+          />
+        )}
+        {p.group === "builtin" && (
+          <BuiltinPanel
+            onSaved={(s) => {
+              p.onAccess(s);
+              saved();
+            }}
           />
         )}
         {p.group === "perms" && (

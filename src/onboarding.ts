@@ -9,6 +9,8 @@ export const ENV_OK = "ccws.onboard.envOk";
 export const MCP_REGISTERED = "ccws.onboard.mcpRegistered";
 /** 主机 MCP 弹窗顶部的说明已关掉 */
 export const MCP_TIP_HIDDEN = "ccws.tip.mcpDialog";
+/** 清单第二版（「操作这台电脑」改为必做）之前就用过的老用户记 legacy：这一步对他们仍是可选，不重新走清单 */
+const ONBOARD_V2 = "ccws.onboard.v2";
 
 const EVENT = "ccws-onboard";
 
@@ -30,6 +32,9 @@ export function setFlag(key: string, value = "1") {
   window.dispatchEvent(new Event(EVENT));
 }
 
+/** 上手清单「试一试」：新对话里预填的第一句，用户点发送就能看到云端 Claude 碰到本机 */
+export const TRY_LOCAL_PROMPT = "列出我允许你访问的本机目录，再看看第一个目录里有什么";
+
 export interface Step {
   key: "host" | "env" | "open" | "files" | "cmd";
   title: string;
@@ -38,9 +43,22 @@ export interface Step {
   optional?: boolean;
 }
 
-/** 上手清单：前三步必做，后两步可选；完成状态都自动判断 */
+/** 上手清单：前四步必做（老用户前三步），其余可选；完成状态都自动判断 */
 export function useOnboarding(hosts: Host[], hasOpened: boolean, settings: Settings | null) {
   const [, bump] = useState(0);
+  // 第一次运行新版时定下来：那时已经打开过终端或对话的算老用户（hasOpened 首次渲染就从本地存储读好了）
+  const [legacy] = useState(() => {
+    let v = getFlag(ONBOARD_V2);
+    if (!v) {
+      v = hasOpened ? "legacy" : "new";
+      try {
+        localStorage.setItem(ONBOARD_V2, v);
+      } catch {
+        // 存不下就每次按当时的状态判断
+      }
+    }
+    return v === "legacy";
+  });
   useEffect(() => {
     const on = () => bump((n) => n + 1);
     window.addEventListener(EVENT, on);
@@ -59,10 +77,10 @@ export function useOnboarding(hosts: Host[], hasOpened: boolean, settings: Setti
     { key: "open", title: "开始第一次对话", hint: "对话：图形界面和云端 Claude Code 协作；终端：像 SSH 一样操作云主机", done: hasOpened },
     {
       key: "files",
-      title: "让云端 Claude 用本机文件",
-      hint: "工具箱里选允许的目录 → 主机「MCP 转发」里转发并注册到 Claude，新开的对话就能读写本机项目",
+      title: "让云端 Claude 操作这台电脑",
+      hint: "「MCP 工具箱 → 权限」里选允许访问的目录 → 主机「MCP 工具」里转发并注册到 Claude，新开的对话就能读写本机文件",
       done: !!getFlag(MCP_REGISTERED),
-      optional: true,
+      optional: legacy,
     },
     {
       key: "cmd",

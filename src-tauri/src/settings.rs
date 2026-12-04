@@ -24,6 +24,9 @@ pub struct Settings {
     /// 内置工具在云端的自定义名字；空表示用默认（ccws，设了标识则 ccws-标识）
     #[serde(default)]
     pub builtin_alias: String,
+    /// 用户关掉的内置工具：tools/list 不再列出，调用直接拒绝
+    #[serde(default)]
+    pub disabled_tools: Vec<String>,
     /// MCP 工具箱：本机其他 MCP 服务，挂在内置服务的 /mcp/<name> 下一起转发给云端
     #[serde(default)]
     pub toolbox: Vec<ToolboxItem>,
@@ -147,6 +150,7 @@ impl Settings {
             remote_port: 47823,
             device: String::new(),
             builtin_alias: String::new(),
+            disabled_tools: vec![],
             toolbox: vec![],
             chat_cache_dir: None,
         };

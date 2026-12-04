@@ -166,7 +166,15 @@ async fn handle(
             "instructions": INSTRUCTIONS,
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools::list() })),
+        "tools/list" => {
+            // 关掉的工具不列：Claude Code 只在连接时拉一次，已开着的会话靠 call_tool 拒绝
+            let off = st.guard.settings.read().unwrap().disabled_tools.clone();
+            let mut list = tools::list();
+            if let Some(a) = list.as_array_mut() {
+                a.retain(|t| !off.iter().any(|n| t["name"] == n.as_str()));
+            }
+            Ok(json!({ "tools": list }))
+        }
         "tools/call" => Ok(call_tool(&st, &params, host.as_ref()).await),
         other => Err(json!({ "code": -32601, "message": format!("未知方法：{other}") })),
     };
@@ -183,7 +191,12 @@ async fn call_tool(st: &McpState, params: &Value, host: Option<&Host>) -> Value 
     let name = params["name"].as_str().unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
     let started = Instant::now();
-    let result = tools::call(st, name, &args, host).await;
+    let off = st.guard.settings.read().unwrap().disabled_tools.iter().any(|n| n == name);
+    let result = if off {
+        Err(anyhow::anyhow!("工具 {name} 已被用户在 cc-remote-station 里关闭（内置能力 → 权限）"))
+    } else {
+        tools::call(st, name, &args, host).await
+    };
     // 返回给模型的字节数和是否触顶，用来看哪些调用最费 token
     let (bytes, capped) = match &result {
         Ok(ToolOut::Text(t)) => (t.len(), t.contains(tools::CAPPED)),

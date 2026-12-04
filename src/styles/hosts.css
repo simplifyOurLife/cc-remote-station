@@ -862,6 +862,10 @@ button.host-mcp:hover:not(:disabled) {
   flex-shrink: 0;
   filter: drop-shadow(0 0 10px rgb(255 61 154 / 0.45));
 }
+.launchpad-title p {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
 .launchpad-head h2 {
   margin: 0;
   font-size: 22px;

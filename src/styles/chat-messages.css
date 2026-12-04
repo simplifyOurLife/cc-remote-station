@@ -148,6 +148,48 @@
   font-style: normal;
   color: var(--wire-hi);
 }
+/* 就绪屏：本机能力状态 + 示例提问 */
+.chat-ready-local {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  font-size: 12.5px;
+}
+.chat-ready-caps {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  color: var(--dim);
+}
+.chat-ready-caps b {
+  font-weight: 600;
+  color: var(--mint);
+}
+.chat-ready-caps i {
+  font-style: normal;
+  color: var(--wire-hi);
+}
+.chat-ready-examples {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 640px;
+}
+.chat-ready-examples button {
+  padding: 5px 12px;
+  font-size: 12.5px;
+  color: var(--ink);
+  background: rgb(45 226 255 / 0.05);
+  border-color: rgb(45 226 255 / 0.25);
+}
+.chat-ready-examples button:hover {
+  border-color: var(--cyan);
+  color: #fff;
+}
 .chat-ready-prompt {
   margin-top: 8px;
   font: 13px var(--font-mono);
@@ -387,15 +429,92 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 32px;
-  background: rgb(5 6 12 / 0.88);
+  overflow: hidden;
+  background: rgb(5 6 12 / 0.9);
   cursor: zoom-out;
+  user-select: none;
+  touch-action: none;
   animation: image-viewer-in 0.15s ease-out;
 }
+/* 图按原始尺寸摆在中央，缩放平移全靠 transform */
 .image-viewer img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+  flex: none;
+  max-width: none;
   border: 1px solid var(--cyan);
   box-shadow: 0 0 24px rgb(45 226 255 / 0.25);
+  cursor: grab;
+  transition: transform 0.12s ease-out;
+}
+.image-viewer.dragging,
+.image-viewer.dragging img {
+  cursor: grabbing;
+}
+.image-viewer.dragging img {
+  transition: none;
+}
+.image-viewer-nav {
+  position: absolute;
+  top: 50%;
+  width: 40px;
+  height: 64px;
+  margin-top: -32px;
+  font-size: 28px;
+  line-height: 1;
+  background: rgb(5 6 12 / 0.6);
+  opacity: 0.7;
+}
+.image-viewer-nav:hover {
+  opacity: 1;
+}
+.image-viewer-nav.prev {
+  left: 16px;
+}
+.image-viewer-nav.next {
+  right: 16px;
+}
+.image-viewer-bar {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  white-space: nowrap;
+  font-size: 12px;
+  background: rgb(10 12 22 / 0.92);
+  border: 1px solid var(--wire);
+  cursor: default;
+}
+.image-viewer-bar > i {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--wire);
+}
+.image-viewer-bar button {
+  min-width: 28px;
+  padding: 3px 8px;
+}
+.image-viewer-bar button.on {
+  color: var(--cyan);
+  border-color: var(--cyan);
+}
+.image-viewer-pct {
+  width: 58px;
+  font-variant-numeric: tabular-nums;
+}
+.image-viewer-count {
+  font-variant-numeric: tabular-nums;
+}
+.image-viewer-tip {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  background: rgb(10 12 22 / 0.92);
+  border: 1px solid var(--cyan);
+  color: var(--cyan);
 }

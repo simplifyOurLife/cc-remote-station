@@ -139,16 +139,20 @@ impl Guard {
         }
     }
 
-    /// 有审计记录的日期（新的在前）
-    pub fn audit_days(&self) -> Vec<String> {
+    /// 有审计记录的日期和当天条数（新的在前）；条数只数行，不解析
+    pub fn audit_days(&self) -> Vec<(String, usize)> {
         let Ok(entries) = std::fs::read_dir(&self.audit_dir) else {
             return vec![];
         };
-        let mut days: Vec<String> = entries
+        let mut days: Vec<(String, usize)> = entries
             .flatten()
-            .filter_map(|e| e.file_name().to_string_lossy().strip_suffix(".jsonl").map(str::to_string))
+            .filter_map(|e| {
+                let day = e.file_name().to_string_lossy().strip_suffix(".jsonl")?.to_string();
+                let count = std::fs::read(e.path()).map_or(0, |b| b.split(|&c| c == b'\n').filter(|l| !l.is_empty()).count());
+                Some((day, count))
+            })
             .collect();
-        days.sort_by(|a, b| b.cmp(a));
+        days.sort_by(|a, b| b.0.cmp(&a.0));
         days
     }
 

@@ -17,8 +17,11 @@ export function Checklist({
   onImport,
   onTerminal,
   onToolbox,
+  onTry,
   initialOpen,
 }: {
+  /** 「试一试」：开新对话并预填一句用到本机能力的话 */
+  onTry: () => void;
   /** 完成后从启动台那行小字点开时传 true：直接展开到可选步骤 */
   initialOpen?: boolean;
   steps: Step[];
@@ -39,7 +42,12 @@ export function Checklist({
   const current = required.find((s) => !s.done)?.key;
 
   const action = (s: Step) => {
-    if (s.done) return null;
+    if (s.done)
+      return s.key === "files" ? (
+        <button className="primary" onClick={onTry}>
+          试一试
+        </button>
+      ) : null;
     switch (s.key) {
       case "host":
         return (
@@ -96,7 +104,7 @@ export function Checklist({
         <>
           <ol className="checklist-steps">{required.map((s, i) => row(s, i + 1))}</ol>
           <button className="link checklist-more" onClick={() => setShowOptional(!showOptional)}>
-            {showOptional ? "▾" : "▸"} 可选：把本机能力交给云端 Claude（{optional.filter((s) => s.done).length}/{optional.length}）
+            {showOptional ? "▾" : "▸"} 可选：{optional.length > 1 ? "把本机能力交给云端 Claude" : "让云端 Claude 在本机执行命令"}（{optional.filter((s) => s.done).length}/{optional.length}）
           </button>
           {showOptional && <ol className="checklist-steps">{optional.map((s, i) => row(s, required.length + i + 1))}</ol>}
         </>

@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cc-remote-station · 云端 Claude Code 工作台</title>
-<meta name="description" content="云端 Claude Code 的桌面工作台：SSH 终端、图形对话、本机 MCP 工具箱。开源免费，支持 Windows 与 macOS。">
-<meta property="og:title" content="cc-remote-station">
-<meta property="og:description" content="云端 Claude Code 的桌面工作台：SSH 终端、图形对话、本机 MCP 工具箱">
+<title>cc-remote-station · 让云端 Claude 操作你的电脑</title>
+<meta name="description" content="让云端 Claude 操作你的电脑：Claude Code 跑在云主机上，照样能读写本机文件、执行命令、用剪贴板和本机 MCP。全程走 SSH，权限由你决定。开源免费，支持 Windows 与 macOS。">
+<meta property="og:title" content="cc-remote-station · 让云端 Claude 操作你的电脑">
+<meta property="og:description" content="Claude Code 跑在云主机上，照样能读写本机文件、执行命令、用剪贴板和本机 MCP">
 <meta name="theme-color" content="#0a0817">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -1 16 16' shape-rendering='crispEdges'%3E%3Crect x='6' y='0' width='4' height='1' fill='%232de2ff'/%3E%3Cg fill='%23ff3d9a'%3E%3Crect x='7' y='1' width='2' height='1'/%3E%3Crect x='2' y='2' width='12' height='9'/%3E%3Crect x='0' y='5' width='2' height='3'/%3E%3Crect x='14' y='5' width='2' height='3'/%3E%3Crect x='3' y='11' width='2' height='3'/%3E%3Crect x='6' y='11' width='2' height='3'/%3E%3Crect x='9' y='11' width='2' height='3'/%3E%3Crect x='12' y='11' width='2' height='3'/%3E%3C/g%3E%3Crect x='3' y='4' width='10' height='3' fill='%230a0817'/%3E%3Crect x='4' y='5' width='3' height='1' fill='%232de2ff'/%3E%3Crect x='9' y='5' width='3' height='1' fill='%232de2ff'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -321,8 +321,9 @@ footer .grow { flex: 1; }
       cc-remote-station
     </a>
     <div class="nav-links">
+      <a href="#mcp">本机能力</a>
+      <a href="#security">权限</a>
       <a href="#features">特性</a>
-      <a href="#mcp">MCP 工具箱</a>
       <a href="#start">上手</a>
       <a href="#download">下载</a>
       <a class="gh" href="https://github.com/simplifyOurLife/cc-remote-station">GitHub</a>
@@ -334,7 +335,7 @@ footer .grow { flex: 1; }
   <div class="wrap">
     <span class="tag"><span class="dot"></span>OPEN SOURCE · MIT · WINDOWS / MACOS</span>
     <h1><span class="glitch" data-text="cc-remote-station">cc-remote-station</span></h1>
-    <p class="lead">云端 <b>Claude Code</b> 的桌面工作台。SSH 终端、图形对话、本机 MCP 工具箱放进同一个窗口——<span class="accent">让远端的 CC 用起来像在本地一样</span>。</p>
+    <p class="lead"><span class="accent">让云端 Claude 操作你的电脑。</span><b>Claude Code</b> 跑在云主机上，照样能读写本机文件、执行命令、用剪贴板和你本机的 MCP——全程走 SSH，不用公网 IP，权限由你决定。</p>
     <div class="cta">
       <a class="btn" id="cta-main" href="https://github.com/simplifyOurLife/cc-remote-station/releases/latest">
         <svg><use href="#win"/></svg><span id="cta-label">下载最新版</span>
@@ -365,22 +366,6 @@ footer .grow { flex: 1; }
   </div>
 </header>
 
-<section id="features">
-  <div class="wrap">
-    <div class="kicker reveal">// features</div>
-    <h2 class="reveal">为「把 CC 放在云上」而生</h2>
-    <p class="sub reveal">云主机网络稳、机器强、合上笔记本任务也不断。代价是 SSH 发黏、碰不到本机文件、会话到处散落——这些它都管了。</p>
-    <div class="grid">
-      <div class="card reveal"><div class="ico">▤</div><h3>多标签 · 分屏</h3><p>每台主机同时开多个终端和对话，左右或上下分屏，后台标签响铃会提醒你。</p></div>
-      <div class="card reveal"><div class="ico">↻</div><h3>tmux 会话接回</h3><p>断网、重启都不怕，云端会话一直在，点一下就接回去继续干活。</p></div>
-      <div class="card reveal"><div class="ico">⚡</div><h3>预测回显</h3><p>高延迟线路下按键立即上屏，不用等服务端回显，打字不再发黏。</p></div>
-      <div class="card mag reveal"><div class="ico">❯</div><h3>图形对话</h3><p>聊天界面直连云端 CC：Markdown 渲染、工具调用卡片、权限审批、历史会话续聊。</p></div>
-      <div class="card mag reveal"><div class="ico">▦</div><h3>本机 MCP 工具箱</h3><p>内置 17 个本机工具，再把你已有的 MCP 服务一起转发给云端，一键注册进 CC。</p></div>
-      <div class="card amb reveal"><div class="ico">◆</div><h3>可控的本机权限</h3><p>文件只开放你勾选的目录，执行命令四档管控加确认弹窗，每次调用都留审计。</p></div>
-    </div>
-  </div>
-</section>
-
 <section id="mcp">
   <div class="wrap">
     <div class="kicker reveal">// how it works</div>
@@ -401,7 +386,7 @@ footer .grow { flex: 1; }
         <div class="label">YOUR MACHINE</div>
         <h4>你的电脑 · cc-remote-station</h4>
         <ul>
-          <li>内置工具：文件 / 命令 / 剪贴板</li>
+          <li>内置能力：文件 / 命令 / 剪贴板</li>
           <li>本机 stdio MCP（自动桥接成 HTTP）</li>
           <li>本机或局域网的 HTTP MCP</li>
         </ul>
@@ -424,6 +409,22 @@ footer .grow { flex: 1; }
   </div>
 </section>
 
+<section id="features">
+  <div class="wrap">
+    <div class="kicker reveal">// features</div>
+    <h2 class="reveal">为「把 CC 放在云上」而生</h2>
+    <p class="sub reveal">云主机网络稳、机器强、合上笔记本任务也不断。碰不到本机的问题解决了，SSH 发黏、会话到处散落也一并管了。</p>
+    <div class="grid">
+      <div class="card mag reveal"><div class="ico">◆</div><h3>17 个内置能力</h3><p>文件读写搜索、看图、执行命令、剪贴板、桌面通知、打开文件，每个都能单独开关。</p></div>
+      <div class="card amb reveal"><div class="ico">◇</div><h3>改动可恢复</h3><p>写入、修改、删除前自动备份，删除或移动文件弹通知，每次调用都留记录。</p></div>
+      <div class="card mag reveal"><div class="ico">▦</div><h3>共享其他 MCP</h3><p>把你本机或局域网已有的 MCP 服务一起转发给云端，可从 Claude Desktop / Cursor 一键导入。</p></div>
+      <div class="card reveal"><div class="ico">❯</div><h3>图形对话</h3><p>聊天界面直连云端 CC：Markdown 渲染、工具调用卡片、权限审批、历史会话续聊。</p></div>
+      <div class="card reveal"><div class="ico">▤</div><h3>多标签 · tmux 接回</h3><p>每台主机同时开多个终端和对话，可分屏；断网、重启后云端会话还在，点一下接回去。</p></div>
+      <div class="card reveal"><div class="ico">⚡</div><h3>预测回显</h3><p>高延迟线路下按键立即上屏，不用等服务端回显，打字不再发黏。</p></div>
+    </div>
+  </div>
+</section>
+
 <section id="start">
   <div class="wrap">
     <div class="kicker reveal">// quick start</div>
@@ -431,8 +432,8 @@ footer .grow { flex: 1; }
     <ol class="steps">
       <li class="reveal"><b>添加主机</b><span>填地址和用户名，密码 / 密钥 / ssh-agent 都支持；也能从 <code>~/.ssh/config</code> 一键导入（含跳板机）。</span></li>
       <li class="reveal"><b>检查环境</b><span>启动台一键检查云主机有没有 Claude Code、登录了没有、装没装 tmux，缺什么给什么命令。</span></li>
-      <li class="reveal"><b>开始工作</b><span>双击主机开终端，或者开一个图形对话。</span></li>
-      <li class="reveal"><b>接上本机工具（可选）</b><span>在 MCP 工具箱勾选允许访问的目录，主机上开启转发并一键注册，然后对云端 CC 说「读一下我桌面上的 notes.md」。</span></li>
+      <li class="reveal"><b>接上本机能力</b><span>在「MCP 工具箱 → 权限」勾选允许访问的目录，主机上开启转发并一键注册。</span></li>
+      <li class="reveal"><b>试一句</b><span>双击主机开终端或开一个图形对话，对云端 Claude 说「读一下我桌面上的 notes.md」。</span></li>
     </ol>
   </div>
 </section>

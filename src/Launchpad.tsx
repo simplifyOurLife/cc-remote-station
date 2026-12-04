@@ -68,8 +68,11 @@ export function Launchpad({
   onAddHost,
   onImport,
   onToolbox,
+  onTry,
   onShortcuts,
 }: {
+  /** 上手清单「试一试」：在这台主机上开新对话并预填一句 */
+  onTry: (h: Host) => void;
   hosts: Host[];
   mcpStatus: Map<string, McpHostStatus>;
   /** 各主机终端 / 对话窗格的连接状态 */
@@ -90,6 +93,7 @@ export function Launchpad({
   const lastUsed = (h: Host) => Math.max(0, ...recent.filter((r) => r.host.id === h.id).map((r) => r.mtime));
   const shown = [...hosts].sort((a, b) => lastUsed(b) - lastUsed(a)).slice(0, MAX_HOSTS);
   const claudeHosts = hosts.filter((h) => h.claude);
+  const tryHost = claudeHosts.find((h) => h.mcp) ?? claudeHosts[0];
   const fresh = hosts.length === 0;
   const finished = onboarding.done === onboarding.total;
   const optional = onboarding.steps.filter((s) => s.optional);
@@ -117,14 +121,18 @@ export function Launchpad({
   const newChat = () => (claudeHosts.length === 1 ? onChat(claudeHosts[0]) : setPick(!pick));
 
   const guide = !onboarding.hidden && (!finished || showGuide) && (
-    <Checklist {...onboarding} initialOpen={finished || undefined} hosts={hosts} onAddHost={onAddHost} onImport={onImport} onTerminal={onTerminal} onToolbox={onToolbox} />
+    <Checklist {...onboarding} initialOpen={finished || undefined} hosts={hosts} onAddHost={onAddHost} onImport={onImport} onTerminal={onTerminal} onToolbox={onToolbox} onTry={() => tryHost && onTry(tryHost)} />
   );
 
   return (
     <div className="launchpad">
       <header className="launchpad-head">
         <Logo size={40} />
-        <h2>{fresh ? "欢迎使用 cc-remote-station" : "开始工作"}</h2>
+        <div className="launchpad-title">
+          <h2>{fresh ? "欢迎使用 cc-remote-station" : "开始工作"}</h2>
+          {/* 新用户阶段把卖点说清楚；上手完成后不再占地方 */}
+          {!finished && <p className="muted">让云端 Claude 操作你的电脑：读写本机文件、执行命令、用剪贴板，全程走 SSH，权限由你决定。</p>}
+        </div>
         <span className="grow" />
         {claudeHosts.length > 0 && (
           <button ref={newBtn} className="primary launchpad-new" title={kbd("Ctrl+Alt+N")} onClick={newChat}>
@@ -155,7 +163,7 @@ export function Launchpad({
         <div className="launchpad-sub launchpad-onboard">
           <span className="ok">✓ 上手完成</span>
           <button className="link" onClick={() => setShowGuide(!showGuide)}>
-            {showGuide ? "收起清单" : <>可选：<b>把本机能力交给云端 Claude</b>（{optional.filter((s) => s.done).length}/{optional.length}）</>}
+            {showGuide ? "收起清单" : <>可选：<b>{optional.length > 1 ? "把本机能力交给云端 Claude" : "让云端 Claude 在本机执行命令"}</b>（{optional.filter((s) => s.done).length}/{optional.length}）</>}
           </button>
         </div>
       )}

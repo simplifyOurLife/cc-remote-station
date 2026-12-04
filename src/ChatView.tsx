@@ -33,7 +33,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { ask, choose } from "./modal";
 import { PlanCard, QuestionCard } from "./InteractiveCards";
-import { api, ChatSession, ConnState, errorText, Host, PermissionMode } from "./api";
+import { api, BUILTIN_NAME, ChatSession, commandModeLabel, ConnState, errorText, Host, PermissionMode } from "./api";
 import {
   addLocalUser,
   ChatState,
@@ -167,6 +167,8 @@ interface Props {
   onNewChat: (dir: string) => void;
   /** 从别的窗格分叉过来：带着那边的消息，第一次启动用 --fork-session 开新会话 */
   initialFork?: ChatFork;
+  /** 输入框里预填的话，只在打开时用一次（优先于草稿） */
+  initialInput?: string;
   /** 分叉：新开标签接着聊，本窗格的会话不动 */
   onFork: (fork: ChatFork) => void;
   /** 当前会话 id 变了：上报给标签页，用来发现同一会话已在别处打开 */
@@ -426,9 +428,26 @@ export function ChatView(props: Props) {
   }, []);
 
   // 草稿按主机+目录保存，切回来或重启应用都还在
+  // 就绪屏上的本机能力状态：打开时读一次设置（开放目录数、命令模式），主机是否转发内置能力看主机配置
+  const [local, setLocal] = useState<{ on: boolean; roots: number; cmd: string } | null>(null);
+  useEffect(() => {
+    api
+      .settingsGet()
+      .then((s) =>
+        setLocal({
+          on: host.mcp && (!host.tools || host.tools.some((t) => t.name === BUILTIN_NAME)),
+          roots: s.roots.length,
+          cmd: commandModeLabel(host.commandMode ?? s.commandMode),
+        }),
+      )
+      .catch(() => {});
+  }, [host]);
+
+  const preset = useRef(props.initialInput);
   useEffect(() => {
     try {
-      setInput(localStorage.getItem(draftKey(host.id, cwd)) ?? "");
+      setInput(preset.current ?? localStorage.getItem(draftKey(host.id, cwd)) ?? "");
+      preset.current = undefined;
     } catch {
       // 存储不可用时只是没有草稿
     }
@@ -1211,7 +1230,7 @@ export function ChatView(props: Props) {
   };
 
   /** 正在全屏查看的图片 */
-  const [viewImage, setViewImage] = useState<string | null>(null);
+  const [viewImage, setViewImage] = useState<{ src: string; list: string[] } | null>(null);
   const closeImage = useCallback(() => setViewImage(null), []);
   /** 右侧预览抽屉里的文件 */
   const [preview, setPreview] = useState<PreviewTarget | null>(null);
@@ -1973,6 +1992,11 @@ export function ChatView(props: Props) {
               tz={tz}
               onAllHistory={() => setShowSessions(true)}
               onOpen={(s) => openSession(s, false, false)}
+              local={local}
+              onExample={(t) => {
+                setInput(t);
+                inputRef.current?.focus();
+              }}
             />
           )}
           {state.items.slice(shownFrom).map((item, i) => {
@@ -1997,7 +2021,10 @@ export function ChatView(props: Props) {
                 subs={state.subs}
                 onMenu={(e) => msgMenu(e, item)}
                 onCopy={() => copyText(itemText(item))}
-                onImage={setViewImage}
+                onImage={(src) =>
+                  // 左右切换范围：整段对话里的图
+                  setViewImage({ src, list: state.items.flatMap((it) => (it.kind === "system" ? [] : it.blocks.flatMap((b) => (b.type === "image" ? [b.src] : [])))) })
+                }
               />
             );
           })}
@@ -2083,7 +2110,7 @@ export function ChatView(props: Props) {
               ))}
               {images.map((src, i) => (
                 <div key={i} className="chat-thumb">
-                  <img src={src} title="点击查看大图" onClick={() => setViewImage(src)} />
+                  <img src={src} title="点击查看大图" onClick={() => setViewImage({ src, list: images })} />
                   <button className="icon" onClick={() => setImages(images.filter((_, j) => j !== i))}>
                     ×
                   </button>
@@ -2203,7 +2230,7 @@ export function ChatView(props: Props) {
           onOpenTerminal={(dir) => props.onRunInTerminal(`cd '${dir.replace(/'/g, `'\\''`)}'`)}
         />
       )}
-      {viewImage && <ImageViewer src={viewImage} onClose={closeImage} />}
+      {viewImage && <ImageViewer src={viewImage.src} list={viewImage.list} onClose={closeImage} />}
     </div>
     </FileLinkContext.Provider>
   );

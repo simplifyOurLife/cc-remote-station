@@ -5,7 +5,9 @@ import { NumberInput } from "./NumberInput";
 import { copyText } from "./copy";
 import { SetRow } from "./SetRow";
 import { FileAlert, fileAlert, setFileAlert } from "./prefs";
-import { api, BUILTIN_NAME, COMMAND_MODES, CommandMode, defaultCloudName, errorText, Settings, SettingsField } from "./api";
+import { api, BUILTIN_NAME, COMMAND_MODES, CommandMode, defaultCloudName, errorText, Settings, SettingsField, ToolBrief } from "./api";
+import { useLocalPort } from "./HostTools";
+import { ToolList } from "./ToolboxPage";
 
 type Patch = Partial<Pick<Settings, SettingsField>>;
 
@@ -21,6 +23,7 @@ function savePatch(patch: Patch) {
       remotePort: cur.remotePort,
       device: cur.device,
       builtinAlias: cur.builtinAlias,
+      disabledTools: cur.disabledTools,
       ...patch,
     });
   });
@@ -212,16 +215,51 @@ export function PermsPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
         onMode={(commandMode) => commit({ commandMode })}
         onAllowlist={(commandAllowlist) => commit({ commandAllowlist })}
       />
+      <ToolSwitches off={s.disabledTools} onChange={(disabledTools) => commit({ disabledTools })} />
     </>
   );
 }
 
-/** 这台电脑：标识、内置工具的默认映射、访问令牌 */
-export function DevicePanel({ onSaved }: { onSaved: (s: Settings) => void }) {
-  const { s, setS, error, commit, later } = useSettings(onSaved);
+/** 内置工具逐个开关：描述只显示第一句，全文放悬停提示 */
+function ToolSwitches({ off, onChange }: { off: string[]; onChange: (off: string[]) => void }) {
+  const [tools, setTools] = useState<ToolBrief[]>([]);
+  useEffect(() => {
+    api.toolboxBuiltin().then(setTools).catch(() => {});
+  }, []);
+  return (
+    <section className="page-card host-form">
+      <h3>工具开关</h3>
+      <p className="muted">关掉的工具云端调用会被拒绝；新开的会话里 Claude 直接看不到它。</p>
+      <ul className="tool-switches">
+        {tools.map((t) => {
+          const on = !off.includes(t.name);
+          return (
+            <li key={t.name} className={on ? "" : "off"} title={t.description}>
+              <code>{t.name}</code>
+              <span className="muted grow">{t.description.split(/(?<=。)/)[0]}</span>
+              <label className="checkbox">
+                <input type="checkbox" checked={on} onChange={() => onChange(on ? [...off, t.name] : off.filter((n) => n !== t.name))} />
+                启用
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** 内置能力概览：能做什么、主机默认映射（端口和名称） */
+export function BuiltinPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
+  const { s, error, commit, later } = useSettings(onSaved);
+  const [tools, setTools] = useState<ToolBrief[]>([]);
+  const localPort = useLocalPort();
   // 端口改了会重建转发：输入时只改草稿，离开输入框或回车才保存
   const [port, setPort] = useState<number | null>(null);
   const portBox = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    api.toolboxBuiltin().then(setTools).catch(() => {});
+  }, []);
   if (!s) return error ? <p className="form-error">{error}</p> : null;
   const device = s.device.trim();
 
@@ -233,6 +271,48 @@ export function DevicePanel({ onSaved }: { onSaved: (s: Settings) => void }) {
   // ＋/－ 按钮不抢焦点：不是在输入框里打字就直接保存
   const onPort = (n: number) => (portBox.current?.contains(document.activeElement) ? setPort(n) : commitPort(n));
 
+  return (
+    <>
+      {error && <p className="form-error">{error}</p>}
+      <section className="page-card">
+        <h3>能做什么</h3>
+        <p className="muted">
+          cc-remote-station 自带一个 MCP 服务，云端 Claude 经 SSH 隧道调用它来操作这台电脑：读写和搜索文件、执行命令、剪贴板、系统通知、看图。
+          能碰哪些目录、能不能执行命令在「权限」里设；哪台主机启用，在主机的「MCP 工具」里选。
+        </p>
+        <p className="muted small">
+          本机服务 <code>127.0.0.1:{localPort ?? "…"}</code> · {tools.length} 个工具
+          {s.disabledTools.length > 0 && `（已关闭 ${s.disabledTools.length} 个，在「权限」里开关）`}
+        </p>
+        {tools.length > 0 && <ToolList tools={tools} />}
+      </section>
+
+      <section className="page-card host-form">
+        <h3>主机默认映射</h3>
+        <p className="muted">每台主机默认这样映射：端口用于端口转发，名称用于注册到 Claude（工具名 mcp__名称__…）。</p>
+        <SetRow label="云端端口" hint="改端口后，在主机的「MCP 工具」里重新注册一次。离开输入框或按回车后保存">
+          <span ref={portBox} onBlur={() => commitPort()} onKeyDown={(e) => e.key === "Enter" && commitPort()}>
+            <NumberInput min={1024} max={65535} value={port ?? s.remotePort} onChange={onPort} />
+          </span>
+        </SetRow>
+        <SetRow label="名称" hint="只影响以后的注册">
+          <input
+            value={s.builtinAlias}
+            onChange={(e) => later("alias", { builtinAlias: e.target.value }, { builtinAlias: e.target.value.trim() })}
+            placeholder={`${defaultCloudName(BUILTIN_NAME, device)}，可改成如 win-home`}
+            spellCheck={false}
+          />
+        </SetRow>
+      </section>
+    </>
+  );
+}
+
+/** 这台电脑：标识、访问令牌 */
+export function DevicePanel({ onSaved }: { onSaved: (s: Settings) => void }) {
+  const { s, setS, error, later } = useSettings(onSaved);
+  if (!s) return error ? <p className="form-error">{error}</p> : null;
+  const device = s.device.trim();
   const regen = async () => {
     const ok = await ask("更换令牌后，已注册的云端 Claude Code 需要在主机的「MCP 工具」里重新注册。继续？", { title: "更换令牌", kind: "warning", okLabel: "更换" });
     if (!ok) return;
@@ -258,24 +338,6 @@ export function DevicePanel({ onSaved }: { onSaved: (s: Settings) => void }) {
         <p className="muted small">
           没自定义名称的工具会自动加上它，如 <code>{defaultCloudName("playwright", device)}</code>
         </p>
-      </section>
-
-      <section className="page-card host-form">
-        <h3>内置工具默认映射</h3>
-        <p className="muted">每台主机默认这样映射：端口用于端口转发，名称用于注册到 Claude（工具名 mcp__名称__…）。</p>
-        <SetRow label="云端端口" hint="改端口后，在主机的「MCP 工具」里重新注册一次。离开输入框或按回车后保存">
-          <span ref={portBox} onBlur={() => commitPort()} onKeyDown={(e) => e.key === "Enter" && commitPort()}>
-            <NumberInput min={1024} max={65535} value={port ?? s.remotePort} onChange={onPort} />
-          </span>
-        </SetRow>
-        <SetRow label="名称" hint="只影响以后的注册">
-          <input
-            value={s.builtinAlias}
-            onChange={(e) => later("alias", { builtinAlias: e.target.value }, { builtinAlias: e.target.value.trim() })}
-            placeholder={`${defaultCloudName(BUILTIN_NAME, device)}，可改成如 win-home`}
-            spellCheck={false}
-          />
-        </SetRow>
       </section>
 
       <section className="page-card host-form">

@@ -92,6 +92,17 @@
   letter-spacing: 0.02em;
   color: #fff;
 }
+/* 导航分段小标题（MCP 工具箱） */
+.set-nav-sec {
+  margin: 14px 12px 4px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+  opacity: 0.7;
+}
+.set-nav h1 + .set-nav-sec {
+  margin-top: 0;
+}
 .set-nav-item {
   display: flex;
   align-items: center;

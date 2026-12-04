@@ -47,7 +47,7 @@ export interface HostTool {
 }
 
 /** settings_save 接收的字段 */
-export type SettingsField = "roots" | "commandMode" | "commandAllowlist" | "remotePort" | "device" | "builtinAlias";
+export type SettingsField = "roots" | "commandMode" | "commandAllowlist" | "remotePort" | "device" | "builtinAlias" | "disabledTools";
 
 export interface Settings {
   token: string;
@@ -61,6 +61,8 @@ export interface Settings {
   device: string;
   /** 内置工具在云端的自定义名字；空为默认 */
   builtinAlias: string;
+  /** 关掉的内置工具 */
+  disabledTools: string[];
   toolbox: ToolboxItem[];
 }
 
@@ -369,7 +371,8 @@ export const api = {
   uiPrefsGet: () => invoke<Record<string, unknown>>("ui_prefs_get"),
   uiPrefsSet: (prefs: unknown) => invoke<void>("ui_prefs_set", { prefs }),
   sshConfigRead: () => invoke<string>("ssh_config_read"),
-  auditDays: () => invoke<string[]>("audit_days"),
+  /** [日期, 条数]，新的在前 */
+  auditDays: () => invoke<[string, number][]>("audit_days"),
   auditEntries: (day: string) => invoke<AuditEntry[]>("audit_entries", { day }),
   backupsList: () => invoke<BackupEntry[]>("backups_list"),
   backupRestore: (id: string) => invoke<string>("backup_restore", { id }),
@@ -393,6 +396,8 @@ export const api = {
   chatFiles: (hostId: string, cwd: string) => invoke<string[]>("chat_files", { hostId, cwd }),
   chatDelete: (hostId: string, file: string) => invoke<void>("chat_delete", { hostId, file }),
   saveText: (path: string, text: string) => invoke<void>("save_text", { path, text }),
+  /** dataUrl：data:image/...;base64,... */
+  saveImage: (path: string, dataUrl: string) => invoke<void>("save_image", { path, dataUrl }),
   /** 把本机文件传到云主机，返回远端路径 */
   chatUpload: (hostId: string, path: string) => invoke<string>("chat_upload", { hostId, path }),
   /** 相对路径按 cwd 解析 */

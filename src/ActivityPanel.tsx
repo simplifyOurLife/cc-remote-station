@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ask, message } from "./modal";
 import { copyText } from "./copy";
 import { Select } from "./Select";
+import { DayPicker, localDay } from "./DayPicker";
 import { api, AuditEntry, BackupEntry, errorText } from "./api";
 import { fileAlert } from "./prefs";
 
@@ -38,8 +39,11 @@ const KIND_OF: Record<string, Kind> = {
 const kindOf = (tool: string): Kind => (tool.includes("/") ? "ext" : (KIND_OF[tool] ?? "other"));
 const kindLabel = (k: Kind) => KINDS.find((x) => x.id === k)!.label;
 
-const RANGES = [
+/** 时间范围：数字是「近 N 天」，YYYY-MM-DD 是某一天（昨天、月历里选的） */
+const yesterday = () => localDay(new Date(Date.now() - 86400_000));
+const RANGES: { value: string | (() => string); label: string }[] = [
   { value: "1", label: "今天" },
+  { value: yesterday, label: "昨天" },
   { value: "7", label: "近 7 天" },
   { value: "30", label: "近 30 天" },
   { value: "all", label: "全部" },
@@ -49,7 +53,6 @@ const PAGE = 200;
 
 const size = (b: number) => (b >= 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : b >= 1024 ? `${(b / 1024).toFixed(1)} KB` : `${b} B`);
 const pad = (n: number) => String(n).padStart(2, "0");
-const localDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const time = (ts: string, withDate: boolean) => {
   const d = new Date(ts);
   const t = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -85,8 +88,45 @@ export function ActivityPanel({ refreshKey }: { refreshKey?: unknown }) {
   );
 }
 
+/** 时间范围：常用范围一排按钮 + 月历选某天；选了某天时 ‹ › 跳到前/后一个有记录的日期 */
+function AuditRange({ range, days, onRange }: { range: string; days: [string, number][]; onRange: (r: string) => void }) {
+  const counts = useMemo(() => new Map(days), [days]);
+  const isDay = range.includes("-");
+  const quick = RANGES.map((r) => ({ label: r.label, value: typeof r.value === "function" ? r.value() : r.value }));
+  // 昨天算快捷按钮，月历按钮上就不再重复显示
+  const picked = isDay && !quick.some((q) => q.value === range) ? range : null;
+  const i = days.findIndex(([d]) => d === range);
+  const older = i >= 0 ? days[i + 1]?.[0] : undefined;
+  const newer = i > 0 ? days[i - 1][0] : undefined;
+  return (
+    <div className="audit-range">
+      <div className="segmented">
+        {quick.map((q) => (
+          <button key={q.label} className={range === q.value ? "on" : ""} onClick={() => onRange(q.value)}>
+            {q.label}
+          </button>
+        ))}
+      </div>
+      <DayPicker value={picked} counts={counts} onPick={onRange} />
+      {isDay && (
+        <span className="day-step">
+          <button className="icon" disabled={!older} title={older ? `前一个有记录的日期：${older}` : "没有更早的记录"} onClick={() => older && onRange(older)}>
+            ‹
+          </button>
+          <button className="icon" disabled={!newer} title={newer ? `后一个有记录的日期：${newer}` : "已是最新"} onClick={() => newer && onRange(newer)}>
+            ›
+          </button>
+        </span>
+      )}
+      {isDay && <span className="muted small">{counts.get(range) ?? 0} 条</span>}
+    </div>
+  );
+}
+
 function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups: (path: string) => void }) {
   const [range, setRange] = useState("1");
+  /** 有记录的日期，下拉里可以单选某一天 */
+  const [days, setDays] = useState<[string, number][]>([]);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [query, setQuery] = useState("");
   const [kinds, setKinds] = useState<Set<Kind>>(new Set());
@@ -101,9 +141,12 @@ function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups:
   useEffect(() => {
     let stale = false;
     api.auditDays().then(async (days) => {
+      // 取值是日期（YYYY-MM-DD）时只看那一天
       const from = range === "all" ? "" : localDay(new Date(Date.now() - (Number(range) - 1) * 86400_000));
-      const lists = await Promise.all(days.filter((d) => d >= from).map((d) => api.auditEntries(d)));
+      const pick = days.map(([d]) => d).filter((d) => (range.includes("-") ? d === range : d >= from));
+      const lists = await Promise.all(pick.map((d) => api.auditEntries(d)));
       if (stale) return;
+      setDays(days);
       const list = lists.flat() as Entry[];
       // 比上次最新的还新的记录闪入一下；第一次加载不闪
       const top = list.reduce((m, e) => (e.ts > m ? e.ts : m), "");
@@ -138,9 +181,9 @@ function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups:
 
   return (
     <>
+      <AuditRange range={range} days={days} onRange={setRange} />
       <div className="audit-filters">
         <input className="audit-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索路径、命令、参数或错误信息" spellCheck={false} />
-        <Select value={range} onChange={setRange} options={RANGES} />
         {hosts.length > 0 && (
           <Select value={host} onChange={setHost} options={[{ value: "", label: "全部主机" }, ...hosts.map((h) => ({ value: h }))]} />
         )}
@@ -346,7 +389,7 @@ export function fileChangeAlert(e: Entry) {
             .slice(0, 3)
             .map((x) => `${x.verb} ${x.target.split(/[\\/]/).pop()}`)
             .join("、")}${list.length > 3 ? " 等" : ""}`;
-    api.notify(`云端 Claude 改动了本机文件${host}`, `${body}\n可在 MCP 工具箱 → 操作记录 → 文件备份 恢复`).catch(() => {});
+    api.notify(`云端 Claude 改动了本机文件${host}`, `${body}\n可在「MCP 工具箱 → 操作记录 → 文件备份」恢复`).catch(() => {});
   }, 2000);
 }
 

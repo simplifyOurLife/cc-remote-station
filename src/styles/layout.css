@@ -135,8 +135,8 @@
 .rail-brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 16px 6px 14px;
+  gap: 8px;
+  padding: 16px 0 14px 6px;
   margin-bottom: 6px;
   border-bottom: 1px solid var(--wire);
 }
@@ -163,8 +163,10 @@
   gap: 2px;
   min-width: 0;
 }
+/* 标语要一行放下：字号压到 10.5px，品牌区右侧不留内边距 */
 .rail-tagline {
-  font-size: 11.5px;
+  font-size: 10.5px;
+  letter-spacing: -0.01em;
 }
 .logo {
   flex-shrink: 0;

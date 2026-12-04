@@ -20,7 +20,7 @@ import { PopupMenu } from "./PopupMenu";
 import { SshPromptHost } from "./SshPrompt";
 import { CommandConfirmHost } from "./CommandConfirm";
 import { Launchpad } from "./Launchpad";
-import { useOnboarding } from "./onboarding";
+import { TRY_LOCAL_PROMPT, useOnboarding } from "./onboarding";
 import { UpdateDialog, UpdateToast, useUpdater } from "./Update";
 import { kbd, modKey } from "./platform";
 import { ShortcutsPanel } from "./ShortcutsPanel";
@@ -41,6 +41,8 @@ interface Pane {
   chatDir?: string;
   /** 对话窗格：从别的对话分叉过来 */
   chatFork?: ChatFork;
+  /** 新对话输入框里预填的话（上手清单「试一试」） */
+  chatPrompt?: string;
   /** 对话窗格当前的会话 id（同一会话只允许开一处） */
   chatId?: string | null;
 }
@@ -83,7 +85,7 @@ function loadOpened() {
 export default function App() {
   const [page, setPage] = useState<Page>("hosts");
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("terminal");
-  const [mcpGroup, setMcpGroup] = useState<McpGroup>("tools");
+  const [mcpGroup, setMcpGroup] = useState<McpGroup>("builtin");
   const [hosts, setHosts] = useState<Host[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -221,8 +223,9 @@ export default function App() {
     command?: string,
     chatDir?: string,
     chatFork?: ChatFork,
+    chatPrompt?: string,
   ) => {
-    const pane: Pane = { key: newKey(), session, kind, chatSession, command, chatDir, chatFork };
+    const pane: Pane = { key: newKey(), session, kind, chatSession, command, chatDir, chatFork, chatPrompt };
     const tab: Tab = {
       key: newKey(),
       host,
@@ -451,11 +454,11 @@ export default function App() {
       <TitleBar crumbs={crumbs} />
       <div className="app">
       <nav className={`rail ${railCollapsed ? "collapsed" : ""}`} aria-label="主导航">
-        <div className="rail-brand" title={railCollapsed ? "cc-remote-station · 云端 Claude Code 工作台" : undefined}>
+        <div className="rail-brand" title={railCollapsed ? "cc-remote-station · 让云端 Claude 操作这台电脑" : undefined}>
           <Logo />
           <div className="rail-brand-text">
             <span className="brand">cc-remote-station</span>
-            <span className="muted rail-tagline">云端 Claude Code 工作台</span>
+            <span className="muted rail-tagline">让云端 Claude 操作这台电脑</span>
           </div>
         </div>
         {navItem("hosts", "▣", "主机")}
@@ -758,6 +761,7 @@ export default function App() {
                       initialDir={p.chatDir}
                       onNewChat={(dir) => openTab(t.host, undefined, "chat", undefined, undefined, dir)}
                       initialFork={p.chatFork}
+                      initialInput={p.chatPrompt}
                       onFork={(f) => openTab(t.host, undefined, "chat", undefined, undefined, undefined, f)}
                       onSession={(chatId) => setPaneChatId(t.key, p.key, chatId)}
                       onOpenSession={(s, newTab) => openChatSession(t, p.key, s, newTab)}
@@ -802,6 +806,7 @@ export default function App() {
                   onAllHosts={() => setPage("hosts")}
                   onAddHost={() => setDialog({ kind: "host", host: null })}
                   onToolbox={() => setPage("toolbox")}
+                  onTry={(h) => openTab(h, undefined, "chat", undefined, undefined, undefined, undefined, TRY_LOCAL_PROMPT)}
                   onShortcuts={() => setShowKeys(true)}
                 />
               </div>
