@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "cc-remote-station",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "identifier": "com.ccworkstation.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -17,7 +17,8 @@
         "height": 780,
         "minWidth": 900,
         "minHeight": 600,
-        "decorations": false
+        "decorations": false,
+        "backgroundColor": "#0a0817"
       }
     ],
     "security": {

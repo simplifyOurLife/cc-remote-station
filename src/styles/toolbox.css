@@ -76,31 +76,70 @@
   gap: 8px;
   flex-shrink: 0;
 }
-/* 从本机导入 MCP */
-.toolbox-import {
-  width: 640px;
+/* 从本机导入 MCP：沿用 host-edit 外框（dialogs.css），每个 MCP 一块切角数据芯片 */
+.dialog.toolbox-import {
+  width: min(680px, calc(100vw - 32px));
 }
-.toolbox-import > p.muted {
-  margin: 0 0 12px;
-  line-height: 1.6;
+.ti-note {
+  flex-shrink: 0;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--dim);
 }
-.import-list {
-  max-height: 50vh;
-  overflow-y: auto;
-  border-top: 1px solid var(--wire);
+.toolbox-import .import-list {
+  display: grid;
+  /* minmax(0) 让长命令行按省略号截断，而不是撑出横向滚动条 */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  max-height: none;
+  overflow: visible;
 }
 .import-row {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 6px;
-  border-bottom: 1px solid var(--wire);
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--deck-2);
+  border-left: 2px solid var(--wire-hi);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+  transition: background 0.15s, border-color 0.15s;
+}
+.import-row:hover {
+  background: var(--deck-3);
+}
+.import-row:has(> input:checked) {
+  border-left-color: var(--magenta);
+  background: linear-gradient(90deg, rgb(255 61 154 / 0.1), var(--deck-2) 55%);
 }
 .import-row > input[type="checkbox"] {
   margin-top: 6px;
 }
 .import-row.exists {
   opacity: 0.5;
+}
+.toolbox-import .import-desc {
+  color: var(--cyan);
+  background: none;
+  padding: 0;
+  font-family: var(--font-mono);
+}
+/* 原名 / 已在工具箱：和类型标签同高的暗色虚线小标签 */
+.ti-tag {
+  flex-shrink: 0;
+  padding: 0 6px;
+  font: 11px/18px var(--font-mono);
+  color: var(--dim);
+  border: 1px dashed var(--wire-hi);
+  white-space: nowrap;
+}
+.ti-tag b {
+  font-weight: 500;
+  color: var(--ink);
+}
+.toolbox-import .import-skipped {
+  padding: 8px 10px;
+  background: rgb(255 193 77 / 0.05);
+  border-left: 2px solid rgb(255 193 77 / 0.5);
 }
 .import-main {
   flex: 1;
@@ -174,7 +213,10 @@
   line-height: 1.7;
 }
 .dialog.toolbox-form {
-  width: 620px;
+  width: min(680px, calc(100vw - 32px));
+}
+.toolbox-form .toolbox-result {
+  margin-top: 12px;
 }
 .toolbox-form textarea {
   width: 100%;

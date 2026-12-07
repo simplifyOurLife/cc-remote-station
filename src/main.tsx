@@ -13,6 +13,24 @@ installTitleRedirect();
 // 不用 StrictMode：开发态的双重 effect 会多建一条 SSH 会话
 // 点击反馈：按钮、复选框挂上 .zap 播一次点击动效（主按钮扫光、其余按钮青光 + 文字错位、复选框撕裂，见 App.css）。
 // 先摘掉再挂，连点时每次都从头播；500ms 后摘掉，免得和元素自己的动画打架
+// 改窗口大小（最大化、拖边框）期间挂 html.resizing：暂停常驻动画、关掉毛玻璃，每帧只重排不重绘特效，停下 150ms 后恢复
+let resizeTimer = 0;
+window.addEventListener("resize", () => {
+  document.documentElement.classList.add("resizing");
+  clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => document.documentElement.classList.remove("resizing"), 150);
+});
+
+// 弹窗的 Esc 关闭挂在遮罩 onKeyDown 上，只在焦点在弹窗内时收得到；点了弹窗空白处焦点会回到 body。
+// 这时把 Esc 转给最上层的遮罩，各弹窗自己的处理（含「导入中不让关」）照常生效
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const overlays = document.querySelectorAll(".terminal-overlay");
+  const top = overlays[overlays.length - 1];
+  // 转发出去的事件会冒泡回这里，目标已在遮罩内就不再转，免得死循环
+  if (top && !top.contains(e.target as Node) && !top.contains(document.activeElement)) top.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+});
+
 const ZAP = "button, input[type=checkbox]";
 const zapTimers = new WeakMap<Element, number>();
 document.addEventListener("click", (e) => {

@@ -123,10 +123,31 @@ export function ToolboxImport({
 
   return (
     <div className="terminal-overlay" onKeyDown={(e) => e.key === "Escape" && !busy && onCancel()}>
-      <div className="dialog host-form toolbox-import">
-        <h3>从本机导入 MCP</h3>
-        <p className="muted">读取本机 Claude Code（全局和各项目）、Claude Desktop、Cursor 里已配的 MCP。只读取，不会改动这些配置。</p>
+      <div className="dialog host-form host-edit toolbox-import">
+        <div className="upd-scan" />
+        <div className="he-top">
+          <span className="upd-tag">IMPORT MCP</span>
+          <h3>从本机导入 MCP</h3>
+          <button type="button" className="he-close" autoFocus disabled={busy} onClick={onCancel} title="关闭（Esc）">
+            ×
+          </button>
+        </div>
+        <p className="ti-note">扫描 Claude Code（全局和各项目）、Claude Desktop、Cursor 的配置，只读取，不改动</p>
+        {rows && rows.length > 0 && (
+          <div className="si-bar">
+            <span>
+              检出 <b>{rows.length}</b> 个 · 已在工具箱 <b>{rows.filter((r) => r.existing).length}</b> · 已选 <b className="hot">{chosen.length}</b>
+            </span>
+            <button type="button" className="link" onClick={() => setRows((rs) => rs && rs.map((r) => ({ ...r, checked: true })))}>
+              全选
+            </button>
+            <button type="button" className="link" onClick={() => setRows((rs) => rs && rs.map((r) => ({ ...r, checked: false })))}>
+              清空
+            </button>
+          </div>
+        )}
 
+        <div className="he-body">
         {rows === null ? (
           <Loading text="扫描本机配置" />
         ) : rows.length === 0 ? (
@@ -158,8 +179,12 @@ export function ToolboxImport({
                       {r.source.kind === "stdio" ? "本机命令" : "HTTP 服务"}
                       {r.source.kind === "http" && r.source.legacySse && " · SSE"}
                     </span>
-                    {r.existing && <span className="muted small">已在工具箱</span>}
-                    {!r.existing && r.name !== r.original && <span className="muted small">原名 {r.original}</span>}
+                    {r.existing && <span className="ti-tag">已在工具箱</span>}
+                    {!r.existing && r.name !== r.original && (
+                      <span className="ti-tag" title={`配置里叫「${r.original}」，和已有名字重复或含不支持的字符，已自动改名`}>
+                        原名 <b>{r.original}</b>
+                      </span>
+                    )}
                   </div>
                   <code className="import-desc" title={describe(r.source)}>
                     {describe(r.source)}
@@ -187,10 +212,12 @@ export function ToolboxImport({
               ))}
           </div>
         )}
+        </div>
 
+        <p className="si-foot">导入后自动分配云端端口，可再逐个编辑和测试</p>
         {error && <p className="form-error">{error}</p>}
         <div className="dialog-actions">
-          <span className="muted small grow">导入后自动分配云端端口，可再逐个编辑和测试</span>
+          <span className="he-hint">ESC 取消</span>
           <button type="button" onClick={onCancel}>
             取消
           </button>

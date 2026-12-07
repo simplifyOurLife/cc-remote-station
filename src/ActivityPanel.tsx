@@ -36,8 +36,8 @@ const KIND_OF: Record<string, Kind> = {
   clipboard_write: "clip",
 };
 /** 工具箱里外部 MCP 的调用记成「服务名/工具名」 */
-const kindOf = (tool: string): Kind => (tool.includes("/") ? "ext" : (KIND_OF[tool] ?? "other"));
-const kindLabel = (k: Kind) => KINDS.find((x) => x.id === k)!.label;
+export const kindOf = (tool: string): Kind => (tool.includes("/") ? "ext" : (KIND_OF[tool] ?? "other"));
+export const kindLabel = (k: Kind) => KINDS.find((x) => x.id === k)!.label;
 
 /** 时间范围：数字是「近 N 天」，YYYY-MM-DD 是某一天（昨天、月历里选的） */
 const yesterday = () => localDay(new Date(Date.now() - 86400_000));

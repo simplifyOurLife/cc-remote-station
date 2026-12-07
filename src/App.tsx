@@ -808,6 +808,12 @@ export default function App() {
                   onToolbox={() => setPage("toolbox")}
                   onTry={(h) => openTab(h, undefined, "chat", undefined, undefined, undefined, undefined, TRY_LOCAL_PROMPT)}
                   onShortcuts={() => setShowKeys(true)}
+                  settings={access}
+                  activityKey={activityKey}
+                  onMcp={(g) => {
+                    setMcpGroup(g);
+                    setPage("toolbox");
+                  }}
                 />
               </div>
             )}

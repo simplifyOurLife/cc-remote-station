@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { api, BUILTIN_CLOUD_NAME, BUILTIN_NAME, defaultCloudName, errorText, KeyValue, ToolboxItem, ToolboxTest, ToolBrief } from "./api";
 import { ask } from "./modal";
 import { NumberInput } from "./NumberInput";
-import { Select } from "./Select";
 import { ToolboxImport } from "./ToolboxImport";
 
 /** 测试结果只留在内存里：切换页面不丢，重启后重新测 */
@@ -344,132 +343,130 @@ function ToolboxForm({
     run(onSubmit);
   };
 
+  let preview = "";
+  try {
+    preview = cloudUrl(build());
+  } catch {
+    // 表单还没填完，没有完整地址
+  }
+  const shown = alias.trim() || defaultCloudName(name.trim() || "名称", device);
+  const local = kind === "stdio" ? splitCommand(commandLine.trim())[0] || "本机命令" : localTarget(url.trim()) || "本机地址";
+
   return (
     <div className="terminal-overlay" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
-      <form className="dialog host-form toolbox-form" onSubmit={submit}>
-        <h3>{initial ? `编辑 ${initial.name}` : "添加 MCP"}</h3>
-        <label>
-          名称：
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="如 playwright" autoFocus />
-          <span className="muted small">工具箱里的标识，英文</span>
-        </label>
-        <div className="row">
-          <label className="toolbox-kind-field">
-            类型：
-            <Select
-              value={kind}
-              onChange={(k) => {
-                setKind(k);
-                setResult(null);
-              }}
-              options={[
-                { value: "stdio", label: "本机命令", hint: "stdio" },
-                { value: "http", label: "HTTP 服务", hint: "本机或局域网" },
-              ]}
-            />
-          </label>
+      <form className="dialog host-form host-edit toolbox-form" onSubmit={submit}>
+        <div className="upd-scan" />
+        <div className="he-top">
+          <span className="upd-tag">{initial ? "EDIT TOOL" : "NEW TOOL"}</span>
+          <h3>{initial ? `编辑 ${initial.name}` : "添加 MCP"}</h3>
+          <button type="button" className="he-close" onClick={onCancel} title="关闭（Esc）">
+            ×
+          </button>
+        </div>
+        {/* 实时显示映射：本机来源 ⇄ 云主机端口 · Claude 里的名字 */}
+        <div className="he-cmd" title={preview || undefined}>
+          <i>⇄</i> {local} <em>→</em> cloud:{remotePort} <em>·</em> {shown}
         </div>
 
-        {kind === "stdio" ? (
-          <>
-            <label>
-              启动命令：
-              <input
-                value={commandLine}
-                onChange={(e) => setCommandLine(e.target.value)}
-                placeholder="npx -y @playwright/mcp@latest"
-                spellCheck={false}
-              />
-              <span className="muted small">由 cc-remote-station 在本机启动，云端第一次用到时才运行；含空格的参数用双引号括起来</span>
-            </label>
-            <label>
-              工作目录：
-              <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="可选" spellCheck={false} />
-            </label>
-            <label>
-              环境变量：
-              <textarea
-                rows={3}
-                value={envText}
-                onChange={(e) => setEnvText(e.target.value)}
-                placeholder={"可选，每行一个\nAPI_KEY=xxxx"}
-                spellCheck={false}
-              />
-            </label>
-          </>
-        ) : (
-          <>
-            <label>
-              本机地址：
-              <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://127.0.0.1:17823/mcp" spellCheck={false} />
-              <span className="muted small">本机或局域网里 MCP 服务的完整地址，其中的 host:port 就是转发目标</span>
-            </label>
-            <label>
-              请求头：
-              <textarea
-                rows={2}
-                value={headersText}
-                onChange={(e) => setHeadersText(e.target.value)}
-                placeholder={"可选，每行一个\nAuthorization: Bearer xxxx"}
-                spellCheck={false}
-              />
-            </label>
-            <label className="checkbox">
-              <input type="checkbox" checked={legacySse} onChange={(e) => setLegacySse(e.target.checked)} />
-              旧版 SSE 协议：地址一般以 /sse 结尾；不确定时先不勾，测试失败再试
-            </label>
-          </>
-        )}
+        <div className="he-body">
+          <section className="he-sec">
+            <header><b>01</b>来源</header>
+            <div className="he-grid">
+              <label>
+                名称
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="如 playwright（英文标识）" autoFocus spellCheck={false} />
+              </label>
+              <label>
+                类型
+                <div className="he-seg">
+                  {(
+                    [
+                      ["stdio", "本机命令"],
+                      ["http", "HTTP 服务"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      type="button"
+                      key={k}
+                      className={kind === k ? "on" : ""}
+                      onClick={() => {
+                        setKind(k);
+                        setResult(null);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </label>
+              {kind === "stdio" ? (
+                <>
+                  <label className="span2">
+                    启动命令
+                    <input value={commandLine} onChange={(e) => setCommandLine(e.target.value)} placeholder="npx -y @playwright/mcp@latest" spellCheck={false} />
+                    <small className="he-help">由 cc-remote-station 在本机启动，云端第一次用到时才运行；含空格的参数用双引号括起来</small>
+                  </label>
+                  <label className="span2">
+                    工作目录
+                    <input value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="可选" spellCheck={false} />
+                  </label>
+                  <label className="span2">
+                    环境变量
+                    <textarea rows={2} value={envText} onChange={(e) => setEnvText(e.target.value)} placeholder={"可选，每行一个\nAPI_KEY=xxxx"} spellCheck={false} />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label className="span2">
+                    本机地址
+                    <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://127.0.0.1:17823/mcp" spellCheck={false} />
+                    <small className="he-help">本机或局域网里 MCP 服务的完整地址，其中的 host:port 就是转发目标</small>
+                  </label>
+                  <label className="span2">
+                    请求头
+                    <textarea rows={2} value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder={"可选，每行一个\nAuthorization: Bearer xxxx"} spellCheck={false} />
+                  </label>
+                  <label className="he-opt span2">
+                    <span>
+                      <b>旧版 SSE 协议</b>
+                      <small>地址一般以 /sse 结尾；不确定时先关着，测试失败再试</small>
+                    </span>
+                    <input type="checkbox" className="set-switch" checked={legacySse} onChange={(e) => setLegacySse(e.target.checked)} />
+                  </label>
+                </>
+              )}
+            </div>
+          </section>
 
-        <fieldset className="default-map">
-          <legend>主机默认映射</legend>
-          <p className="muted small">每台主机默认这样映射：端口用于端口转发，名称用于注册到 Claude；个别主机可以在主机的「MCP 工具」里另改。</p>
-          <div className="row">
-            <label className="default-map-port">
-              默认映射端口：
-              <NumberInput min={1024} max={65535} value={remotePort} onChange={setRemotePort} />
-            </label>
-            <label className="grow">
-              默认映射名称：
-              <input
-                value={alias}
-                onChange={(e) => setAlias(e.target.value)}
-                placeholder={defaultCloudName(name.trim() || "名称", device)}
-                spellCheck={false}
-              />
-            </label>
-          </div>
-          {(() => {
-            let preview = "";
-            try {
-              preview = cloudUrl(build());
-            } catch {
-              // 表单还没填完，不显示预览
-            }
-            const shown = alias.trim() || defaultCloudName(name.trim(), device);
-            const local = kind === "stdio" ? "工具箱启动的命令" : localTarget(url.trim()) || "—";
-            return (
-              preview && (
-                <p className="muted small">
-                  本机 <code>{local}</code> → 云主机 <code>:{remotePort}</code>　·　Claude 里叫 <code>{shown}</code>，地址 <code>{preview}</code>
-                </p>
-              )
-            );
-          })()}
-        </fieldset>
+          <section className="he-sec">
+            <header><b>02</b>主机默认映射</header>
+            <div className="he-grid">
+              <label>
+                云主机端口
+                <NumberInput min={1024} max={65535} value={remotePort} onChange={setRemotePort} />
+              </label>
+              <label>
+                在 Claude 里的名字
+                <input value={alias} onChange={(e) => setAlias(e.target.value)} placeholder={defaultCloudName(name.trim() || "名称", device)} spellCheck={false} />
+              </label>
+              <p className="he-note span2">每台主机默认这样映射：端口用于端口转发，名字用于注册到 Claude；个别主机可在主机的「MCP 工具」里另改</p>
+            </div>
+          </section>
 
-        {result && (
-          <div className="toolbox-result">
-            <span className="ok">●</span> 连接成功{result.server && `：${result.server}`}，共 {result.tools.length} 个工具
-            <ToolList tools={result.tools} />
-          </div>
-        )}
+          {result && (
+            <div className="toolbox-result">
+              <span className="ok">●</span> 连接成功{result.server && `：${result.server}`}，共 {result.tools.length} 个工具
+              <ToolList tools={result.tools} />
+            </div>
+          )}
+        </div>
+
         {error && <p className="form-error">{error}</p>}
         <div className="dialog-actions">
           <button type="button" disabled={testing} onClick={test}>
             {testing ? "测试中…" : "测试连接"}
           </button>
-          <div className="grow" />
+          <span className="he-hint" />
           <button type="button" onClick={onCancel}>
             取消
           </button>

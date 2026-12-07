@@ -35,6 +35,14 @@
 * {
   box-sizing: border-box;
 }
+/* 改窗口大小时（main.tsx 挂的类）：动画和过渡全停、去掉毛玻璃，让重排跟手 */
+html.resizing *,
+html.resizing *::before,
+html.resizing *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+}
 
 html,
 body,
@@ -102,6 +110,8 @@ button.danger:active:not(:disabled) {
 button.primary,
 button.danger {
   position: relative;
+  /* 扫光伪元素平移出按钮时会撑大滚动区：靠右的按钮（启动台「＋ 新对话」）一点就闪出横向滚动条，页面跳一下 */
+  overflow: hidden;
 }
 button.primary.zap::after,
 button.danger.zap::after {

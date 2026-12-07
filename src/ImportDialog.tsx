@@ -95,34 +95,59 @@ export function ImportDialog({ hosts, onDone, onClose }: { hosts: Host[]; onDone
     }
   };
 
+  const fresh = entries?.filter((e) => !exists(e)) ?? [];
+
   return (
     <div className="terminal-overlay" onKeyDown={(e) => e.key === "Escape" && onClose()}>
-      <div className="dialog settings">
-        <h3>从 ~/.ssh/config 导入</h3>
-        {entries === null && <Loading text="正在读取 ~/.ssh/config" />}
-        {entries?.length === 0 && <p className="muted">没有找到 ~/.ssh/config，或里面没有具体的主机配置</p>}
-        <ul className="root-list import-list">
-          {entries?.map((e) => (
-            <li key={e.alias}>
-              <label className="checkbox">
+      <div className="dialog host-edit ssh-import">
+        <div className="upd-scan" />
+        <div className="he-top">
+          <span className="upd-tag">IMPORT</span>
+          <h3>从 ~/.ssh/config 导入</h3>
+          <button type="button" className="he-close" autoFocus onClick={onClose} title="关闭（Esc）">
+            ×
+          </button>
+        </div>
+        {entries && entries.length > 0 && (
+          <div className="si-bar">
+            <span>
+              检出 <b>{entries.length}</b> 台 · 新主机 <b>{fresh.length}</b> · 已选 <b className="hot">{picked.size}</b>
+            </span>
+            <button type="button" className="link" onClick={() => setPicked(new Set(fresh.map((e) => e.alias)))}>
+              选新主机
+            </button>
+            <button type="button" className="link" onClick={() => setPicked(new Set())}>
+              清空
+            </button>
+          </div>
+        )}
+        <div className="he-body">
+          {entries === null && <Loading text="正在读取 ~/.ssh/config" />}
+          {entries?.length === 0 && <p className="he-note">没有找到 ~/.ssh/config，或里面没有具体的主机配置</p>}
+          <div className="si-list">
+            {entries?.map((e) => (
+              <label key={e.alias} className={`si-item${exists(e) ? " exists" : ""}`}>
                 <input type="checkbox" checked={picked.has(e.alias)} onChange={() => toggle(e.alias)} />
-                <span>
-                  <b>{e.alias}</b>{" "}
-                  <span className="muted">
+                <span className="si-main">
+                  <b>{e.alias}</b>
+                  <code>
                     {e.user}@{e.hostName}
                     {e.port !== 22 && `:${e.port}`}
-                    {e.identityFile && ` · ${e.identityFile}`}
-                    {e.proxyJump && ` · 经 ${e.proxyJump}`}
-                    {exists(e) && " · 已存在"}
-                  </span>
+                  </code>
+                </span>
+                <span className="si-tags">
+                  {e.proxyJump && <i title="ProxyJump">JUMP {e.proxyJump}</i>}
+                  <i title={e.identityFile ?? "未写 IdentityFile，使用 ssh-agent"}>{e.identityFile ? "KEY" : "AGENT"}</i>
+                  {exists(e) && <i className="warn">已存在</i>}
                 </span>
               </label>
-            </li>
-          ))}
-        </ul>
-        <p className="muted small">导入后归入「ssh config」分组；没写 IdentityFile 的主机使用 ssh-agent 登录，可之后在编辑里修改。</p>
+            ))}
+          </div>
+        </div>
+        <p className="si-foot">导入后归入「ssh config」分组；没写 IdentityFile 的用 ssh-agent 登录，之后可在编辑里修改</p>
         {error && <p className="form-error">{error}</p>}
         <div className="dialog-actions">
+          <span className="he-hint">ESC 取消</span>
           <button onClick={onClose}>取消</button>
           <button className="primary" disabled={!picked.size} onClick={doImport}>
             导入 {picked.size} 台

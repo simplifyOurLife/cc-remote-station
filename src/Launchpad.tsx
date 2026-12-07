@@ -1,14 +1,36 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ChatSession, ConnState, forwardState, Host, McpHostStatus } from "./api";
+import { Entry, kindOf, kindLabel, summarize } from "./ActivityPanel";
+import { api, ChatSession, commandModeLabel, ConnState, forwardState, Host, McpHostStatus, Settings } from "./api";
 import { Checklist } from "./Checklist";
+import { localDay } from "./DayPicker";
+import type { McpGroup } from "./McpPage";
 import { bayState } from "./HostsPage";
 import { Logo } from "./Logo";
 import { Step } from "./onboarding";
 import { kbd } from "./platform";
 import { PopupMenu } from "./PopupMenu";
 
-const MAX_HOSTS = 6;
-const MAX_RECENT = 8;
+// 最多列这么多；窗口不够高时多出来的由 CSS 媒体查询藏掉（窗口一变立刻生效，不等重新渲染）
+const MAX_HOSTS = 8;
+const MAX_RECENT = 12;
+const MAX_OPS = 14;
+
+const hm = (ts: string) => new Date(ts).toTimeString().slice(0, 5);
+/** 路径/命令太长时留尾巴（文件名在后面） */
+const tail = (s: string, n = 44) => (s.length > n ? `…${s.slice(-n + 1)}` : s);
+
+/** 今天云端 Claude 对本机的操作：初次读当天审计，之后每来一条 mcp-activity（activityKey 变）重读 */
+function useTodayOps(activityKey: string) {
+  const [ops, setOps] = useState<{ list: Entry[]; count: number } | null>(null);
+  useEffect(() => {
+    const today = localDay(new Date());
+    api
+      .auditEntries(today)
+      .then((list) => setOps({ list: (list as Entry[]).slice(0, MAX_OPS), count: list.length }))
+      .catch(() => setOps({ list: [], count: 0 }));
+  }, [activityKey]);
+  return ops;
+}
 const JACK_MS = 380;
 
 interface Recent extends ChatSession {
@@ -70,7 +92,15 @@ export function Launchpad({
   onToolbox,
   onTry,
   onShortcuts,
+  settings,
+  activityKey,
+  onMcp,
 }: {
+  settings: Settings | null;
+  /** 最近一次 mcp-activity 的时间，变了就刷新本机动态 */
+  activityKey: string;
+  /** 跳到 MCP 页的某一组（操作记录、权限） */
+  onMcp: (g: McpGroup) => void;
   /** 上手清单「试一试」：在这台主机上开新对话并预填一句 */
   onTry: (h: Host) => void;
   hosts: Host[];
@@ -101,6 +131,9 @@ export function Launchpad({
   const [pick, setPick] = useState(false);
   const [jacking, setJacking] = useState<string | null>(null);
   const newBtn = useRef<HTMLButtonElement>(null);
+  const ops = useTodayOps(activityKey);
+  const online = hosts.filter((h) => bayState(connStatus.get(h.id), forwardState(mcpStatus.get(h.id))).state === "ok").length;
+  const roots = settings?.roots ?? [];
   // 最近用过的那台大概率马上要用：先连上；其余的鼠标移上去再连
   const top = shown[0] && lastUsed(shown[0]) > 0 ? shown[0].id : null;
   useEffect(() => {
@@ -181,6 +214,27 @@ export function Launchpad({
         </section>
       )}
 
+      {/* 链路条：云主机 ⇄ 光束 ⇄ 本机；有主机接通时光束流动 */}
+      {!fresh && (
+        <div className={`lp-link${online ? " live" : ""}`}>
+          <button className="lp-node" onClick={onAllHosts} title="查看全部主机">
+            <i>CLOUD</i>
+            <span>
+              <b>{online}</b>/{hosts.length} 台云主机已接通
+            </span>
+          </button>
+          <div className="lp-beam">
+            <span className="lp-beam-label">{online ? `SSH 隧道 · 今日 ${ops?.count ?? 0} 次调用` : "未接通 · 双击主机接入"}</span>
+          </div>
+          <button className="lp-node pc" onClick={() => onMcp("perms")} title="本机权限设置">
+            <i>THIS PC</i>
+            <span>
+              <b>{roots.length}</b> 个授权目录 · 命令{settings ? commandModeLabel(settings.commandMode) : "…"}
+            </span>
+          </button>
+        </div>
+      )}
+
       {!fresh && (
         <div className="launchpad-cols">
           <section>
@@ -255,6 +309,34 @@ export function Launchpad({
                 从 ssh config 导入
               </button>
             </div>
+          </section>
+
+          {/* 第三栏只在宽屏显示（CSS 控制）：云端 Claude 今天对本机做了什么 */}
+          <section className="lp-feed">
+            <h3 className="launchpad-title">
+              本机动态
+              <button className="link" onClick={() => onMcp("log")}>
+                操作记录
+              </button>
+            </h3>
+            {ops && ops.list.length === 0 && <p className="muted launchpad-none">今天云端 Claude 还没有操作过这台电脑</p>}
+            <ul className="lp-ops">
+              {ops?.list.map((e, i) => {
+                const k = kindOf(e.tool);
+                return (
+                  <li key={`${e.ts}-${i}`} className={e.ok ? "" : "fail"} title={`${e.tool}\n${summarize(e)}`}>
+                    <time>{hm(e.ts)}</time>
+                    <i className={`k-${k}`}>{kindLabel(k)}</i>
+                    <span>{tail(summarize(e) || e.tool)}</span>
+                  </li>
+                );
+              })}
+            </ul>
+            <button className="lp-perms" onClick={() => onMcp("perms")} title="修改授权目录和命令执行模式">
+              <span>授权目录</span>
+              {roots.length ? roots.slice(0, 3).map((r) => <code key={r}>{r}</code>) : <em>未授权任何目录</em>}
+              {roots.length > 3 && <em>等 {roots.length} 个</em>}
+            </button>
           </section>
         </div>
       )}

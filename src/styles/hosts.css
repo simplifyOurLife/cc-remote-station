@@ -853,10 +853,12 @@ button.host-mcp:hover:not(:disabled) {
   margin: 0 auto;
   padding: 36px 40px 0;
 }
+/* 头部和底部快捷键都是 margin-top:auto，平分剩余高度 → 内容在页面中间偏上，不再贴顶 */
 .launchpad-head {
   display: flex;
   align-items: center;
   gap: 16px;
+  margin-top: auto;
 }
 .launchpad-head .logo {
   flex-shrink: 0;
@@ -923,6 +925,188 @@ button.primary.launchpad-new {
   .launchpad-cols {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+/* 窗口不够高时只留 8 条对话、6 台主机（JS 按上限渲染，这里藏掉多的） */
+@media (max-height: 999px) {
+  .launchpad-recent li:nth-child(n + 9),
+  .launchpad-host:nth-child(n + 7) {
+    display: none;
+  }
+}
+/* 宽屏：第三栏「本机动态」 */
+.lp-feed {
+  display: none;
+}
+@media (min-width: 1700px) {
+  .launchpad {
+    width: min(1640px, 100%);
+  }
+  .launchpad-cols {
+    grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr) minmax(300px, 1fr);
+  }
+  .lp-feed {
+    display: block;
+  }
+}
+
+/* ---------- 链路条：CLOUD 节点 ⇄ 光束 ⇄ THIS PC 节点 ---------- */
+.lp-link {
+  display: flex;
+  align-items: center;
+  margin-top: 26px;
+}
+button.lp-node,
+button.lp-node:hover:not(:disabled) {
+  display: grid;
+  gap: 2px;
+  padding: 8px 14px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--dim);
+  background: var(--deck-2);
+  border: 1px solid var(--wire-hi);
+  box-shadow: none;
+}
+button.lp-node:hover:not(:disabled) {
+  border-color: var(--cyan);
+  color: var(--ink);
+}
+.lp-node i {
+  font: 700 10px var(--font-mono);
+  font-style: normal;
+  letter-spacing: 0.2em;
+  color: var(--magenta);
+}
+.lp-node.pc i {
+  color: var(--cyan);
+}
+.lp-node b {
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+.lp-link.live .lp-node b {
+  color: var(--cyan);
+  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+}
+/* 光束：未接通是暗的虚线；接通后青色发光，琥珀数据包从云端流向本机 */
+.lp-beam {
+  position: relative;
+  flex: 1;
+  height: 2px;
+  margin: 0 -1px;
+  background: repeating-linear-gradient(90deg, var(--wire-hi) 0 6px, transparent 6px 12px);
+}
+.lp-link.live .lp-beam {
+  background:
+    repeating-linear-gradient(90deg, transparent 0 70px, var(--amber) 70px 78px, transparent 78px 140px) 0 0 / 140px 100%,
+    var(--cyan);
+  box-shadow: 0 0 10px rgb(45 226 255 / 0.7);
+  animation: lp-flow 1.6s linear infinite;
+}
+@keyframes lp-flow {
+  to {
+    background-position: 140px 0, 0 0;
+  }
+}
+.lp-beam-label {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  padding: 0 8px;
+  white-space: nowrap;
+  font: 11px var(--font-mono);
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+.lp-link.live .lp-beam-label {
+  color: var(--cyan);
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-link.live .lp-beam {
+    animation: none;
+  }
+}
+
+/* ---------- 本机动态 ---------- */
+.lp-ops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font: 12px/1.4 var(--font-mono);
+}
+.lp-ops li {
+  display: grid;
+  grid-template-columns: 40px 52px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 4px;
+  border-bottom: 1px solid rgb(46 40 82 / 0.6);
+}
+.lp-ops time {
+  color: var(--dim);
+}
+.lp-ops i {
+  font-style: normal;
+  font-size: 11px;
+  text-align: center;
+  color: var(--dim);
+  border: 1px solid var(--wire-hi);
+}
+.lp-ops i.k-read {
+  color: var(--cyan);
+  border-color: rgb(45 226 255 / 0.4);
+}
+.lp-ops i.k-write {
+  color: var(--magenta);
+  border-color: rgb(255 61 154 / 0.45);
+}
+.lp-ops i.k-cmd {
+  color: var(--amber);
+  border-color: rgb(255 193 77 / 0.45);
+}
+.lp-ops span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.lp-ops li.fail span {
+  color: var(--red);
+}
+.lp-ops li:first-child {
+  animation: lp-op-in 0.5s steps(4);
+}
+@keyframes lp-op-in {
+  0% { background: rgb(45 226 255 / 0.18); }
+  100% { background: transparent; }
+}
+button.lp-perms,
+button.lp-perms:hover:not(:disabled) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 10px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--dim);
+  background: var(--deck-2);
+  border: none;
+  border-left: 2px solid var(--cyan);
+  box-shadow: none;
+}
+button.lp-perms:hover:not(:disabled) {
+  background: var(--deck-3);
+}
+.lp-perms code {
+  font: 11px var(--font-mono);
+  color: var(--cyan);
+}
+.lp-perms em {
+  font-style: normal;
 }
 .launchpad-title {
   display: flex;

@@ -25,6 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       id: ${{ steps.rel.outputs.result }}
+      notes: ${{ steps.notes.outputs.body }}
     steps:
       - uses: actions/checkout@v4
 
@@ -34,9 +35,11 @@ jobs:
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "标签 $GITHUB_REF_NAME 与 tauri.conf.json 的版本 $v 不一致"; exit 1; }
 
       - name: 取标签说明作为更新说明
+        id: notes
         run: |
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          { echo "body<<__NOTES__"; cat "$RUNNER_TEMP/notes.md"; echo "__NOTES__"; } >> "$GITHUB_OUTPUT"
 
       - name: 建草稿 Release
         id: rel
@@ -103,5 +106,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           releaseId: ${{ needs.create-release.outputs.id }}
+          # latest.json 里的 notes（应用升级弹窗显示的内容）只取这个参数，不读 Release 正文
+          releaseBody: ${{ needs.create-release.outputs.notes }}
           includeUpdaterJson: true
           args: ${{ matrix.args }}

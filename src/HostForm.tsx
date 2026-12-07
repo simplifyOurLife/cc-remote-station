@@ -39,107 +39,149 @@ export function HostForm({
   };
 
   const secretLabel = host.auth.kind === "password" ? "密码" : "私钥口令";
+  const jumpName = hosts.find((h) => h.id === host.jump)?.name;
+  // 选项卡：标题 + 一行短说明，完整说明放悬停提示
+  const opt = (checked: boolean, onChange: (v: boolean) => void, title: string, desc: string, tip: string) => (
+    <label className="he-opt" title={tip}>
+      <span>
+        <b>{title}</b>
+        <small>{desc}</small>
+      </span>
+      <input type="checkbox" className="set-switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  );
 
   return (
     <div className="terminal-overlay" onKeyDown={(e) => e.key === "Escape" && onCancel()}>
-      <form className="dialog host-form" onSubmit={submit}>
-        <h3>{isNew ? "新建主机" : `编辑 ${initial.name}`}</h3>
-        <label>
-          名称：
-          <input value={host.name} onChange={(e) => set({ name: e.target.value })} placeholder="留空则用 user@host" />
-        </label>
-        <label>
-          分组：
-          <Combo
-            value={host.group ?? ""}
-            onChange={(v) => set({ group: v || null })}
-            options={[...new Set(hosts.map((h) => h.group).filter((g): g is string => !!g))].map((g) => ({ value: g }))}
-            placeholder="可选，如：生产 / 测试"
-          />
-        </label>
-        <div className="row">
-          <label className="grow">
-            主机：
-            <input required value={host.host} onChange={(e) => set({ host: e.target.value.trim() })} />
-          </label>
-          <label className="port">
-            端口：
-            <NumberInput required min={1} max={65535} value={host.port} onChange={(port) => set({ port })} />
-          </label>
+      <form className="dialog host-form host-edit" onSubmit={submit}>
+        <div className="upd-scan" />
+        <div className="he-top">
+          <span className="upd-tag">{isNew ? "NEW NODE" : "EDIT NODE"}</span>
+          <h3>{isNew ? "新建主机" : `编辑 ${initial.name}`}</h3>
+          <button type="button" className="he-close" onClick={onCancel} title="关闭（Esc）">
+            ×
+          </button>
         </div>
-        <label>
-          默认工作目录：
-          <input
-            value={host.dir ?? ""}
-            onChange={(e) => set({ dir: e.target.value || null })}
-            placeholder="可选，如 ~/projects/a；新终端和新对话都从这里开始"
-          />
-        </label>
-        <label>
-          用户名：
-          <input required value={host.user} onChange={(e) => set({ user: e.target.value.trim() })} />
-        </label>
-        <label>
-          认证方式：
-          <Select
-            value={host.auth.kind}
-            onChange={setAuthKind}
-            options={[
-              { value: "password", label: "密码" },
-              { value: "key", label: "私钥文件" },
-              { value: "agent", label: "ssh-agent / Pageant", hint: "用本机已加载的密钥" },
-            ]}
-          />
-        </label>
-        {host.auth.kind === "key" && (
-          <label>
-            私钥路径：
-            <input required value={host.auth.path} onChange={(e) => set({ auth: { kind: "key", path: e.target.value } })} />
-          </label>
-        )}
-        {host.auth.kind !== "agent" && (
-          <label>
-            {secretLabel}：
-            <input
-              type="password"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
-              placeholder={isNew ? (host.auth.kind === "key" ? "无口令可留空" : "") : "留空则不修改"}
-            />
-          </label>
-        )}
-        <label>
-          跳板机：
-          <Select
-            value={host.jump ?? ""}
-            onChange={(v) => set({ jump: v || null })}
-            options={[
-              { value: "", label: "无，直接连接" },
-              ...hosts.filter((h) => h.id !== host.id).map((h) => ({ value: h.id, label: h.name, hint: h.host })),
-            ]}
-          />
-        </label>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={host.claude}
-            // 没装 Claude Code 时 MCP 转发没人用，一并关掉；重新勾上时恢复默认的转发
-            onChange={(e) => set({ claude: e.target.checked, mcp: e.target.checked })}
-          />
-          已安装 Claude Code：不勾则只当 SSH 主机用，不显示「开始对话」，也不转发 MCP 工具
-        </label>
-        <label className="checkbox">
-          <input type="checkbox" checked={host.tmux} onChange={(e) => set({ tmux: e.target.checked })} />
-          保持会话（tmux）：断线后终端不中断，重连自动接回；需服务器已装 tmux
-        </label>
-        {host.claude && (
-          <label className="checkbox">
-            <input type="checkbox" checked={host.mcp} onChange={(e) => set({ mcp: e.target.checked })} />
-            连接时转发 MCP 工具：具体转发哪些、注册到 Claude，在主机卡片的「MCP 转发」里设置
-          </label>
-        )}
+        {/* 实时拼出等效的 ssh 命令，填完一眼核对 */}
+        <div className="he-cmd">
+          <i>$</i> ssh {jumpName && <em>-J {jumpName} </em>}
+          {host.user || "user"}@{host.host || <em>host</em>}
+          {host.port !== 22 && ` -p ${host.port}`}
+          <span className="upd-blink">▌</span>
+        </div>
+
+        <div className="he-body">
+          <section className="he-sec">
+            <header><b>01</b>连接</header>
+            <div className="he-grid">
+              <label>
+                主机地址
+                <div className="he-hostport">
+                  <input required autoFocus={isNew} value={host.host} onChange={(e) => set({ host: e.target.value.trim() })} placeholder="IP 或域名" />
+                  <NumberInput required min={1} max={65535} value={host.port} onChange={(port) => set({ port })} />
+                </div>
+              </label>
+              <label>
+                用户名
+                <input required value={host.user} onChange={(e) => set({ user: e.target.value.trim() })} />
+              </label>
+              <label>
+                认证方式
+                <div className="he-seg">
+                  {(
+                    [
+                      ["password", "密码"],
+                      ["key", "私钥"],
+                      ["agent", "agent"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      type="button"
+                      key={k}
+                      className={host.auth.kind === k ? "on" : ""}
+                      onClick={() => setAuthKind(k)}
+                      title={k === "agent" ? "ssh-agent / Pageant：用本机已加载的密钥，无需凭据" : undefined}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </label>
+              {host.auth.kind === "agent" ? (
+                <p className="he-note">使用本机 ssh-agent / Pageant 已加载的密钥，无需填写凭据</p>
+              ) : (
+                <label>
+                  {secretLabel}
+                  <input
+                    type="password"
+                    value={secret}
+                    onChange={(e) => setSecret(e.target.value)}
+                    placeholder={isNew ? (host.auth.kind === "key" ? "无口令可留空" : "") : "留空则不修改"}
+                  />
+                </label>
+              )}
+              {host.auth.kind === "key" && (
+                <label>
+                  私钥路径
+                  <input required value={host.auth.path} onChange={(e) => set({ auth: { kind: "key", path: e.target.value } })} />
+                </label>
+              )}
+              <label>
+                跳板机
+                <Select
+                  value={host.jump ?? ""}
+                  onChange={(v) => set({ jump: v || null })}
+                  options={[
+                    { value: "", label: "无，直接连接" },
+                    ...hosts.filter((h) => h.id !== host.id).map((h) => ({ value: h.id, label: h.name, hint: h.host })),
+                  ]}
+                />
+              </label>
+            </div>
+          </section>
+
+          <section className="he-sec">
+            <header><b>02</b>标识</header>
+            <div className="he-grid">
+              <label>
+                名称
+                <input value={host.name} onChange={(e) => set({ name: e.target.value })} placeholder="留空则用 user@host" />
+              </label>
+              <label>
+                分组
+                <Combo
+                  value={host.group ?? ""}
+                  onChange={(v) => set({ group: v || null })}
+                  options={[...new Set(hosts.map((h) => h.group).filter((g): g is string => !!g))].map((g) => ({ value: g }))}
+                  placeholder="可选，如：生产 / 测试"
+                />
+              </label>
+              <label className="span2">
+                默认工作目录
+                <input
+                  value={host.dir ?? ""}
+                  onChange={(e) => set({ dir: e.target.value || null })}
+                  placeholder="可选，如 ~/projects/a；新终端和新对话都从这里开始"
+                />
+              </label>
+            </div>
+          </section>
+
+          <section className="he-sec">
+            <header><b>03</b>选项</header>
+            <div className="he-opts">
+              {/* 没装 Claude Code 时 MCP 转发没人用，一并关掉；重新打开时恢复默认的转发 */}
+              {opt(host.claude, (v) => set({ claude: v, mcp: v }), "Claude Code", "已安装", "已安装 Claude Code：关闭则只当 SSH 主机用，不显示「开始对话」，也不转发 MCP 工具")}
+              {opt(host.tmux, (tmux) => set({ tmux }), "保持会话", "tmux 断线续连", "保持会话（tmux）：断线后终端不中断，重连自动接回；需服务器已装 tmux")}
+              {host.claude &&
+                opt(host.mcp, (mcp) => set({ mcp }), "转发 MCP", "连接时自动", "连接时转发 MCP 工具：转发哪些、注册到 Claude，在主机卡片的「MCP 转发」里设置")}
+            </div>
+          </section>
+        </div>
+
         {error && <p className="form-error">{error}</p>}
         <div className="dialog-actions">
+          <span className="he-hint">ESC 取消</span>
           <button type="button" onClick={onCancel}>
             取消
           </button>
