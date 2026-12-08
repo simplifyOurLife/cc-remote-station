@@ -425,11 +425,12 @@ function ToolboxForm({
                   <label className="span2">
                     请求头
                     <textarea rows={2} value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder={"可选，每行一个\nAuthorization: Bearer xxxx"} spellCheck={false} />
+                    <small className="muted">本机转发时加上，不发到云端（旧版 SSE 除外）</small>
                   </label>
                   <label className="he-opt span2">
                     <span>
                       <b>旧版 SSE 协议</b>
-                      <small>地址一般以 /sse 结尾；不确定时先关着，测试失败再试</small>
+                      <small>地址一般以 /sse 结尾；不确定时先关着，测试失败再试。打开后直接转发，不过隐私网关</small>
                     </span>
                     <input type="checkbox" className="set-switch" checked={legacySse} onChange={(e) => setLegacySse(e.target.checked)} />
                   </label>

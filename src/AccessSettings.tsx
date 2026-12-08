@@ -24,6 +24,7 @@ function savePatch(patch: Patch) {
       device: cur.device,
       builtinAlias: cur.builtinAlias,
       disabledTools: cur.disabledTools,
+      privacy: cur.privacy,
       ...patch,
     });
   });
@@ -35,7 +36,7 @@ function savePatch(patch: Patch) {
  * 改了即时保存。commit 立即保存（开关、列表）；later 停 600ms 再存（文字输入），切走时把没存的补存。
  * 保存结果不回填到本地状态：打字途中回来的旧结果会吞掉刚打的字
  */
-function useSettings(onSaved: (s: Settings) => void) {
+export function useSettings(onSaved: (s: Settings) => void) {
   const [s, setS] = useState<Settings | null>(null);
   const [error, setError] = useState("");
   const savedRef = useRef(onSaved);

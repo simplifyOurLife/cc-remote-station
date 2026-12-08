@@ -3,11 +3,11 @@ import { ask, message } from "./modal";
 import { copyText } from "./copy";
 import { Select } from "./Select";
 import { DayPicker, localDay } from "./DayPicker";
-import { api, AuditEntry, BackupEntry, errorText } from "./api";
+import { api, AuditEntry, BackupEntry, errorText, PrivacyStats, privacySummary } from "./api";
 import { fileAlert } from "./prefs";
 
 /** 审计文件里比 AuditEntry 多记的字段 */
-export type Entry = AuditEntry & { host?: string | null; server?: string; bytes?: number; capped?: boolean };
+export type Entry = AuditEntry & { host?: string | null; server?: string; bytes?: number; capped?: boolean; privacy?: PrivacyStats };
 
 type Kind = "read" | "write" | "cmd" | "clip" | "other" | "ext";
 const KINDS: { id: Kind; label: string }[] = [
@@ -250,6 +250,11 @@ function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups:
                 <span className="audit-tool">
                   <i className={`audit-dot k-${k}`} title={kindLabel(k)} />
                   <code>{e.tool}</code>
+                  {e.privacy && (
+                    <i className="audit-pv" title={`隐私网关：${privacySummary(e.privacy)}`}>
+                      ◐
+                    </i>
+                  )}
                 </span>
                 <span className="audit-target" title={summarize(e)}>
                   {summarize(e)}
@@ -286,6 +291,7 @@ function AuditDetail({ e, onBackups }: { e: Entry; onBackups: (path: string) => 
             {e.capped && "（已截断）"}
           </span>
         )}
+        {e.privacy && <span className="audit-pv-meta">隐私网关：{privacySummary(e.privacy)}</span>}
         <div className="grow" />
         {kindOf(e.tool) === "write" && typeof path === "string" && (
           <button className="link" onClick={() => onBackups(path)}>

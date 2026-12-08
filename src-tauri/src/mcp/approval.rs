@@ -1,5 +1,5 @@
 //! 云端执行本机命令（run_command）的管控：按发起请求的主机取模式（主机单独设的优先，否则全局），
-//! 白名单直接放行，其余在本机弹窗确认，没人处理就到时自动拒绝。
+//! 白名单直接放行，其余在本机弹窗确认，没人处理就到时自动拒绝。读受保护文件、剪贴板也走同一个确认弹窗。
 
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -26,6 +26,8 @@ pub enum Decision {
 #[serde(rename_all = "camelCase")]
 struct ConfirmRequest {
     id: String,
+    /// command 执行命令 / file 读受保护文件 / clipboard 读剪贴板
+    kind: &'static str,
     /// 发起的主机名
     host_name: String,
     command: String,
@@ -58,7 +60,7 @@ impl Approvals {
         let _ = app
             .notification()
             .builder()
-            .title(format!("{} 请求在本机执行命令", req.host_name))
+            .title(format!("{} {}", req.host_name, action(req.kind)))
             .body(&req.command)
             .show();
         let answer = tokio::time::timeout(CONFIRM_TIMEOUT, rx).await;
@@ -101,6 +103,7 @@ impl Approvals {
         host_name: &str,
         command: &str,
         cwd: &str,
+        sensitive: Option<&str>,
     ) -> Result<Option<String>> {
         let chained = has_chaining(command);
         let (reason, rule) = match mode {
@@ -113,11 +116,13 @@ impl Approvals {
             CommandMode::All => return Ok(None),
             CommandMode::Confirm => ("当前为「每条确认」模式".to_string(), None),
             CommandMode::Allowlist => {
-                if !chained && allowlist.iter().any(|r| matches_rule(command, r)) {
+                if !chained && sensitive.is_none() && allowlist.iter().any(|r| matches_rule(command, r)) {
                     return Ok(None);
                 }
                 if chained {
                     ("命令里有 & | > < ; ^ 等拼接或重定向符号，白名单不自动放行".to_string(), None)
+                } else if let Some(why) = sensitive {
+                    (format!("{why}，白名单不自动放行"), None)
                 } else {
                     ("不在白名单里".to_string(), program(command))
                 }
@@ -125,6 +130,7 @@ impl Approvals {
         };
         let req = ConfirmRequest {
             id: uuid::Uuid::new_v4().to_string(),
+            kind: "command",
             host_name: host_name.into(),
             command: command.into(),
             cwd: cwd.into(),
@@ -140,6 +146,38 @@ impl Approvals {
                 CONFIRM_TIMEOUT.as_secs()
             ),
         }
+    }
+
+    /// 读受保护文件（kind=file，target 是路径）或剪贴板（kind=clipboard）前问用户；返回 true 表示选了「总是允许」
+    pub async fn confirm_read(&self, app: &AppHandle, kind: &'static str, host_name: &str, target: &str, reason: String) -> Result<bool> {
+        let req = ConfirmRequest {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind,
+            host_name: host_name.into(),
+            command: target.into(),
+            cwd: String::new(),
+            reason,
+            rule: Some(target.into()),
+            timeout_secs: CONFIRM_TIMEOUT.as_secs(),
+        };
+        match self.ask(app, req).await {
+            Decision::Once => Ok(false),
+            Decision::Always(_) => Ok(true),
+            Decision::Deny => bail!(
+                "用户拒绝{}（或 {} 秒内无人确认）。这类内容可能含密码、密钥，不要换别的工具或命令绕开；确实需要的话先向用户说明理由，或请用户直接提供必要的信息。",
+                if kind == "clipboard" { "读取剪贴板" } else { "读取这个受保护文件" },
+                CONFIRM_TIMEOUT.as_secs()
+            ),
+        }
+    }
+}
+
+/// 通知标题里的动作
+fn action(kind: &str) -> &'static str {
+    match kind {
+        "file" => "请求读取受保护文件",
+        "clipboard" => "请求读取剪贴板",
+        _ => "请求在本机执行命令",
     }
 }
 

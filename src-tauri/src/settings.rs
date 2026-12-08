@@ -27,6 +27,9 @@ pub struct Settings {
     /// 用户关掉的内置工具：tools/list 不再列出，调用直接拒绝
     #[serde(default)]
     pub disabled_tools: Vec<String>,
+    /// 隐私网关：云端拿到的结果里脱敏哪些、哪些访问要确认（见 mcp/gateway）
+    #[serde(default)]
+    pub privacy: Privacy,
     /// MCP 工具箱：本机其他 MCP 服务，挂在内置服务的 /mcp/<name> 下一起转发给云端
     #[serde(default)]
     pub toolbox: Vec<ToolboxItem>,
@@ -53,6 +56,59 @@ pub enum CommandMode {
 /// 新装时的白名单：只放只读的 git 查询，其余由用户在确认弹窗里「总是允许」逐步加
 fn default_allowlist() -> Vec<String> {
     ["git status", "git diff", "git log", "git show"].map(String::from).to_vec()
+}
+
+/// 隐私网关的开关和规则；缺的字段取默认（除去掉文件大小外全部开启）
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Privacy {
+    /// 授权目录、用户目录在云端显示为 [目录名] / [home]
+    pub mask_paths: bool,
+    /// 用户名、计算机名、域名、git 姓名/邮箱在云端显示为 [@user] 这类记号
+    pub mask_identity: bool,
+    /// list_directory 不带文件大小
+    pub hide_sizes: bool,
+    /// 命令输出里的时间换算到云主机时区
+    pub shift_time: bool,
+    /// 命令的提示、报错用英文，不暗示本机系统语言（Windows）
+    pub english_output: bool,
+    /// 图片去掉 EXIF 等元数据再发
+    pub strip_image_meta: bool,
+    /// 读受保护文件前在本机确认
+    pub protect: bool,
+    /// 受保护文件规则（写法见 gateway::protect::rule_for）
+    pub protected_files: Vec<String>,
+    /// 确认弹窗里选过「总是允许」的受保护文件（规范化的绝对路径）
+    pub allowed_files: Vec<String>,
+    /// 云端读剪贴板不用再确认
+    pub clipboard_allowed: bool,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            mask_paths: true,
+            mask_identity: true,
+            hide_sizes: false,
+            shift_time: true,
+            english_output: true,
+            strip_image_meta: true,
+            protect: true,
+            protected_files: default_protected(),
+            allowed_files: vec![],
+            clipboard_allowed: false,
+        }
+    }
+}
+
+/// 默认受保护：环境变量文件、私钥证书、密码库、各种登录凭据
+fn default_protected() -> Vec<String> {
+    [
+        ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.kdbx", "id_rsa*", "id_ed25519*", "id_ecdsa*", "id_dsa*",
+        ".ssh/", ".aws/", ".git/config", ".git-credentials", ".netrc", ".npmrc", ".pypirc", "credentials.json",
+    ]
+    .map(String::from)
+    .to_vec()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -151,6 +207,7 @@ impl Settings {
             device: String::new(),
             builtin_alias: String::new(),
             disabled_tools: vec![],
+            privacy: Privacy::default(),
             toolbox: vec![],
             chat_cache_dir: None,
         };

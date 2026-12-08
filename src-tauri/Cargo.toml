@@ -1,6 +1,6 @@
 [package]
 name = "cc-workstation"
-version = "0.9.3"
+version = "0.9.4"
 description = "SSH workstation tuned for remote Claude Code"
 authors = ["qiyifeng"]
 license = "MIT"
@@ -50,7 +50,10 @@ base64 = "0.23.1"
 flate2 = "1"
 # 工具箱「测试连接」访问 HTTP MCP；rustls 走 ring，和 russh 共用，不引入 OpenSSL/aws-lc
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# HTTP 服务的 SSE 响应逐行改写后流式返回（axum 已引入，不增加体积）
+futures-util = { version = "0.3", default-features = false }
 tauri-plugin-updater = "2"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

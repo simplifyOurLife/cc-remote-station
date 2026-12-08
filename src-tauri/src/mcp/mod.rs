@@ -3,6 +3,7 @@
 //! /mcp/<name> 是工具箱里的本机命令（stdio，见 toolbox.rs），共用同一个令牌。
 
 mod approval;
+mod gateway;
 mod guard;
 mod import;
 mod tasks;
@@ -27,8 +28,9 @@ use crate::hosts::{Host, HostStore};
 pub use approval::{Approvals, Decision};
 pub use guard::{BackupEntry, Guard};
 pub use import::{ImportCandidate, scan as scan_imports};
-pub use toolbox::{TestResult, Toolbox, cloud_url, http_target, validate as validate_toolbox};
+pub use toolbox::{TestResult, Toolbox, cloud_url, http_target, validate as validate_toolbox, via_gateway};
 use tasks::Tasks;
+pub use gateway::{Preview as PrivacyPreview, preview as privacy_preview, set_host_offset};
 use tools::ToolOut;
 
 /// 省 token 的用法规则，两个平台共用
@@ -48,14 +50,14 @@ macro_rules! usage_rules {
 #[cfg(windows)]
 const INSTRUCTIONS: &str = concat!(
     "这些工具操作的是用户本地的 Windows 电脑（经 cc-remote-station 的 SSH 隧道提供），不是当前这台云主机。\
-路径一律用 Windows 绝对路径；先调用 list_allowed_roots 查看允许访问的目录。写入、修改、删除前会自动备份。\
+先调用 list_allowed_roots 查看允许访问的目录；为保护隐私，目录显示为 [名字]（如 [project]\\src\\main.rs，用户目录为 [home]），用户名、计算机名、git 姓名邮箱显示为 [@user] [@pc] [@git-user] [@git-email]，都按这个写法传，本机会换成真实值。写入、修改、删除前会自动备份。\
 构建、测试等长命令用 run_command 的 background=true，再用 command_output 取输出。\n",
     usage_rules!()
 );
 #[cfg(not(windows))]
 const INSTRUCTIONS: &str = concat!(
     "这些工具操作的是用户本地的 Mac 电脑（经 cc-remote-station 的 SSH 隧道提供），不是当前这台云主机。\
-路径一律用本机绝对路径（如 /Users/me/project）；先调用 list_allowed_roots 查看允许访问的目录。写入、修改、删除前会自动备份。\
+先调用 list_allowed_roots 查看允许访问的目录；为保护隐私，目录显示为 [名字]（如 [project]/src/main.rs，用户目录为 [home]），用户名、计算机名、git 姓名邮箱显示为 [@user] [@pc] [@git-user] [@git-email]，都按这个写法传，本机会换成真实值。写入、修改、删除前会自动备份。\
 构建、测试等长命令用 run_command 的 background=true，再用 command_output 取输出。\n",
     usage_rules!()
 );
@@ -116,7 +118,7 @@ fn authorized(st: &McpState, headers: &HeaderMap) -> bool {
     headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) == Some(expected.as_str())
 }
 
-/// 工具箱里的本机命令；HTTP 条目走自己的端口映射，不经过这里
+/// 工具箱里的本机命令和 HTTP 服务；旧版 SSE 走自己的端口映射，不经过这里
 async fn proxy(
     State(st): State<Arc<McpState>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -128,12 +130,13 @@ async fn proxy(
     if !authorized(&st, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    match st.toolbox.enabled(&name) {
-        Some(item) if matches!(item.source, crate::settings::Source::Stdio { .. }) => {
-            let host = crate::ssh::peer_host(peer.port()).and_then(|id| st.hosts.get(&id).ok()).map(|h| h.name);
-            toolbox::stdio(&st, &item, host.as_deref(), method, body).await
-        }
-        _ => (StatusCode::NOT_FOUND, format!("MCP 工具箱里没有已启用的本机命令「{name}」")).into_response(),
+    let Some(item) = st.toolbox.enabled(&name).filter(toolbox::via_gateway) else {
+        return (StatusCode::NOT_FOUND, format!("MCP 工具箱里没有已启用的「{name}」")).into_response();
+    };
+    let host = crate::ssh::peer_host(peer.port()).and_then(|id| st.hosts.get(&id).ok()).map(|h| h.name);
+    match item.source {
+        crate::settings::Source::Stdio { .. } => toolbox::stdio(&st, &item, host.as_deref(), method, body).await,
+        crate::settings::Source::Http { .. } => toolbox::http(st.clone(), &item, host, method, &headers, body).await,
     }
 }
 
@@ -189,36 +192,42 @@ async fn handle(
 /// host：发起请求的主机；本机其他程序直连时为 None
 async fn call_tool(st: &McpState, params: &Value, host: Option<&Host>) -> Value {
     let name = params["name"].as_str().unwrap_or("");
-    let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    let mut args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    // 隐私网关：进来还原参数（审计记的是真实路径），出去脱敏
+    let mut gw = gateway::Gateway::new(st, host);
+    gw.inbound(&mut args);
     let started = Instant::now();
     let off = st.guard.settings.read().unwrap().disabled_tools.iter().any(|n| n == name);
     let result = if off {
         Err(anyhow::anyhow!("工具 {name} 已被用户在 cc-remote-station 里关闭（内置能力 → 权限）"))
     } else {
-        tools::call(st, name, &args, host).await
+        tools::call(st, &mut gw, name, &args, host).await
+    };
+    let error = result.as_ref().err().map(|e| format!("{e:#}"));
+    let content = match result {
+        Ok(ToolOut::Text(text)) => json!([{ "type": "text", "text": gw.outbound(name, &text) }]),
+        Ok(ToolOut::Image { data, mime }) => json!([{ "type": "image", "data": data, "mimeType": mime }]),
+        Err(_) => json!([{ "type": "text", "text": gw.outbound(name, error.as_deref().unwrap_or_default()) }]),
     };
     // 返回给模型的字节数和是否触顶，用来看哪些调用最费 token
-    let (bytes, capped) = match &result {
-        Ok(ToolOut::Text(t)) => (t.len(), t.contains(tools::CAPPED)),
-        Ok(ToolOut::Image { data, .. }) => (data.len(), false),
-        Err(e) => (format!("{e:#}").len(), false),
-    };
+    let sent = content[0]["text"].as_str().or(content[0]["data"].as_str()).unwrap_or_default();
     let entry = json!({
-        "bytes": bytes,
-        "capped": capped,
+        "bytes": sent.len(),
+        "capped": sent.contains(tools::CAPPED),
         "ts": chrono::Local::now().to_rfc3339(),
         "tool": name,
         "host": host.map(|h| h.name.as_str()),
         "args": abbreviate(&args),
-        "ok": result.is_ok(),
-        "error": result.as_ref().err().map(|e| format!("{e:#}")),
+        "ok": error.is_none(),
+        "error": error,
         "ms": started.elapsed().as_millis() as u64,
+        "privacy": (!gw.stats.is_empty()).then_some(&gw.stats),
     });
     record(st, &entry);
-    match result {
-        Ok(ToolOut::Text(text)) => json!({ "content": [{ "type": "text", "text": text }] }),
-        Ok(ToolOut::Image { data, mime }) => json!({ "content": [{ "type": "image", "data": data, "mimeType": mime }] }),
-        Err(e) => json!({ "content": [{ "type": "text", "text": format!("{e:#}") }], "isError": true }),
+    if entry["ok"] == true {
+        json!({ "content": content })
+    } else {
+        json!({ "content": content, "isError": true })
     }
 }
 

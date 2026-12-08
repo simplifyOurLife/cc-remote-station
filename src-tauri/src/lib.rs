@@ -194,8 +194,10 @@ fn host_forwards(state: &AppState, host: &Host) -> Vec<Forward> {
             continue;
         }
         let Some(item) = s.toolbox.iter().find(|i| i.enabled && i.name == t.name) else { continue };
+        // 经隐私网关的映射到内置服务，由它转发；旧版 SSE 直接映射到服务自己的端口
         match &item.source {
-            Source::Stdio { .. } => list.push(local(&t.name, port)),
+            _ if mcp::via_gateway(item) => list.push(local(&t.name, port)),
+            Source::Stdio { .. } => {}
             Source::Http { url, .. } => {
                 if let Ok((target_host, target_port)) = mcp::http_target(url) {
                     list.push(Forward { name: t.name, remote_port: port, target_host, target_port });
@@ -377,6 +379,7 @@ struct SettingsPatch {
     device: String,
     builtin_alias: String,
     disabled_tools: Vec<String>,
+    privacy: settings::Privacy,
 }
 
 #[tauri::command]
@@ -406,6 +409,16 @@ fn settings_save(state: State<AppState>, patch: SettingsPatch) -> CmdResult<Sett
     next.device = device;
     next.builtin_alias = patch.builtin_alias.trim().to_string();
     next.disabled_tools = patch.disabled_tools;
+    let mut privacy = patch.privacy;
+    let mut rules: Vec<String> = Vec::new();
+    for rule in privacy.protected_files {
+        let rule = rule.trim().to_string();
+        if !rule.is_empty() && !rules.contains(&rule) {
+            rules.push(rule);
+        }
+    }
+    privacy.protected_files = rules;
+    next.privacy = privacy;
     next.check_cloud_names()?;
     next.save(&state.settings_path)?;
     // 内置工具的云端端口变了，端口映射要重建
@@ -414,6 +427,12 @@ fn settings_save(state: State<AppState>, patch: SettingsPatch) -> CmdResult<Sett
     }
     *s = next;
     Ok(s.clone())
+}
+
+/// 隐私页「试一试」：一段文字当作命令输出过一遍网关，看发给云端时的样子
+#[tauri::command]
+fn privacy_preview(state: State<AppState>, text: String) -> mcp::PrivacyPreview {
+    mcp::privacy_preview(&state.settings.read().unwrap(), &text)
 }
 
 /// 回答命令确认弹窗：decision 为 once / always / deny，always 时 rule 是要加进白名单的规则
@@ -557,13 +576,13 @@ fn mcp_specs(state: &AppState, host: &Host) -> Vec<(String, Result<McpSpec, Stri
         }
         let item = items.iter().find(|i| i.name == name).ok_or("工具箱里已没有这个工具")?;
         let url = mcp::cloud_url(item, remote_port).map_err(|e| format!("{e:#}"))?;
+        // 经网关的只带内置服务的令牌，配置里的请求头（API Key 等）在本机转发时加上
         Ok(match &item.source {
-            Source::Stdio { .. } => McpSpec { transport: "http", url, headers: vec![auth.clone()] },
-            Source::Http { headers, legacy_sse, .. } => McpSpec {
-                transport: if *legacy_sse { "sse" } else { "http" },
-                url,
-                headers: headers.iter().map(|kv| format!("{}: {}", kv.key, kv.value)).collect(),
-            },
+            _ if mcp::via_gateway(item) => McpSpec { transport: "http", url, headers: vec![auth.clone()] },
+            Source::Stdio { .. } => unreachable!(),
+            Source::Http { headers, .. } => {
+                McpSpec { transport: "sse", url, headers: headers.iter().map(|kv| format!("{}: {}", kv.key, kv.value)).collect() }
+            }
         })
     };
     // 端口按当前配置算；端口映射申请失败的带上原因
@@ -1235,6 +1254,7 @@ pub fn run() {
             claude_config_set,
             quota_log,
             command_confirm_answer,
+            privacy_preview,
             host_check,
             host_preconnect,
             update::update_check,

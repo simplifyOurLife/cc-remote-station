@@ -342,3 +342,126 @@ button.cloud-name:hover {
   margin-top: 3px;
   font-size: 12px;
 }
+
+/* 隐私网关页：处理项卡片（左边说明 + 示例，右边开关），开着时左边框青色 */
+.pv-items {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.pv-items li {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 14px;
+  background: var(--deck-2);
+  border-left: 2px solid var(--wire-hi);
+  transition: background 0.15s, border-color 0.15s;
+}
+.pv-items li.on {
+  border-left-color: var(--cyan);
+  background: linear-gradient(90deg, rgb(45 226 255 / 0.07), var(--deck-2) 55%);
+}
+.pv-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.pv-text b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.pv-text p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--dim);
+}
+.pv-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  color: var(--magenta);
+}
+.pv-example {
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  color: var(--cyan);
+  background: var(--void);
+}
+.pv-example i {
+  font-style: normal;
+  color: var(--amber);
+}
+.pv-text small {
+  font-size: 11.5px;
+}
+.pv-items .set-switch {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.page-card.pv-off .root-list,
+.page-card.pv-off .command-rule-add {
+  opacity: 0.5;
+}
+/* 试一试：左右两栏，左可编辑、右是发给云端的结果 */
+.pv-try {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.pv-try label {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+}
+.pv-try textarea,
+.pv-try pre {
+  margin: 0;
+  min-height: 190px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre;
+  overflow: auto;
+  resize: vertical;
+  background: var(--void);
+  border: 1px solid var(--wire);
+}
+.pv-try pre {
+  color: var(--cyan);
+  border-color: rgb(45 226 255 / 0.35);
+}
+.pv-try-foot {
+  margin: 8px 0 0;
+}
+@media (max-width: 1100px) {
+  .pv-items,
+  .pv-try {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 操作记录：网关处理过的调用在工具名后标 ◐ */
+.audit-pv {
+  flex-shrink: 0;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--mint);
+}
+.audit-pv-meta {
+  color: var(--mint);
+}

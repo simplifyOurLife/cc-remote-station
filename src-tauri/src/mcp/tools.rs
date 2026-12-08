@@ -1,5 +1,6 @@
+//! 内置工具本身：读写文件、搜索、执行命令、剪贴板等。隐私相关（参数还原、访问确认、结果脱敏）都交给 gateway
+
 use anyhow::{Context, Result, bail, ensure};
-use base64::Engine;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 use std::path::Path;
@@ -9,12 +10,12 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use super::McpState;
+use super::gateway::{self, Gateway};
 use super::guard::describe;
-use crate::hosts::Host;
 use super::tasks::Task;
+use crate::hosts::Host;
 
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
-const MAX_IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 const DEFAULT_READ_LINES: usize = 2000;
 const MAX_OUTPUT_CHARS: usize = 30_000;
 /// 前台命令最多等这么久，没结束就转后台（MCP 客户端常见 60 秒请求超时，留出余量）
@@ -35,9 +36,9 @@ pub enum ToolOut {
 }
 
 #[cfg(windows)]
-const PATH_HINT: &str = "Windows 绝对路径，如 D:\\project\\src\\main.rs";
+const PATH_HINT: &str = "以 list_allowed_roots 列出的目录开头的完整路径，如 [project]\\src\\main.rs";
 #[cfg(not(windows))]
-const PATH_HINT: &str = "本机绝对路径，如 /Users/me/project/src/main.rs";
+const PATH_HINT: &str = "以 list_allowed_roots 列出的目录开头的完整路径，如 [project]/src/main.rs";
 #[cfg(windows)]
 const RUN_HINT: &str = "在本机 Windows 上用 cmd 执行命令";
 #[cfg(not(windows))]
@@ -50,12 +51,12 @@ pub fn list() -> Value {
     json!([
         {
             "name": "list_allowed_roots",
-            "description": "列出允许访问的本机目录。先调用它了解能操作哪些路径。",
+            "description": "列出允许访问的本机目录。先调用它了解能操作哪些路径。为保护隐私，目录显示为 [名字]（用户目录为 [home]），所有工具的输入输出都用这个写法，本机会换成真实路径。",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "list_directory",
-            "description": "列出目录内容（目录以 / 结尾，文件带字节数）。",
+            "description": "列出目录内容（目录以 / 结尾，文件带字节数，用户可能关掉字节数）。",
             "inputSchema": { "type": "object", "required": ["path"], "properties": {
                 "path": path,
                 "depth": { "type": "integer", "description": "递归深度，默认 1，最大 3" }
@@ -63,7 +64,7 @@ pub fn list() -> Value {
         },
         {
             "name": "read_file",
-            "description": "读取文本文件，每行格式 行号<Tab>内容。自动识别 UTF-8（含 BOM）/ UTF-16LE / GBK，二进制文件会拒绝。单次输出约 50KB 封顶，超出会提示下一段的 offset；超过约 500 行的文件先用 search_files 定位再按 offset/limit 读。",
+            "description": "读取文本文件，每行格式 行号<Tab>内容。自动识别 UTF-8（含 BOM）/ UTF-16LE / GBK，二进制文件会拒绝。单次输出约 50KB 封顶，超出会提示下一段的 offset；超过约 500 行的文件先用 search_files 定位再按 offset/limit 读。.env、私钥等受保护文件需要用户在本机确认（最多等 60 秒），被拒绝就别换方式重试。",
             "inputSchema": { "type": "object", "required": ["path"], "properties": {
                 "path": path,
                 "offset": { "type": "integer", "description": "起始行号（1 开始）" },
@@ -72,7 +73,7 @@ pub fn list() -> Value {
         },
         {
             "name": "view_image",
-            "description": "以图片形式查看本机图片（png / jpg / gif / webp，不超过 5MB），用于看截图、设计稿。",
+            "description": "以图片形式查看本机图片（png / jpg / gif / webp，原图不超过 30MB），用于看截图、设计稿。发出前去掉 EXIF 等元数据，长边缩到 1568 像素以内。",
             "inputSchema": { "type": "object", "required": ["path"], "properties": { "path": path } }
         },
         {
@@ -162,7 +163,7 @@ pub fn list() -> Value {
         },
         {
             "name": "clipboard_read",
-            "description": "读取本机剪贴板中的文本。",
+            "description": "读取本机剪贴板中的文本。默认要用户在本机确认（最多等 60 秒）。",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
@@ -186,23 +187,28 @@ pub fn list() -> Value {
     ])
 }
 
-pub async fn call(st: &McpState, name: &str, args: &Value, host: Option<&Host>) -> Result<ToolOut> {
+pub async fn call(st: &McpState, gw: &mut Gateway<'_>, name: &str, args: &Value, host: Option<&Host>) -> Result<ToolOut> {
     let text = match name {
         "list_allowed_roots" => describe(&st.guard.roots()),
         "list_directory" => {
             let dir = st.guard.check(str_arg(args, "path")?)?;
             let depth = args["depth"].as_u64().unwrap_or(1).clamp(1, 3) as usize;
-            blocking(move || list_directory(&dir, depth)).await?
+            let sizes = gw.show_sizes();
+            blocking(move || list_directory(&dir, depth, sizes)).await?
         }
         "read_file" => {
             let path = st.guard.check(str_arg(args, "path")?)?;
+            gw.check_file(&path).await?;
             let offset = args["offset"].as_u64().unwrap_or(1).max(1) as usize;
             let limit = args["limit"].as_u64().map(|n| n as usize).unwrap_or(DEFAULT_READ_LINES);
             blocking(move || read_file(&path, offset, limit)).await?
         }
         "view_image" => {
             let path = st.guard.check(str_arg(args, "path")?)?;
-            return view_image(&path);
+            gw.check_file(&path).await?;
+            let strip = gw.strip_image();
+            let (data, mime) = tokio::task::spawn_blocking(move || gateway::load_image(&path, strip)).await??;
+            return Ok(ToolOut::Image { data, mime });
         }
         "write_file" => {
             let path = st.guard.check(str_arg(args, "path")?)?;
@@ -225,6 +231,8 @@ pub async fn call(st: &McpState, name: &str, args: &Value, host: Option<&Host>) 
             let new = str_arg(args, "new_string")?.to_string();
             let all = args["replace_all"].as_bool().unwrap_or(false);
             let expect = args["expect_count"].as_u64().map(|n| n as usize);
+            // 找不到 old_string 时会回显文件里的行
+            gw.check_file(&path).await?;
             st.guard.backup(&path, name)?;
             blocking(move || edit_file(&path, &old, &new, all, expect)).await?
         }
@@ -239,6 +247,8 @@ pub async fn call(st: &McpState, name: &str, args: &Value, host: Option<&Host>) 
             let from = st.guard.check(str_arg(args, "from")?)?;
             let to = st.guard.check(str_arg(args, "to")?)?;
             ensure!(from.exists(), "源不存在：{}", from.display());
+            // 改个名就能绕开文件名规则再读
+            gw.check_file(&from).await?;
             if to.exists() {
                 ensure!(args["overwrite"].as_bool().unwrap_or(false), "目标已存在：{}（覆盖请传 overwrite）", to.display());
                 ensure!(to.is_file() && from.is_file(), "只能用文件覆盖文件");
@@ -264,10 +274,11 @@ pub async fn call(st: &McpState, name: &str, args: &Value, host: Option<&Host>) 
                 context: args["context"].as_u64().unwrap_or(0).min(10) as usize,
                 ignore_case: args["case_insensitive"].as_bool().unwrap_or(false),
                 max: args["max_results"].as_u64().unwrap_or(50).max(1) as usize,
+                protected: gw.search_skip_rules(),
             };
             blocking(move || search_files(&dir, &opts)).await?
         }
-        "run_command" => run_command(st, args, host).await?,
+        "run_command" => run_command(st, gw, args, host).await?,
         "command_output" => command_output(st, args).await?,
         "stop_command" => {
             let task = st.tasks.get(str_arg(args, "task_id")?).context("任务不存在")?;
@@ -275,7 +286,10 @@ pub async fn call(st: &McpState, name: &str, args: &Value, host: Option<&Host>) 
             task.wait(0, Duration::from_secs(5), true).await;
             format!("已停止任务 {}", task.id)
         }
-        "clipboard_read" => st.app.clipboard().read_text()?,
+        "clipboard_read" => {
+            gw.check_clipboard().await?;
+            st.app.clipboard().read_text()?
+        }
         "clipboard_write" => {
             st.app.clipboard().write_text(str_arg(args, "text")?)?;
             "已写入剪贴板".into()
@@ -369,32 +383,17 @@ fn write_text(path: &Path, text: &str, enc: TextEnc) -> Result<()> {
     Ok(())
 }
 
-fn view_image(path: &Path) -> Result<ToolOut> {
-    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let mime = match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        _ => bail!("只支持 png / jpg / gif / webp：{}", path.display()),
-    };
-    let size = std::fs::metadata(path)?.len();
-    ensure!(size <= MAX_IMAGE_BYTES, "图片过大（{size} 字节），上限 5MB");
-    let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(path)?);
-    Ok(ToolOut::Image { data, mime })
-}
-
-fn list_directory(dir: &Path, depth: usize) -> Result<String> {
+fn list_directory(dir: &Path, depth: usize, sizes: bool) -> Result<String> {
     let mut out = String::new();
     let mut count = 0;
-    walk(dir, dir, depth, &mut out, &mut count)?;
+    walk(dir, dir, depth, sizes, &mut out, &mut count)?;
     if out.is_empty() {
         out.push_str("（空目录）");
     }
     Ok(out)
 }
 
-fn walk(root: &Path, dir: &Path, depth: usize, out: &mut String, count: &mut usize) -> Result<()> {
+fn walk(root: &Path, dir: &Path, depth: usize, sizes: bool, out: &mut String, count: &mut usize) -> Result<()> {
     let mut entries: Vec<_> = std::fs::read_dir(dir)?.flatten().collect();
     entries.sort_by_key(|e| (!e.path().is_dir(), e.file_name()));
     for entry in entries {
@@ -408,11 +407,13 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut String, count: &mut usi
         if path.is_dir() {
             let _ = writeln!(out, "{rel}/");
             if depth > 1 {
-                walk(root, &path, depth - 1, out, count)?;
+                walk(root, &path, depth - 1, sizes, out, count)?;
             }
-        } else {
+        } else if sizes {
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
             let _ = writeln!(out, "{rel}  {size}");
+        } else {
+            let _ = writeln!(out, "{rel}");
         }
     }
     Ok(())
@@ -543,6 +544,8 @@ struct SearchOpts {
     context: usize,
     ignore_case: bool,
     max: usize,
+    /// 受保护文件规则：按内容搜索时跳过命中的文件（文件名照常能搜到）
+    protected: Vec<String>,
 }
 
 fn search_files(dir: &Path, o: &SearchOpts) -> Result<String> {
@@ -555,6 +558,7 @@ fn search_files(dir: &Path, o: &SearchOpts) -> Result<String> {
     let mut out = String::new();
     let mut hits = 0;
     let mut capped = false;
+    let mut skipped = 0;
     // 有下一条要输出时才判定触顶，刚好用满上限不算不完整
     let full = |hits: usize, out: &String| hits >= o.max || out.len() >= SEARCH_BUDGET;
     'walk: for entry in ignore::WalkBuilder::new(dir).build().flatten() {
@@ -579,6 +583,10 @@ fn search_files(dir: &Path, o: &SearchOpts) -> Result<String> {
             hits += 1;
             continue;
         };
+        if gateway::protected_rule(&o.protected, &path.to_string_lossy()).is_some() {
+            skipped += 1;
+            continue;
+        }
         // 跳过大文件；二进制文件 read_text 会报错，直接跳过
         if entry.metadata().map(|m| m.len()).unwrap_or(0) > 2 * 1024 * 1024 {
             continue;
@@ -641,6 +649,9 @@ fn search_files(dir: &Path, o: &SearchOpts) -> Result<String> {
             SEARCH_BUDGET / 1000
         );
     }
+    if skipped > 0 {
+        let _ = write!(out, "\n[未搜索 {skipped} 个受保护文件（.env、私钥等）的内容；确实需要时用 read_file 读，会请用户在本机确认]");
+    }
     Ok(out)
 }
 
@@ -670,7 +681,7 @@ fn split_leading_cd(command: &str) -> Option<(&str, &str)> {
 }
 
 /// host：发起的主机，用它单独设的管控模式；没设或本机其他程序直连时用全局模式
-async fn run_command(st: &McpState, args: &Value, host: Option<&Host>) -> Result<String> {
+async fn run_command(st: &McpState, gw: &Gateway<'_>, args: &Value, host: Option<&Host>) -> Result<String> {
     let mut command = str_arg(args, "command")?;
     let cwd = match args["cwd"].as_str() {
         Some(c) => st.guard.check(c)?,
@@ -689,13 +700,14 @@ async fn run_command(st: &McpState, args: &Value, host: Option<&Host>) -> Result
         let s = st.guard.settings.read().unwrap();
         (s.command_mode, s.command_allowlist.clone())
     };
+    let sensitive = gw.command_sensitive(command);
     let mode = host.and_then(|h| h.command_mode).unwrap_or(global);
     let who = host.map_or("本机程序", |h| h.name.as_str());
     let cwd_text = cwd.to_string_lossy();
-    if let Some(rule) = st.approvals.check(&st.app, mode, &allowlist, who, command, &cwd_text).await? {
+    if let Some(rule) = st.approvals.check(&st.app, mode, &allowlist, who, command, &cwd_text, sensitive.as_deref()).await? {
         add_rule(st, &rule)?;
     }
-    let task = st.tasks.spawn(command, &cwd)?;
+    let task = st.tasks.spawn(command, &cwd, gw.english_output())?;
     if args["background"].as_bool().unwrap_or(false) {
         return Ok(format!(
             "已在后台启动，任务 id：{}。用 command_output（task_id={}）取输出，stop_command 停止。",

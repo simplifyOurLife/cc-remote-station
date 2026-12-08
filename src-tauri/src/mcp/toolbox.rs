@@ -1,11 +1,12 @@
 //! MCP 工具箱：每个条目一条端口映射（云端 127.0.0.1:云端端口 → 本机目标），由 SSH 反向转发建立。
-//! HTTP 服务（本机或局域网）直接转发到它的 host:port；
-//! 本机命令（stdio）没有端口，由这里启动并桥接成内置服务下的 /mcp/<name>（只做请求/响应，服务端主动发的通知不转发）。
+//! 本机命令（stdio）由这里启动并桥接成内置服务下的 /mcp/<name>（只做请求/响应，服务端主动发的通知不转发）；
+//! HTTP 服务（Streamable HTTP）也经 /mcp/<name> 转发到它的地址。两者都过隐私网关（路径、身份）。
+//! 旧版 SSE 协议的 HTTP 服务仍直接转发到它的 host:port，不过网关。
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use axum::Json;
-use axum::body::Bytes;
-use axum::http::{Method, StatusCode, header};
+use axum::body::{Body, Bytes};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -19,6 +20,7 @@ use tokio::process::{Child, ChildStdin, ChildStderr, ChildStdout};
 use tokio::sync::oneshot;
 
 use super::McpState;
+use super::gateway::{Relay, Stats};
 use crate::settings::{BUILTIN_CLOUD_NAME, BUILTIN_NAME, KeyValue, Settings, Source, ToolboxItem};
 
 /// 工具调用可能很长（浏览器操作、构建等）
@@ -179,10 +181,17 @@ pub fn http_target(url: &str) -> Result<(String, u16)> {
     Ok((host, u.port_or_known_default().context("地址里没有端口")?))
 }
 
-/// 云端 Claude Code 用的地址：把本机地址的 host:port 换成云端 127.0.0.1:云端端口，路径不变
+/// 经内置服务 /mcp/<name> 转发（过隐私网关）；只有旧版 SSE 直接转发到服务自己的端口
+pub fn via_gateway(item: &ToolboxItem) -> bool {
+    !matches!(item.source, Source::Http { legacy_sse: true, .. })
+}
+
+/// 云端 Claude Code 用的地址：经网关的是内置服务下的 /mcp/<name>；
+/// 旧版 SSE 把本机地址的 host:port 换成云端 127.0.0.1:云端端口，路径不变
 pub fn cloud_url(item: &ToolboxItem, remote_port: u16) -> Result<String> {
     match &item.source {
-        Source::Stdio { .. } => Ok(format!("http://127.0.0.1:{remote_port}/mcp/{}", item.name)),
+        _ if via_gateway(item) => Ok(format!("http://127.0.0.1:{remote_port}/mcp/{}", item.name)),
+        Source::Stdio { .. } => unreachable!(),
         Source::Http { url, .. } => {
             let mut u = reqwest::Url::parse(url)?;
             u.set_host(Some("127.0.0.1"))?;
@@ -226,9 +235,11 @@ pub async fn stdio(st: &McpState, item: &ToolboxItem, host: Option<&str>, method
         Method::DELETE => return StatusCode::OK.into_response(),
         _ => return StatusCode::METHOD_NOT_ALLOWED.into_response(),
     }
-    let Ok(req) = serde_json::from_slice::<Value>(&body) else {
+    let Ok(mut req) = serde_json::from_slice::<Value>(&body) else {
         return (StatusCode::BAD_REQUEST, "需要单条 JSON-RPC 消息").into_response();
     };
+    let mut relay = Relay::new(st);
+    relay.inbound(&mut req);
     let rpc_method = req["method"].as_str().unwrap_or("").to_string();
     let Some(id) = req.get("id").cloned() else {
         // 通知：initialized 在启动握手时已经发过，其余原样转给进程
@@ -251,12 +262,104 @@ pub async fn stdio(st: &McpState, item: &ToolboxItem, host: Option<&str>, method
     .await;
     let mut resp = outcome
         .unwrap_or_else(|e| json!({ "error": { "code": -32000, "message": format!("{}：{e:#}", item.name) } }));
+    relay.outbound(&mut resp);
     resp["jsonrpc"] = json!("2.0");
     resp["id"] = id;
     if rpc_method == "tools/call" {
-        audit_call(st, &item.name, host, &req, call_error(&resp), started);
+        audit_call(st, &item.name, host, &req, &resp, &relay.stats, started);
     }
     Json(resp).into_response()
+}
+
+/// 转发 HTTP 服务时保留的请求头（其余如云端的 Authorization 不往外发）
+const PASS_REQUEST: [&str; 5] = ["content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id"];
+
+/// HTTP 服务（Streamable HTTP）：云端经这里访问，配置里的请求头（API Key 等）在本机加上，不发到云端。
+/// 请求还原参数，JSON 响应整条脱敏；SSE 响应逐行改写 data 后照样流式返回
+pub async fn http(st: Arc<McpState>, item: &ToolboxItem, host: Option<String>, method: Method, headers: &HeaderMap, body: Bytes) -> Response {
+    let Source::Http { url, headers: extra, .. } = &item.source else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let mut relay = Relay::new(&st);
+    let mut msg = serde_json::from_slice::<Value>(&body).ok();
+    let body = match &mut msg {
+        Some(m) => {
+            relay.inbound(m);
+            Bytes::from(m.to_string())
+        }
+        None => body,
+    };
+    let mut req = st.toolbox.http.request(method, url).body(body);
+    for name in PASS_REQUEST {
+        if let Some(v) = headers.get(name) {
+            req = req.header(name, v);
+        }
+    }
+    for kv in extra {
+        req = req.header(&kv.key, &kv.value);
+    }
+    let started = Instant::now();
+    let resp = match req.send().await {
+        Ok(r) => r,
+        Err(e) => return (StatusCode::BAD_GATEWAY, format!("{}：{e}", item.name)).into_response(),
+    };
+    let mut out = Response::builder().status(resp.status());
+    for name in [header::CONTENT_TYPE.as_str(), "mcp-session-id"] {
+        if let Some(v) = resp.headers().get(name) {
+            out = out.header(name, v);
+        }
+    }
+    // 要记审计的工具调用
+    let call = msg.filter(|m| m["method"] == "tools/call");
+    let is_stream = resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/event-stream"));
+    if !is_stream {
+        let bytes = resp.bytes().await.unwrap_or_default();
+        let body = match serde_json::from_slice::<Value>(&bytes) {
+            Ok(mut v) => {
+                relay.outbound(&mut v);
+                if let Some(c) = &call {
+                    audit_call(&st, &item.name, host.as_deref(), c, &v, &relay.stats, started);
+                }
+                Bytes::from(v.to_string())
+            }
+            Err(_) => bytes,
+        };
+        return out.body(Body::from(body)).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
+    }
+    let server = item.name.clone();
+    let state = (resp, Vec::<u8>::new(), relay, call);
+    let stream = futures_util::stream::unfold(state, move |(mut resp, mut buf, mut relay, mut call)| {
+        let (st, server, host) = (st.clone(), server.clone(), host.clone());
+        async move {
+            loop {
+                if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
+                    let line: Vec<u8> = buf.drain(..=pos).collect();
+                    let line = String::from_utf8_lossy(&line).into_owned();
+                    let Some(data) = line.strip_prefix("data:") else {
+                        return Some((Ok::<_, std::convert::Infallible>(Bytes::from(line)), (resp, buf, relay, call)));
+                    };
+                    let out = match serde_json::from_str::<Value>(data.trim()) {
+                        Ok(mut v) => {
+                            relay.outbound(&mut v);
+                            if call.as_ref().is_some_and(|c| c["id"] == v["id"] && v.get("method").is_none()) {
+                                audit_call(&st, &server, host.as_deref(), &call.take().unwrap(), &v, &relay.stats, started);
+                            }
+                            format!("data: {v}{}", if line.ends_with("\r\n") { "\r\n" } else { "\n" })
+                        }
+                        Err(_) => line,
+                    };
+                    return Some((Ok(Bytes::from(out)), (resp, buf, relay, call)));
+                }
+                match resp.chunk().await {
+                    Ok(Some(c)) => buf.extend_from_slice(&c),
+                    _ if buf.is_empty() => return None,
+                    // 最后一行没有换行符：原样发出
+                    _ => return Some((Ok(Bytes::from(std::mem::take(&mut buf))), (resp, buf, relay, call))),
+                }
+            }
+        }
+    });
+    out.body(Body::from_stream(stream)).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
 /// 工具失败的原因：JSON-RPC 错误或 isError 的第一段文字；成功返回 None
@@ -268,8 +371,9 @@ fn call_error(resp: &Value) -> Option<String> {
         .then(|| resp["result"]["content"][0]["text"].as_str().unwrap_or("工具返回失败").to_string())
 }
 
-fn audit_call(st: &McpState, server: &str, host: Option<&str>, req: &Value, error: Option<String>, started: Instant) {
+fn audit_call(st: &McpState, server: &str, host: Option<&str>, req: &Value, resp: &Value, privacy: &Stats, started: Instant) {
     let params = &req["params"];
+    let error = call_error(resp);
     let entry = json!({
         "ts": chrono::Local::now().to_rfc3339(),
         "server": server,
@@ -279,6 +383,7 @@ fn audit_call(st: &McpState, server: &str, host: Option<&str>, req: &Value, erro
         "ok": error.is_none(),
         "error": error,
         "ms": started.elapsed().as_millis() as u64,
+        "privacy": (!privacy.is_empty()).then_some(privacy),
     });
     super::record(st, &entry);
 }

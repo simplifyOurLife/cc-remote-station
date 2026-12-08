@@ -115,15 +115,20 @@ fn machine() -> String {
     if name.is_empty() { "pc".into() } else { name }
 }
 
-/// 记下这些端口现在由本连接的 sshd 会话占着
-async fn mark(conn: &Arc<Conn>, ports: &[u16]) {
+/// 记下这些端口现在由本连接的 sshd 会话占着；顺带取云主机时区，命令输出里的时间按它换算
+async fn mark(conn: &Arc<Conn>, host_id: &str, ports: &[u16]) {
     let ports = ports.iter().map(u16::to_string).collect::<Vec<_>>().join(" ");
     let cmd = format!(
-        "st() {{ {START_OF}; }}; d={MARK_DIR}; mkdir -p $d && s=$(st $PPID) && for p in {ports}; do echo \"$PPID $s {}\" > $d/fwd-$p; done",
+        "st() {{ {START_OF}; }}; d={MARK_DIR}; mkdir -p $d && s=$(st $PPID) && for p in {ports}; do echo \"$PPID $s {}\" > $d/fwd-$p; done; date +%z",
         machine()
     );
-    if let Err(e) = conn.exec(&cmd, None).await {
-        log::warn!("登记云端端口失败：{e:#}");
+    match conn.exec(&cmd, None).await {
+        Ok(out) => {
+            if let Some(z) = String::from_utf8_lossy(&out.stdout).lines().last() {
+                crate::mcp::set_host_offset(host_id, z);
+            }
+        }
+        Err(e) => log::warn!("登记云端端口失败：{e:#}"),
     }
 }
 
@@ -259,7 +264,7 @@ async fn run(app: AppHandle, host_id: String, stop: Arc<Notify>, status: Arc<Mut
                     });
                 }
                 if !bound.is_empty() {
-                    mark(&conn, &bound).await;
+                    mark(&conn, &host_id, &bound).await;
                 }
                 next_bind = Instant::now() + RETRY_BIND;
                 set(mode, None, states.clone());

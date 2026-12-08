@@ -5,6 +5,8 @@ import { api } from "./api";
 
 interface ConfirmRequest {
   id: string;
+  /** command 执行命令 / file 读受保护文件 / clipboard 读剪贴板 */
+  kind: "command" | "file" | "clipboard";
   hostName: string;
   command: string;
   cwd: string;
@@ -14,8 +16,11 @@ interface ConfirmRequest {
   timeoutSecs: number;
 }
 
+const TITLES = { command: "请求在本机执行命令", file: "请求读取受保护文件", clipboard: "请求读取剪贴板" };
+const ALWAYS_HINT = { file: "「总是允许」后这个文件以后直接给读，可在「MCP 工具箱 → 隐私」里撤销", clipboard: "「总是允许」后读剪贴板不再询问，可在「MCP 工具箱 → 隐私」里改回" };
+
 /**
- * 云端 Claude 要在本机执行命令时的确认弹窗：后端停在这里等回答，超时算拒绝。
+ * 云端 Claude 要在本机执行命令、读受保护文件或剪贴板时的确认弹窗：后端停在这里等回答，超时算拒绝。
  * 挂在 App 根部，多个请求排队依次问
  */
 export function CommandConfirmHost() {
@@ -59,15 +64,25 @@ export function CommandConfirmHost() {
       <div className="dialog modal modal-warning host-form command-confirm" role="alertdialog" aria-modal="true" aria-labelledby="command-confirm-title">
         <h3 id="command-confirm-title">
           <span className="modal-mark">◆</span>
-          {cur.hostName} 请求在本机执行命令
+          {cur.hostName} {TITLES[cur.kind]}
         </h3>
-        <pre className="command-confirm-cmd">{cur.command}</pre>
+        {cur.kind !== "clipboard" && <pre className="command-confirm-cmd">{cur.command}</pre>}
         <p className="muted small">
-          工作目录 <code>{cur.cwd}</code>
-          <br />
+          {cur.kind === "command" && (
+            <>
+              工作目录 <code>{cur.cwd}</code>
+              <br />
+            </>
+          )}
           {cur.reason}；{left} 秒后自动拒绝{queue.length > 1 && `；后面还有 ${queue.length - 1} 条在等`}
+          {cur.kind !== "command" && (
+            <>
+              <br />
+              {ALWAYS_HINT[cur.kind]}
+            </>
+          )}
         </p>
-        {cur.rule !== null && (
+        {cur.kind === "command" && cur.rule !== null && (
           <label className="command-confirm-rule">
             「总是允许」加入白名单的规则（按词匹配命令开头，可改得更窄，如 git status）：
             <input value={rule} onChange={(e) => setRule(e.target.value)} spellCheck={false} />

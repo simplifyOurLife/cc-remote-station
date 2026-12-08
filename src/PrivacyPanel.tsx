@@ -1,0 +1,214 @@
+import { ReactNode, useEffect, useState } from "react";
+import { useSettings } from "./AccessSettings";
+import { SetRow } from "./SetRow";
+import { api, Privacy, PrivacyPreview, privacySummary, Settings } from "./api";
+
+/** 隐私网关：各处理项开关、受保护文件规则、试一试预览；改了即时保存 */
+export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
+  const { s, error, commit } = useSettings(onSaved);
+  if (!s) return error ? <p className="form-error">{error}</p> : null;
+  const pv = s.privacy;
+  const set = (p: Partial<Privacy>) => commit({ privacy: { ...pv, ...p } });
+
+  return (
+    <>
+      {error && <p className="form-error">{error}</p>}
+      <section className="page-card host-form">
+        <h3>处理项</h3>
+        <p className="muted">云端 Claude 经内置 MCP 拿到的每条结果都先过这里。只改发给云端的内容，本机的文件和操作记录照旧是真实的。工具箱里接入的本机命令和 HTTP 服务也过这里，但只做路径脱敏和身份替换（旧版 SSE 协议的除外）。</p>
+        <ul className="pv-items">
+          <Item
+            on={pv.maskPaths}
+            onChange={(maskPaths) => set({ maskPaths })}
+            tag="PATHS"
+            title="路径脱敏"
+            example={["D:\\github\\project\\src\\a.ts", "[project]\\src\\a.ts"]}
+            note="开关后新开的会话才完全按新写法"
+          >
+            授权目录显示为 [目录名]，用户目录显示为 [home]，Windows 用户名和磁盘结构不外露；云端传回的路径在本机换回真实路径。
+          </Item>
+          <Item
+            on={pv.maskIdentity}
+            onChange={(maskIdentity) => set({ maskIdentity })}
+            tag="IDENTITY"
+            title="身份替换"
+            example={["DESKTOP-8F2K\\zhangsan", "[@pc]\\[@user]"]}
+            note="识别到哪些见下方「试一试」；改了 git 配置或授权目录重启后生效"
+          >
+            Windows 用户名、计算机名、域名、git 姓名和邮箱（含授权目录下各仓库自己配的）显示为 [@user] [@pc] [@domain] [@git-user] [@git-email]，whoami、git log 这类输出里也不外露；云端传回的记号在本机换回真实值。admin 这类常见名字、不到 3 个字母的英文名、单字不换。
+          </Item>
+          <Item
+            on={pv.shiftTime}
+            onChange={(shiftTime) => set({ shiftTime })}
+            tag="TIME"
+            title="时间换算"
+            example={["2026/12/02 周三  09:27", "2026/12/02 周三  01:27"]}
+            note="只换命令输出；不带日期的时间要整行只有它才换"
+          >
+            dir、git log、PowerShell、time /t 等命令输出里的时间换算到云主机时区，systeminfo 里的「(UTC+08:00) 北京…」也换成云主机时区。文件内容不换，免得 Claude 改文件时对不上。
+          </Item>
+          <Item
+            on={pv.englishOutput}
+            onChange={(englishOutput) => set({ englishOutput })}
+            tag="LOCALE"
+            title="命令英文输出"
+            example={["D:\\project 的目录 · 3 个文件", "Directory of [project] · 3 File(s)"]}
+            note="只管 Windows cmd 自己的提示；日期里的「周二」由时间换算去掉"
+          >
+            执行前切到 UTF-8 代码页，dir、报错等提示变成英文，不暗示本机是中文系统；systeminfo 里的系统名去掉「家庭版 中文版」这类中文，区域设置显示为 en-us；中文文件名照常显示。
+          </Item>
+          <Item on={pv.stripImageMeta} onChange={(stripImageMeta) => set({ stripImageMeta })} tag="IMAGE" title="图片去元数据" note="关掉后原图原样发出，上限 5MB">
+            看图前重新编码：去掉 EXIF（拍摄时间、设备型号、GPS 定位），按拍摄方向转正，长边缩到 1568 像素。
+          </Item>
+          <Item on={pv.hideSizes} onChange={(hideSizes) => set({ hideSizes })} tag="SIZES" title="列目录不带大小" note="默认关：Claude 靠大小判断文件要不要分段读">
+            列目录时只给文件名，不给字节数。命令（如 dir）输出里的大小不受影响。
+          </Item>
+          <Item on={pv.protect} onChange={(protect) => set({ protect })} tag="PROTECT" title="受保护文件确认" note="规则见下方">
+            读 .env、私钥这类文件前在本机弹窗确认，按内容搜索时跳过它们；systeminfo、ipconfig /all 这类查时区、网卡的命令白名单不自动放行。本机程序自己读不受影响：让 Claude 跑项目照样能用里面的密码。
+          </Item>
+        </ul>
+      </section>
+      <ProtectedFiles pv={pv} set={set} />
+      <TryIt pv={pv} roots={s.roots} />
+    </>
+  );
+}
+
+function Item(p: { on: boolean; onChange: (on: boolean) => void; tag: string; title: string; example?: [string, string]; note: string; children: ReactNode }) {
+  return (
+    <li className={p.on ? "on" : ""}>
+      <div className="pv-text">
+        <span className="pv-tag">{p.tag}</span>
+        <b>{p.title}</b>
+        <p>{p.children}</p>
+        {p.example && (
+          <code className="pv-example">
+            {p.example[0]} <i>→</i> {p.example[1]}
+          </code>
+        )}
+        <small className="muted">{p.note}</small>
+      </div>
+      <input type="checkbox" className="set-switch" checked={p.on} onChange={(e) => p.onChange(e.target.checked)} aria-label={p.title} />
+    </li>
+  );
+}
+
+/** 受保护文件规则、已总是允许的文件、剪贴板读取方式 */
+function ProtectedFiles({ pv, set }: { pv: Privacy; set: (p: Partial<Privacy>) => void }) {
+  const [draft, setDraft] = useState("");
+  const add = () => {
+    const rule = draft.trim();
+    if (rule && !pv.protectedFiles.includes(rule)) set({ protectedFiles: [...pv.protectedFiles, rule] });
+    setDraft("");
+  };
+  return (
+    <section className={`page-card host-form${pv.protect ? "" : " pv-off"}`}>
+      <h3>受保护文件</h3>
+      <p className="muted">
+        云端读取命中这些规则的文件（读、看图、修改、移动）要先在本机确认。「白名单 + 确认」模式下，命令里出现这些文件也不自动放行；「全部允许」模式拦不住命令。
+        {!pv.protect && " 现在「受保护文件确认」已关闭，规则不生效。"}
+      </p>
+      <ul className="root-list">
+        {pv.protectedFiles.map((r) => (
+          <li key={r}>
+            <code>{r}</code>
+            <button className="icon" title="移除" onClick={() => set({ protectedFiles: pv.protectedFiles.filter((x) => x !== r) })}>
+              ×
+            </button>
+          </li>
+        ))}
+        {pv.protectedFiles.length === 0 && <li className="muted">空：所有文件都直接给云端读</li>}
+      </ul>
+      <div className="row command-rule-add">
+        <input
+          className="grow"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              add();
+            }
+          }}
+          placeholder="如 *.sql 或 secrets/ 或 config/prod.yml"
+          spellCheck={false}
+        />
+        <button type="button" disabled={!draft.trim()} onClick={add}>
+          添加
+        </button>
+      </div>
+      <p className="muted small">不区分大小写，* 通配：不带 / 按文件名匹配；以 / 结尾匹配目录下所有文件；中间带 / 匹配路径结尾。</p>
+      {pv.allowedFiles.length > 0 && (
+        <>
+          <div className="field-title">
+            已总是允许 <span className="muted small">确认弹窗里选过「总是允许」，读取不再询问</span>
+          </div>
+          <ul className="root-list">
+            {pv.allowedFiles.map((f) => (
+              <li key={f}>
+                <code>{f}</code>
+                <button className="icon" title="移除，下次读取重新询问" onClick={() => set({ allowedFiles: pv.allowedFiles.filter((x) => x !== f) })}>
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <SetRow label="读取剪贴板" hint="剪贴板里可能有刚复制的密码">
+        <div className="segmented">
+          <button className={pv.clipboardAllowed ? "" : "on"} onClick={() => set({ clipboardAllowed: false })}>
+            每次确认
+          </button>
+          <button className={pv.clipboardAllowed ? "on" : ""} onClick={() => set({ clipboardAllowed: true })}>
+            直接允许
+          </button>
+        </div>
+      </SetRow>
+    </section>
+  );
+}
+
+const WEEK = "日一二三四五六";
+
+/** 示例：一段 dir 输出 + git log，路径用第一个授权目录、时间用现在 */
+function sample(roots: string[]): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  const day = `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} 周${WEEK[d.getDay()]}  ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const root = roots[0] ?? "D:\\project";
+  const iso = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())} +0800`;
+  return ` ${root}\\src 的目录\n\n${day}    <DIR>          components\n${day}             2,184 main.ts\n\ncommit 3fa21c4 (HEAD -> main)\nDate:   ${iso}`;
+}
+
+/** 试一试：贴一段文字（当作命令输出），看发给云端时的样子；设置一改就重算 */
+function TryIt({ pv, roots }: { pv: Privacy; roots: string[] }) {
+  const [text, setText] = useState(() => sample(roots));
+  const [res, setRes] = useState<PrivacyPreview | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => api.privacyPreview(text).then(setRes).catch(() => setRes(null)), 200);
+    return () => clearTimeout(t);
+  }, [text, pv.maskPaths, pv.maskIdentity, pv.shiftTime, roots.join("|")]);
+  const summary = privacySummary(res?.stats);
+  const zone = !pv.shiftTime ? "时间换算已关闭" : res?.zone ? `云主机时区 UTC${res.zone}` : "还不知道云主机时区：有主机建立端口映射后才能换算时间";
+  return (
+    <section className="page-card host-form">
+      <h3>试一试</h3>
+      <p className="muted">左边贴一段命令输出（如 dir、git log），右边是发给云端时的样子。</p>
+      <div className="pv-try">
+        <label>
+          <span className="pv-tag">LOCAL · 本机</span>
+          <textarea value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} rows={9} />
+        </label>
+        <label>
+          <span className="pv-tag">CLOUD · 发给云端</span>
+          <pre>{res?.text ?? ""}</pre>
+        </label>
+      </div>
+      <p className="muted small pv-try-foot">
+        {summary || "没有需要处理的内容"} · {zone}
+        {res?.identities.length ? ` · 识别到的身份：${res.identities.map(([v, t]) => `${v} → ${t}`).join("，")}` : ""}
+      </p>
+    </section>
+  );
+}

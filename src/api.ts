@@ -47,7 +47,70 @@ export interface HostTool {
 }
 
 /** settings_save 接收的字段 */
-export type SettingsField = "roots" | "commandMode" | "commandAllowlist" | "remotePort" | "device" | "builtinAlias" | "disabledTools";
+export type SettingsField =
+  | "roots"
+  | "commandMode"
+  | "commandAllowlist"
+  | "remotePort"
+  | "device"
+  | "builtinAlias"
+  | "disabledTools"
+  | "privacy";
+
+/** 隐私网关的开关和规则 */
+export interface Privacy {
+  /** 授权目录、用户目录在云端显示为 [目录名] / [home] */
+  maskPaths: boolean;
+  /** 用户名、计算机名、域名、git 姓名/邮箱显示为 [@user] 这类记号 */
+  maskIdentity: boolean;
+  /** list_directory 不带文件大小 */
+  hideSizes: boolean;
+  /** 命令输出里的时间换算到云主机时区 */
+  shiftTime: boolean;
+  /** 命令的提示、报错用英文（Windows） */
+  englishOutput: boolean;
+  /** 图片去掉 EXIF 等元数据 */
+  stripImageMeta: boolean;
+  /** 读受保护文件前在本机确认 */
+  protect: boolean;
+  protectedFiles: string[];
+  /** 确认时选过「总是允许」的受保护文件 */
+  allowedFiles: string[];
+  /** 云端读剪贴板不再确认 */
+  clipboardAllowed: boolean;
+}
+
+/** 网关对一次调用做了什么（操作记录里的 privacy 字段） */
+export interface PrivacyStats {
+  paths?: number;
+  ids?: number;
+  times?: number;
+  confirmed?: "once" | "always";
+  image?: boolean;
+}
+
+/** 操作记录、试一试里用的一句话摘要，如「路径 3 处 · 时间 2 处」；没做任何事为空 */
+export function privacySummary(p?: PrivacyStats | null): string {
+  if (!p) return "";
+  return [
+    p.paths && `路径 ${p.paths} 处`,
+    p.ids && `身份 ${p.ids} 处`,
+    p.times && `时间 ${p.times} 处`,
+    p.image && "图片去元数据",
+    p.confirmed && (p.confirmed === "always" ? "已确认（总是允许）" : "已确认"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+export interface PrivacyPreview {
+  text: string;
+  stats: PrivacyStats;
+  /** 按哪个云主机时区换算（如 +0000）；还不知道为 null */
+  zone: string | null;
+  /** 识别到的身份 [真实值, 记号]；身份替换关了为空 */
+  identities: [string, string][];
+}
 
 export interface Settings {
   token: string;
@@ -63,6 +126,7 @@ export interface Settings {
   builtinAlias: string;
   /** 关掉的内置工具 */
   disabledTools: string[];
+  privacy: Privacy;
   toolbox: ToolboxItem[];
 }
 
@@ -352,6 +416,7 @@ export const api = {
   settingsGet: () => invoke<Settings>("settings_get"),
   settingsSave: (patch: Pick<Settings, SettingsField>) => invoke<Settings>("settings_save", { patch }),
   settingsRegenToken: () => invoke<Settings>("settings_regen_token"),
+  privacyPreview: (text: string) => invoke<PrivacyPreview>("privacy_preview", { text }),
   toolboxSave: (items: ToolboxItem[]) => invoke<ToolboxItem[]>("toolbox_save", { items }),
   toolboxImportScan: () => invoke<ImportCandidate[]>("toolbox_import_scan"),
   /** 用表单里的配置试连一次（不必先保存） */

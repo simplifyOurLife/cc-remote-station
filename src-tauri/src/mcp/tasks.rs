@@ -124,8 +124,8 @@ pub struct Tasks {
 
 impl Tasks {
     /// 启动命令并登记，输出在后台持续收集
-    pub fn spawn(&self, command: &str, cwd: &Path) -> Result<Arc<Task>> {
-        let mut cmd = shell_command(command);
+    pub fn spawn(&self, command: &str, cwd: &Path, english: bool) -> Result<Arc<Task>> {
+        let mut cmd = shell_command(command, english);
         cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().context("启动命令失败")?;
         let task = Arc::new(Task {
@@ -197,10 +197,17 @@ async fn pump<R: AsyncRead + Unpin>(mut reader: R, task: &Task) {
 pub(super) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[cfg(windows)]
-fn shell_command(command: &str) -> tokio::process::Command {
+fn shell_command(command: &str, english: bool) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("cmd");
-    // raw_arg：cmd 的引号规则和普通程序不同，原样传进去才不会被二次转义
-    cmd.arg("/C").raw_arg(command).creation_flags(CREATE_NO_WINDOW);
+    if english {
+        // cmd 启动时按控制台代码页定提示语言：先切 65001 再起内层 cmd，提示、报错就是英文，中文文件名也不乱。
+        // 命令放环境变量里用延迟展开取：外层不会解析其中的 & | 引号，内层拿到的和直接执行一样
+        cmd.args(["/D", "/V:ON", "/C"]).raw_arg("\"chcp 65001>nul & cmd /C !CCWS_COMMAND!\"").env("CCWS_COMMAND", command);
+    } else {
+        // raw_arg：cmd 的引号规则和普通程序不同，原样传进去才不会被二次转义
+        cmd.arg("/C").raw_arg(command);
+    }
+    cmd.creation_flags(CREATE_NO_WINDOW);
     // 不从当前目录找程序：否则云端往工作目录写个 git.bat，白名单里的 git 就会跑它
     cmd.env("NoDefaultCurrentDirectoryInExePath", "1");
     cmd
@@ -208,7 +215,7 @@ fn shell_command(command: &str) -> tokio::process::Command {
 
 /// macOS / Linux：用用户的登录 shell（一般是 zsh），并放进独立进程组，结束时整组一起结束
 #[cfg(not(windows))]
-fn shell_command(command: &str) -> tokio::process::Command {
+fn shell_command(command: &str, _english: bool) -> tokio::process::Command {
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
     let mut cmd = tokio::process::Command::new(shell);
     cmd.arg("-c").arg(command).process_group(0);
