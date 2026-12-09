@@ -78,10 +78,18 @@ pub struct Privacy {
     pub protect: bool,
     /// 受保护文件规则（写法见 gateway::protect::rule_for）
     pub protected_files: Vec<String>,
-    /// 确认弹窗里选过「总是允许」的受保护文件（规范化的绝对路径）
-    pub allowed_files: Vec<String>,
-    /// 云端读剪贴板不用再确认
-    pub clipboard_allowed: bool,
+    /// 确认弹窗里选过「总是允许」的受保护文件和剪贴板：按主机记，只对当时发起的那台生效
+    pub grants: Vec<Grant>,
+}
+
+/// 一条「总是允许」
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Grant {
+    /// 主机 id；不是经转发来的（本机程序）为空
+    pub host: String,
+    /// 受保护文件的规范化绝对路径；None 为剪贴板
+    pub file: Option<String>,
 }
 
 impl Default for Privacy {
@@ -95,8 +103,7 @@ impl Default for Privacy {
             strip_image_meta: true,
             protect: true,
             protected_files: default_protected(),
-            allowed_files: vec![],
-            clipboard_allowed: false,
+            grants: vec![],
         }
     }
 }

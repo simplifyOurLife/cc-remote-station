@@ -28,6 +28,9 @@ import {
   withSavedUsage,
 } from "./chatShared";
 import { Channel } from "@tauri-apps/api/core";
+
+/** 启动途中切了会话或关了窗格：这次启动作废，调用方不用报错 */
+const STALE = new Error("stale chat start");
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -258,6 +261,7 @@ export function ChatView(props: Props) {
   };
   /** 启动失败：没连上过就出卡片，连上过就在对话里插一行 */
   const startFailed = (e: unknown, prefix = "启动云端 claude 失败", extra: Partial<ChatState> = {}) => {
+    if (e === STALE) return;
     if (!bootOk.current) {
       linkFailed(e);
       if (Object.keys(extra).length) setState((s) => ({ ...s, ...extra }));
@@ -300,9 +304,12 @@ export function ChatView(props: Props) {
   const forkRef = useRef(false);
   /**
    * 没缓存的会话在读历史时已提前按它启动了进程：事件先攒着，切过去后再回放（不然会落进旧对话的状态）。
-   * dropped：还没切过去就换了别的，这个进程不要了
    */
-  const early = useRef<{ sessionId: string; events: Record<string, any>[]; dropped: boolean } | null>(null);
+  const early = useRef<{ sessionId: string; events: Record<string, any>[] } | null>(null);
+  /** 第几代进程：切会话、关窗格时加一，迟到的启动结果和旧进程的事件按代丢掉 */
+  const genRef = useRef(0);
+  /** 正在进行的启动 */
+  const startingRef = useRef<Promise<string> | null>(null);
   const [titles, setTitles] = useState<Record<string, string>>(loadTitles);
   const [sessionFilter, setSessionFilter] = useState("");
   const [search, setSearch] = useState<{ q: string; index: number } | null>(null);
@@ -401,9 +408,7 @@ export function ChatView(props: Props) {
       propsRef.current.onTitle(`⑂ ${f.title.slice(0, 28)}`);
     } else if (props.initialSession) resume(props.initialSession);
     else warm();
-    return () => {
-      if (chatIdRef.current) api.chatStop(chatIdRef.current);
-    };
+    return () => stopChat();
   }, []);
 
   useEffect(() => propsRef.current.onSession(state.sessionId), [state.sessionId]);
@@ -613,52 +618,81 @@ export function ChatView(props: Props) {
     setState((s) => reduce(s, e));
   };
 
-  const ensureStarted = async () => {
-    if (chatIdRef.current) return chatIdRef.current;
+  /** 拿当前进程；还没有就启动，启动中（预热时就发消息）共用同一次，不重复起进程 */
+  const ensureStarted = (): Promise<string> => {
+    if (chatIdRef.current) return Promise.resolve(chatIdRef.current);
+    if (!startingRef.current) {
+      const p: Promise<string> = startChat(genRef.current).finally(() => {
+        if (startingRef.current === p) startingRef.current = null;
+      });
+      startingRef.current = p;
+    }
+    return startingRef.current;
+  };
+
+  /** 起一个进程；gen 是发起时的代，期间切了会话或关了窗格就作废：迟到的进程关掉，它的事件不再分发 */
+  const startChat = async (gen: number) => {
+    const stale = () => genRef.current !== gen;
     propsRef.current.onConn("wait");
     const channel = new Channel<Record<string, any>>();
     const buf = early.current;
     channel.onmessage = (e) => {
-      if (buf?.dropped) return;
+      if (stale()) return;
       if (buf && early.current === buf) buf.events.push(e);
       else onEvent(e);
     };
     const fork = forkRef.current;
     forkRef.current = false;
-    const id = await api.chatStart(
-      {
-        hostId: host.id,
-        cwd: cwdRef.current,
-        resume: sessionIdRef.current,
-        fork,
-        model: modelRef.current || null,
-        permissionMode: modeRef.current,
-        promptSuggestions: promptSuggestionsOn(),
-      },
-      channel,
-    ).catch((e) => {
-      propsRef.current.onConn("error");
-      throw e;
-    });
-    if (buf?.dropped) {
+    const id = await api
+      .chatStart(
+        {
+          hostId: host.id,
+          cwd: cwdRef.current,
+          resume: sessionIdRef.current,
+          fork,
+          model: modelRef.current || null,
+          permissionMode: modeRef.current,
+          promptSuggestions: promptSuggestionsOn(),
+        },
+        channel,
+      )
+      .catch((e) => {
+        if (stale()) throw STALE;
+        propsRef.current.onConn("error");
+        throw e;
+      });
+    if (stale()) {
       api.chatStop(id);
-      return id;
+      throw STALE;
     }
     chatIdRef.current = id;
-    // 和 Agent SDK 一样先发 initialize：不用等第一条消息就能拿到命令列表和可选模型
-    await api.chatSend(id, initializeRequest());
-    // 额度不用等第一次回复：启动就查一次（不进对话、不耗 token）；再读实际生效的模型和思考强度
-    if (Object.keys(flagsRef.current).length) await api.chatSend(id, flagsRequest(flagsRef.current));
-    await api.chatSend(id, usageRequest());
-    await api.chatSend(id, settingsRequest());
-    // 继续的会话最后是压缩点时记录里没有压缩后的用量：查一次补上（只在 contextUsed 为空时生效）
-    if (sessionIdRef.current) await api.chatSend(id, contextRequest());
+    try {
+      // 和 Agent SDK 一样先发 initialize：不用等第一条消息就能拿到命令列表和可选模型
+      await api.chatSend(id, initializeRequest());
+      // 额度不用等第一次回复：启动就查一次（不进对话、不耗 token）；再读实际生效的模型和思考强度
+      if (Object.keys(flagsRef.current).length) await api.chatSend(id, flagsRequest(flagsRef.current));
+      await api.chatSend(id, usageRequest());
+      await api.chatSend(id, settingsRequest());
+      // 继续的会话最后是压缩点时记录里没有压缩后的用量：查一次补上（只在 contextUsed 为空时生效）
+      if (sessionIdRef.current) await api.chatSend(id, contextRequest());
+    } catch (e) {
+      throw stale() ? STALE : e;
+    }
     return id;
+  };
+
+  /** 结束当前进程，正在进行的启动作废（起来就关掉），旧进程的事件不再进来 */
+  const stopChat = () => {
+    genRef.current++;
+    startingRef.current = null;
+    if (chatIdRef.current) api.chatStop(chatIdRef.current);
+    chatIdRef.current = null;
   };
 
   /** 预热：后台启动进程。启动钩子提前跑完，第一条消息不用再等冷启动 */
   const warm = () =>
     ensureStarted().catch((e) => {
+      if (e === STALE) return;
       setBooting(false);
       propsRef.current.onConn("error");
       startFailed(e);
@@ -875,12 +909,8 @@ export function ChatView(props: Props) {
   const switchTo = (next: ChatState, nextCwd: string) => {
     // 读历史时已为这个会话提前启动的进程：接着用，不重启
     const pre = next.sessionId && early.current?.sessionId === next.sessionId ? early.current : null;
-    if (early.current && !pre) early.current.dropped = true;
     early.current = null;
-    if (!pre) {
-      if (chatIdRef.current) api.chatStop(chatIdRef.current);
-      chatIdRef.current = null;
-    }
+    if (!pre) stopChat();
     filesRef.current = null;
     cacheFile.current = null;
     sessionIdRef.current = next.sessionId;
@@ -904,12 +934,10 @@ export function ChatView(props: Props) {
 
   /** 没缓存要等云端读历史：同时就按这个会话把进程起起来（claude --resume 启动要好几秒） */
   const startEarly = (s: ChatSession) => {
-    if (early.current) early.current.dropped = true;
-    if (chatIdRef.current) api.chatStop(chatIdRef.current);
-    chatIdRef.current = null;
+    stopChat();
     sessionIdRef.current = s.sessionId;
     cwdRef.current = s.cwd;
-    early.current = { sessionId: s.sessionId, events: [], dropped: false };
+    early.current = { sessionId: s.sessionId, events: [] };
     warm();
   };
 

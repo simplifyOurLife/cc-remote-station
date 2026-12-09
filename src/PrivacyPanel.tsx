@@ -1,14 +1,23 @@
 import { ReactNode, useEffect, useState } from "react";
 import { useSettings } from "./AccessSettings";
-import { SetRow } from "./SetRow";
-import { api, Privacy, PrivacyPreview, privacySummary, Settings } from "./api";
+import { api, Grant, Host, Privacy, PrivacyPreview, privacySummary, Settings } from "./api";
 
 /** 隐私网关：各处理项开关、受保护文件规则、试一试预览；改了即时保存 */
 export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
-  const { s, error, commit } = useSettings(onSaved);
+  const { s, setS, error, commit } = useSettings(onSaved);
   if (!s) return error ? <p className="form-error">{error}</p> : null;
   const pv = s.privacy;
-  const set = (p: Partial<Privacy>) => commit({ privacy: { ...pv, ...p } });
+  // 只提交改了的字段，后端合并：页面开着时确认弹窗新增的「总是允许」不会被旧快照盖掉
+  const set = (p: Partial<Privacy>) => commit({ privacy: { ...pv, ...p } }, { privacy: p });
+  // 撤销在后端设置锁里删，返回的整份设置替换本地
+  const revoke = (g: Grant) =>
+    api
+      .privacyRevoke(g)
+      .then((next) => {
+        setS(next);
+        onSaved(next);
+      })
+      .catch(() => {});
 
   return (
     <>
@@ -68,7 +77,7 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
           </Item>
         </ul>
       </section>
-      <ProtectedFiles pv={pv} set={set} />
+      <ProtectedFiles pv={pv} set={set} revoke={revoke} />
       <TryIt pv={pv} roots={s.roots} />
     </>
   );
@@ -93,9 +102,14 @@ function Item(p: { on: boolean; onChange: (on: boolean) => void; tag: string; ti
   );
 }
 
-/** 受保护文件规则、已总是允许的文件、剪贴板读取方式 */
-function ProtectedFiles({ pv, set }: { pv: Privacy; set: (p: Partial<Privacy>) => void }) {
+/** 受保护文件规则、按主机记的「总是允许」 */
+function ProtectedFiles({ pv, set, revoke }: { pv: Privacy; set: (p: Partial<Privacy>) => void; revoke: (g: Grant) => void }) {
   const [draft, setDraft] = useState("");
+  const [hosts, setHosts] = useState<Host[]>([]);
+  useEffect(() => {
+    api.hostsList().then(setHosts).catch(() => {});
+  }, []);
+  const hostName = (id: string) => (id ? (hosts.find((h) => h.id === id)?.name ?? "已删除的主机") : "本机程序");
   const add = () => {
     const rule = draft.trim();
     if (rule && !pv.protectedFiles.includes(rule)) set({ protectedFiles: [...pv.protectedFiles, rule] });
@@ -138,16 +152,17 @@ function ProtectedFiles({ pv, set }: { pv: Privacy; set: (p: Partial<Privacy>) =
         </button>
       </div>
       <p className="muted small">不区分大小写，* 通配：不带 / 按文件名匹配；以 / 结尾匹配目录下所有文件；中间带 / 匹配路径结尾。</p>
-      {pv.allowedFiles.length > 0 && (
+      {pv.grants.length > 0 && (
         <>
           <div className="field-title">
-            已总是允许 <span className="muted small">确认弹窗里选过「总是允许」，读取不再询问</span>
+            已总是允许 <span className="muted small">确认弹窗里选过「总是允许」的，只对当时发起的那台主机生效</span>
           </div>
           <ul className="root-list">
-            {pv.allowedFiles.map((f) => (
-              <li key={f}>
-                <code>{f}</code>
-                <button className="icon" title="移除，下次读取重新询问" onClick={() => set({ allowedFiles: pv.allowedFiles.filter((x) => x !== f) })}>
+            {pv.grants.map((g) => (
+              <li key={`${g.host}|${g.file ?? ""}`}>
+                <code>{g.file ?? "剪贴板"}</code>
+                <span className="muted small">{hostName(g.host)}</span>
+                <button className="icon" title="撤销，下次读取重新询问" onClick={() => revoke(g)}>
                   ×
                 </button>
               </li>
@@ -155,16 +170,6 @@ function ProtectedFiles({ pv, set }: { pv: Privacy; set: (p: Partial<Privacy>) =
           </ul>
         </>
       )}
-      <SetRow label="读取剪贴板" hint="剪贴板里可能有刚复制的密码">
-        <div className="segmented">
-          <button className={pv.clipboardAllowed ? "" : "on"} onClick={() => set({ clipboardAllowed: false })}>
-            每次确认
-          </button>
-          <button className={pv.clipboardAllowed ? "on" : ""} onClick={() => set({ clipboardAllowed: true })}>
-            直接允许
-          </button>
-        </div>
-      </SetRow>
     </section>
   );
 }

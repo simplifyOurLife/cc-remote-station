@@ -74,11 +74,20 @@ export interface Privacy {
   /** 读受保护文件前在本机确认 */
   protect: boolean;
   protectedFiles: string[];
-  /** 确认时选过「总是允许」的受保护文件 */
-  allowedFiles: string[];
-  /** 云端读剪贴板不再确认 */
-  clipboardAllowed: boolean;
+  /** 确认弹窗里选过「总是允许」的，按主机记 */
+  grants: Grant[];
 }
+
+/** 一条「总是允许」：只对那台主机生效 */
+export interface Grant {
+  /** 主机 id；本机程序为空 */
+  host: string;
+  /** 受保护文件的绝对路径；null 为剪贴板 */
+  file: string | null;
+}
+
+/** settings_save 的参数：隐私只传改了的字段，后端在设置锁里合并 */
+export type SettingsPatch = Omit<Pick<Settings, SettingsField>, "privacy"> & { privacy?: Partial<Privacy> };
 
 /** 网关对一次调用做了什么（操作记录里的 privacy 字段） */
 export interface PrivacyStats {
@@ -414,7 +423,8 @@ export const api = {
   tmuxSessions: (hostId: string) => invoke<TmuxSession[]>("tmux_sessions", { hostId }),
   tmuxKill: (hostId: string, name: string) => invoke<void>("tmux_kill", { hostId, name }),
   settingsGet: () => invoke<Settings>("settings_get"),
-  settingsSave: (patch: Pick<Settings, SettingsField>) => invoke<Settings>("settings_save", { patch }),
+  settingsSave: (patch: SettingsPatch) => invoke<Settings>("settings_save", { patch }),
+  privacyRevoke: (grant: Grant) => invoke<Settings>("privacy_revoke", { grant }),
   settingsRegenToken: () => invoke<Settings>("settings_regen_token"),
   privacyPreview: (text: string) => invoke<PrivacyPreview>("privacy_preview", { text }),
   toolboxSave: (items: ToolboxItem[]) => invoke<ToolboxItem[]>("toolbox_save", { items }),

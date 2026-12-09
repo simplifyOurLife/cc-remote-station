@@ -5,11 +5,11 @@ import { NumberInput } from "./NumberInput";
 import { copyText } from "./copy";
 import { SetRow } from "./SetRow";
 import { FileAlert, fileAlert, setFileAlert } from "./prefs";
-import { api, BUILTIN_NAME, COMMAND_MODES, CommandMode, defaultCloudName, errorText, Settings, SettingsField, ToolBrief } from "./api";
+import { api, BUILTIN_NAME, COMMAND_MODES, CommandMode, defaultCloudName, errorText, Settings, SettingsPatch, ToolBrief } from "./api";
 import { useLocalPort } from "./HostTools";
 import { ToolList } from "./ToolboxPage";
 
-type Patch = Partial<Pick<Settings, SettingsField>>;
+type Patch = Partial<SettingsPatch>;
 
 /** 排队保存：每次保存前重读一次、只改自己的字段；排队免得两次保存同时读到旧值互相覆盖 */
 let queue: Promise<unknown> = Promise.resolve();
@@ -24,7 +24,6 @@ function savePatch(patch: Patch) {
       device: cur.device,
       builtinAlias: cur.builtinAlias,
       disabledTools: cur.disabledTools,
-      privacy: cur.privacy,
       ...patch,
     });
   });

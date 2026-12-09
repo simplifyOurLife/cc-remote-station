@@ -7,12 +7,13 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use super::Gateway;
+use crate::settings::Grant;
 
 impl Gateway<'_> {
-    /// 读（或会回显内容的修改、改名）受保护文件前确认；「总是允许」过的直接放行
+    /// 读（或会回显内容的修改、改名）受保护文件前确认；这台主机「总是允许」过的直接放行
     pub async fn check_file(&mut self, path: &Path) -> Result<()> {
         let shown = path.display().to_string();
-        if !self.cfg.protect || self.cfg.allowed_files.contains(&shown) {
+        if !self.cfg.protect || self.granted(Some(&shown)) {
             return Ok(());
         }
         let Some(rule) = rule_for(&self.cfg.protected_files, &shown).map(str::to_string) else { return Ok(()) };
@@ -20,25 +21,21 @@ impl Gateway<'_> {
         let always = self.st.approvals.confirm_read(&self.st.app, "file", self.who(), &shown, reason).await?;
         self.stats.confirmed = Some(if always { "always" } else { "once" });
         if always {
-            self.save(|p| {
-                if !p.allowed_files.contains(&shown) {
-                    p.allowed_files.push(shown);
-                }
-            })?;
+            self.grant(Some(shown))?;
         }
         Ok(())
     }
 
-    /// 读剪贴板前确认，除非选过「总是允许」
+    /// 读剪贴板前确认，除非这台主机选过「总是允许」
     pub async fn check_clipboard(&mut self) -> Result<()> {
-        if self.cfg.clipboard_allowed {
+        if self.granted(None) {
             return Ok(());
         }
         let reason = "剪贴板里可能有刚复制的密码或密钥".to_string();
         let always = self.st.approvals.confirm_read(&self.st.app, "clipboard", self.who(), "剪贴板", reason).await?;
         self.stats.confirmed = Some(if always { "always" } else { "once" });
         if always {
-            self.save(|p| p.clipboard_allowed = true)?;
+            self.grant(None)?;
         }
         Ok(())
     }
@@ -64,6 +61,22 @@ impl Gateway<'_> {
             .split(|c: char| c.is_whitespace() || "\"'=".contains(c))
             .find_map(|t| rule_for(&self.cfg.protected_files, t))
             .map(|rule| format!("命令涉及受保护文件（规则「{rule}」）"))
+    }
+
+    /// 这台主机对这个文件（None 为剪贴板）选过「总是允许」
+    fn granted(&self, file: Option<&str>) -> bool {
+        let host = self.host.map_or("", |h| h.id.as_str());
+        self.cfg.grants.iter().any(|g| g.host == host && g.file.as_deref() == file)
+    }
+
+    /// 记下「总是允许」：只对发起的这台主机生效
+    fn grant(&self, file: Option<String>) -> Result<()> {
+        let g = Grant { host: self.host.map_or("", |h| h.id.as_str()).to_string(), file };
+        self.save(|p| {
+            if !p.grants.contains(&g) {
+                p.grants.push(g);
+            }
+        })
     }
 
     /// 改隐私设置并保存

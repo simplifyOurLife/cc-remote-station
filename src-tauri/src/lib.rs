@@ -379,7 +379,8 @@ struct SettingsPatch {
     device: String,
     builtin_alias: String,
     disabled_tools: Vec<String>,
-    privacy: settings::Privacy,
+    /// 只带改了的隐私字段
+    privacy: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[tauri::command]
@@ -409,16 +410,23 @@ fn settings_save(state: State<AppState>, patch: SettingsPatch) -> CmdResult<Sett
     next.device = device;
     next.builtin_alias = patch.builtin_alias.trim().to_string();
     next.disabled_tools = patch.disabled_tools;
-    let mut privacy = patch.privacy;
-    let mut rules: Vec<String> = Vec::new();
-    for rule in privacy.protected_files {
-        let rule = rule.trim().to_string();
-        if !rule.is_empty() && !rules.contains(&rule) {
-            rules.push(rule);
+    if let Some(changes) = patch.privacy {
+        // 只合并页面改了的字段，且在设置锁里做：确认弹窗同时写入的「总是允许」不会被页面上的旧快照盖掉
+        let mut merged = serde_json::to_value(&next.privacy)?;
+        if let serde_json::Value::Object(m) = &mut merged {
+            m.extend(changes);
         }
+        let mut privacy: settings::Privacy = serde_json::from_value(merged)?;
+        let mut rules: Vec<String> = Vec::new();
+        for rule in privacy.protected_files {
+            let rule = rule.trim().to_string();
+            if !rule.is_empty() && !rules.contains(&rule) {
+                rules.push(rule);
+            }
+        }
+        privacy.protected_files = rules;
+        next.privacy = privacy;
     }
-    privacy.protected_files = rules;
-    next.privacy = privacy;
     next.check_cloud_names()?;
     next.save(&state.settings_path)?;
     // 内置工具的云端端口变了，端口映射要重建
@@ -426,6 +434,15 @@ fn settings_save(state: State<AppState>, patch: SettingsPatch) -> CmdResult<Sett
         state.forwarders.restart_all();
     }
     *s = next;
+    Ok(s.clone())
+}
+
+/// 撤销一条「总是允许」：在设置锁里删，不会盖掉同时新增的
+#[tauri::command]
+fn privacy_revoke(state: State<AppState>, grant: settings::Grant) -> CmdResult<Settings> {
+    let mut s = state.settings.write().unwrap();
+    s.privacy.grants.retain(|g| *g != grant);
+    s.save(&state.settings_path)?;
     Ok(s.clone())
 }
 
@@ -1270,6 +1287,7 @@ pub fn run() {
             notify,
             settings_get,
             settings_save,
+            privacy_revoke,
             settings_regen_token,
             toolbox_save,
             toolbox_test,

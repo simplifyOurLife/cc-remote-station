@@ -95,7 +95,7 @@ impl Conn {
     /// 让云主机在 127.0.0.1:remote_port 上监听并转发到本机目标。先登记目标：云端一连进来就查得到
     pub async fn forward(&self, f: &Forward) -> Result<()> {
         let port = u32::from(f.remote_port);
-        self.targets.lock().unwrap().insert(port, (f.target_host.clone(), f.target_port));
+        self.targets.lock().unwrap().insert(port, Target { host: f.target_host.clone(), port: f.target_port, alive: tokio::sync::watch::channel(()).0 });
         let result = match tokio::time::timeout(OPEN_TIMEOUT, self.handle.tcpip_forward("127.0.0.1", port)).await {
             Ok(r) => r.map(|_| ()).map_err(Into::into),
             Err(_) => Err(anyhow::anyhow!("云主机 {} 秒无响应", OPEN_TIMEOUT.as_secs())),
@@ -312,7 +312,14 @@ pub struct Client {
 }
 
 /// 云端端口 → 本机目标 host:port
-type Targets = Arc<Mutex<HashMap<u32, (String, u16)>>>;
+/// alive 随登记一起丢掉（撤销转发、换目标）时，这条转发上已建立的通道也跟着断开：
+/// 借用终端/对话的连接时撤销转发不会断开底层连接，不掐掉的话已有的 MCP 长连接还能继续用
+struct Target {
+    host: String,
+    port: u16,
+    alive: tokio::sync::watch::Sender<()>,
+}
+type Targets = Arc<Mutex<HashMap<u32, Target>>>;
 
 /// 经反向转发接进本机的连接：本机一侧的源端口 → 主机 id。
 /// 内置服务据此认出请求来自哪台主机（源端口由本机分配，云端伪造不了）
@@ -346,8 +353,8 @@ impl client::Handler for Client {
         reply: ChannelOpenHandle,
         _session: &mut client::Session,
     ) -> Result<()> {
-        let target = self.targets.lock().unwrap().get(&connected_port).cloned();
-        let Some((host, port)) = target else {
+        let target = self.targets.lock().unwrap().get(&connected_port).map(|t| (t.host.clone(), t.port, t.alive.subscribe()));
+        let Some((host, port, mut alive)) = target else {
             return Ok(()); // 丢弃 reply 即拒绝
         };
         reply.accept().await;
@@ -361,7 +368,11 @@ impl client::Handler for Client {
                         PEERS.lock().unwrap().insert(p, host_id);
                     }
                     let mut stream = channel.into_stream();
-                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+                    // 不发值，changed() 只在登记被删、Sender 丢掉时返回；丢掉 stream 会关闭 SSH 通道
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp) => {}
+                        _ = alive.changed() => {}
+                    }
                     if let Some(p) = local {
                         PEERS.lock().unwrap().remove(&p);
                     }

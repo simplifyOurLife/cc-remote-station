@@ -64,13 +64,27 @@ impl PathMask {
         out
     }
 
-    /// 云端传来的参数：[别名] → 真实路径（所有字符串，包括命令和写入的内容，和 hide 对称）
+    /// 云端传来的参数：[别名] → 真实路径。所有字符串都换（命令、写入的内容），和 hide 对称：
+    /// 读出来的文件内容里路径也换成了别名，写回去要换回来才和原文一致。
+    /// 后面紧跟 : ( [ 的是 Markdown 链接（[notes]: url、[notes](url)、[notes][1]），不当路径
     pub fn reveal(&self, v: &mut Value) {
         super::strings_mut(v, &mut |s| {
             for (alias, real, _, back) in &self.pairs {
-                if s.contains(alias.as_str()) {
-                    *s = back.replace_all(s, |c: &Captures| format!("{}{real}", &c[1])).into_owned();
+                if !s.contains(alias.as_str()) {
+                    continue;
                 }
+                let (mut out, mut last) = (String::new(), 0);
+                for c in back.captures_iter(s.as_str()) {
+                    let end = c.get(0).map_or(0, |m| m.end());
+                    if s[end..].starts_with([':', '(', '[']) {
+                        continue;
+                    }
+                    out += &s[last..c.get(1).map_or(0, |m| m.end())];
+                    out += real;
+                    last = end;
+                }
+                out += &s[last..];
+                *s = out;
             }
         });
     }
@@ -105,11 +119,11 @@ mod tests {
         assert_eq!(hide(r"C:\Users\me\notes\a.md 和 C:\Users\me\.ssh"), r"[notes]\a.md 和 [home]\.ssh");
         assert_eq!(hide(r"D:\work\cc-workstation；D:\github\cc-workstation"), "[cc-workstation-2]；[cc-workstation]");
         assert_eq!(n, 8);
-        let mut args = json!({ "path": r"[cc-workstation]\src", "command": "type [home]\\a.txt", "content": "go(routes[home]);", "cwd": "[notes]" });
+        let mut args = json!({ "path": r"[cc-workstation]\src", "command": "type [home]\\a.txt", "content": r"go(routes[home]); [notes]: https://x [notes](u) 见 [notes]\a.md", "cwd": "[notes]" });
         m.reveal(&mut args);
         assert_eq!(
             args,
-            json!({ "path": r"D:\github\cc-workstation\src", "command": r"type C:\Users\me\a.txt", "content": "go(routes[home]);", "cwd": r"C:\Users\me\notes" })
+            json!({ "path": r"D:\github\cc-workstation\src", "command": r"type C:\Users\me\a.txt", "content": r"go(routes[home]); [notes]: https://x [notes](u) 见 C:\Users\me\notes\a.md", "cwd": r"C:\Users\me\notes" })
         );
     }
 }
