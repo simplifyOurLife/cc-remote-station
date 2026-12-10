@@ -376,9 +376,10 @@ function ToolboxForm({
                 名称
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="如 playwright（英文标识）" autoFocus spellCheck={false} />
               </label>
-              <label>
+              {/* 不能用 label 包：label 会把整块区域的悬停、按下和点击都转给第一个按钮 */}
+              <div className="he-field">
                 类型
-                <div className="he-seg">
+                <div className="he-seg" role="radiogroup" aria-label="类型">
                   {(
                     [
                       ["stdio", "本机命令"],
@@ -388,6 +389,8 @@ function ToolboxForm({
                     <button
                       type="button"
                       key={k}
+                      role="radio"
+                      aria-checked={kind === k}
                       className={kind === k ? "on" : ""}
                       onClick={() => {
                         setKind(k);
@@ -398,7 +401,7 @@ function ToolboxForm({
                     </button>
                   ))}
                 </div>
-              </label>
+              </div>
               {kind === "stdio" ? (
                 <>
                   <label className="span2">

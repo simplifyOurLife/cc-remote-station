@@ -91,16 +91,16 @@ export function useUpdater(): Updater {
 
 const mb = (n: number) => (n / 1048576).toFixed(1);
 
-type NoteLine = { kind: "item" | "head" | "text"; text: string };
+type NoteLine = { kind: "item" | "head" | "text"; text: string; n?: number };
 
-/** 发版说明（标签说明）拆成行：首行是版本号去掉；「- 」开头是条目，「#」开头是小标题，其余是普通段落 */
+/** 发版说明（标签说明）拆成行：首行是版本号去掉；「- 」开头是条目，「#」开头或紧跟条目的短行（不带句末标点）是分组标题，其余是普通段落 */
 function parseNotes(notes: string, version: string): NoteLine[] {
   const lines = notes
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
   if (lines[0]?.replace(/^#+\s*/, "") === `v${version}`) lines.shift();
-  return lines.map((l) => {
+  const out: NoteLine[] = lines.map((l) => {
     const text = (s: string) => s.replace(/\*\*(.+?)\*\*/g, "$1");
     const item = /^[-*•]\s+(.*)$/.exec(l);
     if (item) return { kind: "item", text: text(item[1]) };
@@ -108,6 +108,30 @@ function parseNotes(notes: string, version: string): NoteLine[] {
     if (head) return { kind: "head", text: text(head[1]) };
     return { kind: "text", text: text(l) };
   });
+  out.forEach((l, i) => {
+    if (l.kind === "text" && out[i + 1]?.kind === "item" && l.text.length <= 20 && !/[。.！!？?：:；;，,]$/.test(l.text)) l.kind = "head";
+  });
+  // n：条目是组内序号（每组从 1 起），分组标题是本组条目数
+  let head: NoteLine | undefined;
+  let no = 0;
+  for (const l of out) {
+    if (l.kind === "head") {
+      head = l;
+      l.n = no = 0;
+    } else if (l.kind === "item") {
+      l.n = ++no;
+      if (head) head.n = no;
+    }
+  }
+  return out;
+}
+
+/** 发布日期离今天几天：今天发布 / 昨天发布 / N 天前发布 */
+function releasedAgo(date: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(date);
+  if (!m) return "";
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(+m[1], +m[2] - 1, +m[3]).getTime()) / 86400000);
+  return days <= 0 ? "今天发布" : days === 1 ? "昨天发布" : `${days} 天前发布`;
 }
 
 /** 行内 `代码` 单独上色 */
@@ -136,7 +160,7 @@ export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; op
   const pct = progress?.total ? Math.min(100, (progress.downloaded / progress.total) * 100) : null;
   const notes = parseNotes(info.notes, info.version);
   const items = notes.filter((n) => n.kind === "item").length;
-  let no = 0;
+  const ago = info.date ? releasedAgo(info.date) : "";
 
   return (
     <div className="terminal-overlay modal-overlay" onKeyDown={(e) => e.key === "Escape" && !installing && onClose()}>
@@ -156,6 +180,7 @@ export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; op
           <span className="upd-to" data-text={`v${info.version}`}>
             v{info.version}
           </span>
+          {ago && <span className="upd-ago">{ago}</span>}
         </h3>
         <div className="upd-label">
           <span>// 更新内容</span>
@@ -167,11 +192,16 @@ export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; op
           {notes.map((n, i) =>
             n.kind === "item" ? (
               <li key={i} className="upd-item" style={{ "--i": i } as React.CSSProperties}>
-                <span className="upd-idx">{String(++no).padStart(2, "0")}</span>
+                <span className="upd-idx">{String(n.n).padStart(2, "0")}</span>
                 <span>{inline(n.text)}</span>
               </li>
+            ) : n.kind === "head" ? (
+              <li key={i} className="upd-sub" style={{ "--i": i } as React.CSSProperties}>
+                {inline(n.text)}
+                {n.n ? <span className="upd-sub-n">· {n.n}</span> : null}
+              </li>
             ) : (
-              <li key={i} className={n.kind === "head" ? "upd-sub" : "upd-text"} style={{ "--i": i } as React.CSSProperties}>
+              <li key={i} className="upd-text" style={{ "--i": i } as React.CSSProperties}>
                 {inline(n.text)}
               </li>
             ),
@@ -197,8 +227,7 @@ export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; op
           <p className="upd-warn">
             <span className="upd-warn-tag">!</span>
             <span>
-              安装时应用会重启
-              {openTabs > 0 ? `，工作区里打开的 ${openTabs} 个标签会断开（接在 tmux 里的终端会话留在云端，重启后可以接回）` : ""}。
+              安装时应用会重启{openTabs > 0 ? `，${openTabs} 个标签会断开（tmux 会话可接回）` : ""}。
             </span>
           </p>
         )}

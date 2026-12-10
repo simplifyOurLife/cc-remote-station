@@ -16,7 +16,7 @@ impl PathMask {
         Self::with_home(roots, home)
     }
 
-    fn with_home(roots: &[PathBuf], home: Option<PathBuf>) -> Self {
+    pub(super) fn with_home(roots: &[PathBuf], home: Option<PathBuf>) -> Self {
         let mut named: Vec<(String, PathBuf)> = Vec::new();
         if let Some(h) = home {
             named.push(("home".into(), h));
@@ -64,8 +64,8 @@ impl PathMask {
         out
     }
 
-    /// 云端传来的参数：[别名] → 真实路径。所有字符串都换（命令、写入的内容），和 hide 对称：
-    /// 读出来的文件内容里路径也换成了别名，写回去要换回来才和原文一致。
+    /// 云端传来的参数：[别名] → 真实路径。所有字符串都换，和 hide 对称；
+    /// 写文件、剪贴板的正文和 edit_file 两段用不用还原后的，由 tools.rs 按字段决定（默认原样）。
     /// 后面紧跟 : ( [ 的是 Markdown 链接（[notes]: url、[notes](url)、[notes][1]），不当路径
     pub fn reveal(&self, v: &mut Value) {
         super::strings_mut(v, &mut |s| {

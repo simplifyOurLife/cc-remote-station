@@ -72,6 +72,18 @@
   font-family: var(--font-mono);
   font-weight: 700;
 }
+/* 右侧「N 天前发布」：青色描边小牌，填上标题行右边的空 */
+.upd-ago {
+  align-self: center;
+  margin-left: auto;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  color: var(--cyan);
+  border: 1px solid rgb(45 226 255 / 0.4);
+  box-shadow: inset 0 0 8px rgb(45 226 255 / 0.08);
+}
 .upd-from {
   font-size: 15px;
   color: var(--dim);
@@ -188,15 +200,24 @@
   background: rgb(45 226 255 / 0.08);
 }
 .upd-sub {
-  margin: 10px 0 2px;
+  margin: 12px 0 2px;
+  padding: 0 10px;
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
   color: var(--amber);
 }
+.upd-sub:first-child {
+  margin-top: 0;
+}
 .upd-sub::before {
   content: "# ";
+  color: var(--dim);
+}
+.upd-sub-n {
+  margin-left: 6px;
+  font-weight: 400;
   color: var(--dim);
 }
 .upd-text {
@@ -527,9 +548,15 @@
   grid-template-columns: 1fr 1fr;
   gap: 8px 14px;
 }
-.host-edit .he-grid label {
+.host-edit .he-grid label,
+.host-edit .he-grid .he-field {
   margin: 0;
   font-size: 12px;
+}
+/* 和 label 一样的字段块，但不转发悬停和点击（放按钮组用） */
+.he-field {
+  display: block;
+  color: var(--dim);
 }
 .he-grid .span2 {
   grid-column: 1 / -1;
@@ -555,12 +582,19 @@
 .he-seg button + button {
   margin-left: -1px;
 }
+/* 边框和相邻按钮叠在一起：亮着的那个盖在上面，四条边都看得见 */
 .he-seg button.on {
   color: #fff;
   border-color: var(--magenta);
   background: rgb(255 61 154 / 0.14);
   text-shadow: 0 0 6px rgb(255 61 154 / 0.7);
   position: relative;
+  z-index: 1;
+}
+.he-seg button:hover:not(:disabled),
+.he-seg button:active:not(:disabled) {
+  position: relative;
+  z-index: 2;
 }
 .he-note {
   align-self: end;

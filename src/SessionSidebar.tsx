@@ -48,6 +48,7 @@ export function SessionSidebar(p: {
     p.onRename(renaming.id, renaming.value);
   };
   const title = (s: ChatSession) => p.titles[s.sessionId] ?? s.title;
+  const total = p.grouped.reduce((n, [, list]) => n + list.length, 0);
   const startRename = (s: ChatSession) => setRenaming({ id: s.sessionId, value: title(s) });
   /** 行内按钮：不触发整行的打开 */
   const act = (fn: () => void) => (e: React.MouseEvent) => {
@@ -58,9 +59,17 @@ export function SessionSidebar(p: {
   return (
     <aside className="chat-sessions">
       <div className="chat-sessions-head">
-        <span>历史会话</span>
-        <button className="icon" title="收起会话列表，给对话让出空间（工具栏的 ☰ 可再展开）" onClick={p.onClose}>
-          «
+        <div className="cs-title">
+          <b>历史会话</b>
+          <small>SESSION LOG</small>
+        </div>
+        {p.sessions && (
+          <span className="cs-count" title={p.allDirs ? "全部目录的会话数" : "这个目录的会话数"}>
+            {String(total).padStart(2, "0")}
+          </span>
+        )}
+        <button className="fold-btn" title="收起会话列表，给对话让出空间（工具栏的 ☰ 可再展开）" aria-label="收起会话列表" onClick={p.onClose}>
+          <span className="fold-chip">«</span>
         </button>
       </div>
       <div className="chat-new">
@@ -103,7 +112,8 @@ export function SessionSidebar(p: {
           <div key={c}>
             {p.allDirs && (
               <div className="group-head" title={c}>
-                {basename(c)}
+                <span>{basename(c)}</span>
+                <i>{list.length}</i>
               </div>
             )}
             {list.map((s) => (
@@ -149,7 +159,7 @@ export function SessionSidebar(p: {
                   </div>
                 )}
                 <div className="row chat-session-meta">
-                  <span className="muted small-text grow" title={tzLabel(p.tz)}>
+                  <span className="chat-session-time grow" title={tzLabel(p.tz)}>
                     {hostDateTime(s.mtime, p.tz)}
                   </span>
                   <span className="chat-session-actions">

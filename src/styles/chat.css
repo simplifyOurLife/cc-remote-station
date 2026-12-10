@@ -25,24 +25,79 @@
   gap: 8px;
   padding: 10px;
   border-right: 1px solid var(--wire);
-  background: var(--deck);
+  background:
+    radial-gradient(120% 60% at 0 0, rgb(255 61 154 / 0.07), transparent 60%),
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.012) 0 1px, transparent 1px 3px),
+    var(--deck);
 }
 .chat-new {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
+/* 侧栏标题：洋红竖条 + 中文主标题（错位重影）+ 等宽英文副标，底下一条渐隐霓虹线 */
 .chat-sessions-head {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
-  font-size: 11.5px;
-  letter-spacing: 0.06em;
+  gap: 8px;
+  padding: 2px 0 9px 10px;
+}
+.chat-sessions-head::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 12px;
+  width: 3px;
+  background: var(--magenta);
+  box-shadow: 0 0 8px var(--magenta);
+}
+.chat-sessions-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--magenta), rgb(45 226 255 / 0.6) 45%, transparent);
+  box-shadow: 0 0 6px rgb(255 61 154 / 0.5);
+}
+.cs-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.cs-title b {
+  position: relative;
+  font: 600 14px var(--font-ui);
+  letter-spacing: 0.18em;
+  color: var(--ink);
+  text-shadow:
+    1px 0 rgb(255 61 154 / 0.75),
+    -1px 0 rgb(45 226 255 / 0.65),
+    0 0 10px rgb(255 61 154 / 0.35);
+}
+.cs-title small {
+  font: 9.5px var(--font-mono);
+  letter-spacing: 0.32em;
+  color: var(--dim);
+}
+.cs-title small::before {
+  content: "// ";
   color: var(--magenta);
 }
-.chat-sessions-head button.icon {
-  font-size: 14px;
+/* 会话数：切角小牌 */
+.cs-count {
+  padding: 1px 7px;
+  font: 600 11px/16px var(--font-mono);
+  color: var(--cyan);
+  background: rgb(45 226 255 / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.45);
+  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+  clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 0 100%);
 }
 /* 会话列表收起时，工具栏的 ☰ 亮青色，提示可以点开 */
 .sessions-toggle.off {
@@ -52,18 +107,110 @@
 .chat-session-list {
   flex: 1;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
 }
+.chat-session-list > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+/* 会话卡：右上切角、细线框；悬停青色描边 + 一道扫描光，选中洋红渐变 + 发光竖条 */
 .chat-session {
-  padding: 7px 9px;
+  position: relative;
+  padding: 7px 9px 6px 11px;
   cursor: pointer;
-  border-left: 2px solid transparent;
+  border-left: 2px solid var(--wire-hi);
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.025), transparent 70%);
+  box-shadow: inset 0 0 0 1px rgb(46 40 82 / 0.7);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
+  transition:
+    background 0.15s,
+    box-shadow 0.15s,
+    border-color 0.15s;
+}
+.chat-session::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgb(45 226 255 / 0.13) 50%, transparent 70%);
+  transform: translateX(-100%);
+  pointer-events: none;
 }
 .chat-session:hover {
-  background: var(--deck-2);
+  border-left-color: var(--cyan);
+  background: linear-gradient(90deg, rgb(45 226 255 / 0.09), rgb(45 226 255 / 0.02) 70%);
+  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.35);
+}
+.chat-session:hover::after {
+  animation: session-scan 0.6s ease-out;
+}
+@keyframes session-scan {
+  to {
+    transform: translateX(100%);
+  }
 }
 .chat-session.active {
-  background: var(--deck-2);
-  border-left-color: var(--magenta);
+  border-left: 3px solid var(--magenta);
+  background:
+    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.16) 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, rgb(255 61 154 / 0.2), rgb(255 61 154 / 0.05) 65%, transparent);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 61 154 / 0.5),
+    inset 6px 0 12px -6px var(--magenta);
+}
+.chat-session.active .chat-session-title {
+  color: #fff;
+  text-shadow: 0 0 8px rgb(255 61 154 / 0.55);
+}
+.chat-session-time {
+  font: 10.5px var(--font-mono);
+  letter-spacing: 0.03em;
+  color: var(--dim);
+}
+.chat-session-time::before {
+  content: "▸ ";
+  color: var(--wire-hi);
+}
+.chat-session:hover .chat-session-time::before {
+  color: var(--cyan);
+}
+.chat-session.active .chat-session-time::before {
+  color: var(--magenta);
+}
+/* 全部目录时的分组标题：等宽青色目录名 + 会话数 + 延伸的虚线 */
+.chat-session-list .group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 1px;
+  font: 600 11px var(--font-mono);
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+  text-shadow: 0 0 6px rgb(45 226 255 / 0.45);
+}
+.chat-session-list .group-head span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-session-list .group-head span::before {
+  content: "◢ ";
+  color: var(--magenta);
+}
+.chat-session-list .group-head i {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--dim);
+  text-shadow: none;
+}
+.chat-session-list .group-head::after {
+  content: "";
+  flex: 1;
+  min-width: 12px;
+  border-top: 1px dashed rgb(45 226 255 / 0.3);
 }
 /* 删除：先闪红、往左滑出，再把高度收起 */
 .chat-session.removing {
@@ -234,6 +381,26 @@ button.mcp-badge.warn:hover:not(:disabled) {
   font-size: 13px;
   font-weight: 400;
   margin-left: 6px;
+}
+/* 打开面板重新取数据期间：标题旁「更新中…」呼吸闪，上次的数据变淡照常显示 */
+.native-stale {
+  margin-left: 10px;
+  padding: 1px 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--cyan);
+  border: 1px solid rgb(45 226 255 / 0.4);
+  animation: native-stale-pulse 1.2s ease-in-out infinite;
+}
+@keyframes native-stale-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+.native-stale-body {
+  opacity: 0.45;
+  pointer-events: none;
+  transition: opacity 0.2s;
 }
 .native-actions {
   display: flex;

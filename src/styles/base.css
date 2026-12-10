@@ -57,19 +57,68 @@ body,
   background: rgb(255 61 154 / 0.35);
 }
 
-/* 细滚动条 */
+/* 霓虹细滚动条：中间一根圆头暗色导轨，滑块是洋红到青色的胶囊（平时 4px，悬停 5px，靠透明边框留白）；
+   平时半透明，鼠标移进滚动区域变全彩，悬停或按住滑块变宽变亮 */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
-::-webkit-scrollbar-thumb {
-  background: var(--wire);
-}
-::-webkit-scrollbar-thumb:hover {
-  background: var(--wire-hi);
-}
 ::-webkit-scrollbar-track {
-  background: transparent;
+  border: solid transparent;
+  border-width: 0 3px;
+  border-radius: 8px;
+  background: var(--wire) padding-box;
+}
+::-webkit-scrollbar-track:horizontal {
+  border-width: 3px 0;
+}
+::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgb(255 61 154 / 0.45), rgb(45 226 255 / 0.45)) padding-box;
+}
+::-webkit-scrollbar-thumb:horizontal {
+  background: linear-gradient(90deg, rgb(255 61 154 / 0.45), rgb(45 226 255 / 0.45)) padding-box;
+}
+:hover::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--magenta), var(--cyan)) padding-box;
+}
+:hover::-webkit-scrollbar-thumb:horizontal {
+  background: linear-gradient(90deg, var(--magenta), var(--cyan)) padding-box;
+}
+::-webkit-scrollbar-thumb:hover,
+::-webkit-scrollbar-thumb:active {
+  border-width: 1.5px;
+  background: linear-gradient(180deg, #ff5aab, #6aeaff) padding-box;
+  box-shadow: inset 0 0 4px rgb(255 255 255 / 0.5);
+}
+::-webkit-scrollbar-thumb:horizontal:hover,
+::-webkit-scrollbar-thumb:horizontal:active {
+  background: linear-gradient(90deg, #ff5aab, #6aeaff) padding-box;
+}
+/* 终端（xterm 6 自绘的滚动条，不走上面的规则，宽度由 xterm 定）：滑块本体透明，居中画一根同样的胶囊 */
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  background: transparent !important;
+}
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 50%;
+  width: 4px;
+  transform: translateX(-50%);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgb(255 61 154 / 0.45), rgb(45 226 255 / 0.45));
+}
+.xterm:hover .xterm-scrollable-element > .scrollbar.vertical > .slider::before {
+  background: linear-gradient(180deg, var(--magenta), var(--cyan));
+}
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover::before,
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active::before {
+  width: 5px;
+  background: linear-gradient(180deg, #ff5aab, #6aeaff);
+  box-shadow: inset 0 0 4px rgb(255 255 255 / 0.5);
 }
 /* 横竖滚动条交汇的角：不设会露出浅色小方块 */
 ::-webkit-scrollbar-corner {
@@ -383,6 +432,41 @@ button.icon.del:hover:not(:disabled) {
   color: var(--red);
   background: rgb(255 84 112 / 0.12);
   box-shadow: inset 0 0 0 1px rgb(255 84 112 / 0.5);
+}
+/* 收起/展开侧栏（导航栏、历史会话栏共用）：按钮本身透明，里面一个切角小方块写「«」「»」；
+ * 悬停方块亮青色，按下只让方块下沉，不缩放、不闪框 */
+.fold-chip {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 16px;
+  font: 600 12px/1 var(--font-mono);
+  color: var(--dim);
+  box-shadow: inset 0 0 0 1px var(--wire);
+  clip-path: polygon(5px 0, 100% 0, 100% 100%, 0 100%, 0 5px);
+  transition: color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+button.fold-btn {
+  display: grid;
+  place-items: center;
+  min-height: 24px;
+  padding: 0 1px;
+  background: none;
+  border: none;
+}
+button:hover:not(:disabled) > .fold-chip {
+  color: var(--cyan);
+  background: rgb(45 226 255 / 0.08);
+  box-shadow: inset 0 0 0 1px var(--cyan);
+  text-shadow: 0 0 6px rgb(45 226 255 / 0.7);
+}
+button.fold-btn:active:not(:disabled),
+button.rail-toggle:active:not(:disabled) {
+  transform: none;
+  box-shadow: none;
+}
+button:active:not(:disabled) > .fold-chip {
+  transform: translateY(1px);
 }
 /* 带文字的操作按钮（对话顶栏的搜索/导出/分叉、标签栏的分屏/快捷命令）：图标 + 文字，等宽字；
  * 悬停青色描边，打开中的常亮。窗格/窗口窄时只留图标（见各处的容器查询/媒体查询） */

@@ -671,17 +671,26 @@ function usageLimits(u: Record<string, any>): Record<string, RateLimit> {
   return out;
 }
 
+/**
+ * 面板数据收到回执：面板正在等某次刷新（stale 是那次的请求 id）而来的是别的请求的回执时，
+ * 成功的只换数据、仍标着在等；失败的不覆盖。等的那次到了才整体替换
+ */
+function settle(old: Record<string, any> | null, id: string, ok: boolean, data: Record<string, any>) {
+  if (!old?.stale || old.stale === id) return data;
+  return ok ? { ...data, stale: old.stale } : old;
+}
+
 /** 原生命令请求的回执；不是这几类返回 null */
 function nativeResponse(s: ChatState, id: string, resp: any): ChatState | null {
   const ok = resp?.subtype !== "error";
   const data = ok ? (resp?.response ?? {}) : { error: String(resp?.error ?? "请求失败") };
   if (id.startsWith(USAGE_PREFIX)) {
-    return { ...s, native: { ...s.native, usage: data }, rateLimits: ok ? { ...s.rateLimits, ...usageLimits(data) } : s.rateLimits };
+    return { ...s, native: { ...s.native, usage: settle(s.native.usage, id, ok, data) }, rateLimits: ok ? { ...s.rateLimits, ...usageLimits(data) } : s.rateLimits };
   }
   if (id.startsWith(CONTEXT_PREFIX)) {
     // 顺便补上窗口大小；新会话还没回复时，用它的估算代替预估值
     const usage = ok ? { ...s.usage, contextWindow: data.maxTokens ?? s.usage.contextWindow, contextUsed: s.usage.contextUsed ?? data.totalTokens ?? null } : s.usage;
-    return { ...s, native: { ...s.native, context: data }, usage };
+    return { ...s, native: { ...s.native, context: settle(s.native.context, id, ok, data) }, usage };
   }
   if (id.startsWith(SETTINGS_PREFIX)) {
     if (!ok) return s;

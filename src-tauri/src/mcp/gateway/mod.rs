@@ -93,6 +93,28 @@ impl Filters {
         }
     }
 
+    /// 见 Gateway::reveal_like
+    fn reveal_like(&self, new: &str, old: &str) -> String {
+        static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[^\[\]\r\n]{1,64}\]").unwrap());
+        static SLOT: LazyLock<Regex> = LazyLock::new(|| Regex::new("\u{E000}(\\d+)\u{E001}").unwrap());
+        if new.contains(['\u{E000}', '\u{E001}']) {
+            return new.to_string();
+        }
+        let mut kept: Vec<String> = Vec::new();
+        let masked = TOKEN.replace_all(new, |c: &Captures| {
+            if old.contains(&c[0]) {
+                c[0].to_string()
+            } else {
+                kept.push(c[0].to_string());
+                format!("\u{E000}{}\u{E001}", kept.len() - 1)
+            }
+        });
+        let mut v = Value::String(masked.into_owned());
+        self.inbound(&mut v);
+        let s = v.as_str().unwrap_or_default();
+        SLOT.replace_all(s, |c: &Captures| kept[c[1].parse::<usize>().unwrap()].clone()).into_owned()
+    }
+
     /// 时间只换命令输出：文件内容换了，读出来再改时就对不上原文
     fn outbound(&self, tool: &str, text: &str, stats: &mut Stats) -> String {
         let mut text = match &self.paths {
@@ -131,6 +153,20 @@ fn hide_locale(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn reveal_like() {
+        let f = super::Filters {
+            paths: Some(super::paths::PathMask::with_home(&[std::path::PathBuf::from(r"D:\work\proj")], None)),
+            identity: None,
+            time: None,
+            english: false,
+        };
+        // old_string 里出现过的记号还原，没出现过的原样留着
+        assert_eq!(f.reveal_like(r"[proj]\b [proj-x]", r"[proj]\a"), r"D:\work\proj\b [proj-x]");
+        assert_eq!(f.reveal_like(r"see [proj]\b", "plain"), r"see [proj]\b");
+    }
+
     #[test]
     fn os_name() {
         let s = "Host Name:  PC\r\nOS Name:                   Microsoft Windows 11 家庭版 中文版\r\nOsName : Microsoft Windows 10 Pro\nCaption: 中文版\nSystem Locale:  zh-cn;Chinese (China)\r\nInput Locale:   zh-cn;Chinese (China)\r\n";
@@ -148,18 +184,29 @@ pub struct Gateway<'a> {
     cfg: Privacy,
     filters: Filters,
     pub stats: Stats,
+    /// 还原前的参数：写文件、剪贴板的正文按它原样写，edit_file 按它匹配（见 tools.rs）
+    pub raw: Value,
 }
 
 impl<'a> Gateway<'a> {
     pub fn new(st: &'a McpState, host: Option<&'a Host>) -> Self {
         let cfg = st.guard.settings.read().unwrap().privacy.clone();
         let filters = Filters::new(&cfg, &st.guard.roots(), host.map(|h| h.id.as_str()));
-        Self { st, host, cfg, filters, stats: Stats::default() }
+        Self { st, host, cfg, filters, stats: Stats::default(), raw: Value::Null }
     }
 
     /// 云端传来的参数：[目录名]、[@user] → 真实值（所有字符串，和 outbound 对称）
-    pub fn inbound(&self, args: &mut Value) {
+    /// 所有字符串都换；正文字段该不该用还原后的由工具决定，还原前的参数留在 raw
+    pub fn inbound(&mut self, args: &mut Value) {
+        self.raw = args.clone();
         self.filters.inbound(args);
+    }
+
+    /// edit_file 改用还原后的 old_string 匹配时（读出来的文件里路径、身份被换成了记号），new_string 怎么还原：
+    /// 只还原 old_string 里也出现过的记号（照着读到的内容改的），别的 [..] 原样保留（可能是刻意写的字面记号）。
+    /// 做法：没出现过的先换成占位符，整段按常规规则还原，再换回来
+    pub fn reveal_like(&self, new: &str, old: &str) -> String {
+        self.filters.reveal_like(new, old)
     }
 
     /// 发给云端的文字

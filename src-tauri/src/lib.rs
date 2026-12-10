@@ -32,8 +32,10 @@ pub struct AppState {
     ui_prefs_path: PathBuf,
     /// 历史会话缓存的默认目录（设置里没指定时用）
     cache_default: PathBuf,
-    /// 内置 MCP 服务在本机监听的端口
+    /// 内置 MCP 服务在本机监听的端口（本机程序用）
     mcp_port: u16,
+    /// 内置 MCP 服务只收 SSH 反向转发连接的端口：工具箱映射都接到这里
+    mcp_forward_port: u16,
     /// MCP 的白名单/审计/备份，界面用它查看记录和恢复备份
     guard: Arc<mcp::Guard>,
     /// MCP 工具箱：管理本机 stdio 子进程、测试连接
@@ -152,6 +154,12 @@ fn host_tools(host: &Host) -> Vec<HostTool> {
     host.tools.clone().unwrap_or_else(|| vec![HostTool { name: BUILTIN_NAME.into(), remote_port: None }])
 }
 
+/// 这台主机现在能不能用这个工具（内置服务按 BUILTIN_NAME 算）。经网关的映射都接到同一个本机端口，
+/// 光靠映射挡不住：每个请求按发起主机的当前配置再查一次，取消共享后已开着的连接也立即生效
+pub(crate) fn host_uses(host: &Host, name: &str) -> bool {
+    host.mcp && host_tools(host).iter().any(|t| t.name == name)
+}
+
 /// 主机上某个工具实际转发用的云端端口：主机里改过的优先，否则用工具箱里的默认映射端口；工具已不在工具箱里时为 None
 fn host_tool_port(s: &Settings, t: &HostTool) -> Option<u16> {
     let port = if t.name == BUILTIN_NAME {
@@ -173,6 +181,14 @@ fn check_host_tools(s: &Settings, host: &Host) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// 全局端口、工具箱默认端口改了：按候选设置重查每台开了工具箱的主机（主机里单独改过端口的和新默认值可能撞上），落盘前就拦下
+fn check_all_hosts(state: &AppState, next: &Settings) -> anyhow::Result<()> {
+    for h in state.hosts.list()?.iter().filter(|h| h.mcp) {
+        check_host_tools(next, h).map_err(|e| anyhow!("主机「{}」：{e:#}", h.name))?;
+    }
+    Ok(())
+}
 /// 主机用的工具各自的端口映射：内置工具和本机命令接到内置服务，HTTP 条目接到它自己的 host:port。
 /// 未开启工具箱的主机、已停用或已删除的条目不建转发
 fn host_forwards(state: &AppState, host: &Host) -> Vec<Forward> {
@@ -184,7 +200,7 @@ fn host_forwards(state: &AppState, host: &Host) -> Vec<Forward> {
         name: name.to_string(),
         remote_port,
         target_host: "127.0.0.1".into(),
-        target_port: state.mcp_port,
+        target_port: state.mcp_forward_port,
     };
     let mut list = Vec::new();
     for t in host_tools(host) {
@@ -198,11 +214,13 @@ fn host_forwards(state: &AppState, host: &Host) -> Vec<Forward> {
         match &item.source {
             _ if mcp::via_gateway(item) => list.push(local(&t.name, port)),
             Source::Stdio { .. } => {}
-            Source::Http { url, .. } => {
-                if let Ok((target_host, target_port)) = mcp::http_target(url) {
-                    list.push(Forward { name: t.name, remote_port: port, target_host, target_port });
+            // 指向内置服务自己的不建：保存时已拦，这里防手改的配置
+            Source::Http { url, .. } => match mcp::http_target(url) {
+                Ok((target_host, target_port)) if !mcp::is_self(&target_host, target_port) => {
+                    list.push(Forward { name: t.name, remote_port: port, target_host, target_port })
                 }
-            }
+                _ => {}
+            },
         }
     }
     list
@@ -226,10 +244,14 @@ fn hosts_list(state: State<AppState>) -> CmdResult<Vec<Host>> {
 /// 端口映射按新设置重建
 #[tauri::command]
 async fn host_save(state: State<'_, AppState>, host: Host, secret: Option<String>) -> CmdResult<Host> {
-    if host.mcp {
-        check_host_tools(&state.settings.read().unwrap(), &host)?;
-    }
-    let host = state.hosts.upsert(host)?;
+    // 校验和写入都在设置读锁里：全局端口、工具箱的保存（持写锁校验全部主机）只能整个排在前面或后面，不会各按旧配置通过
+    let host = {
+        let s = state.settings.read().unwrap();
+        if host.mcp {
+            check_host_tools(&s, &host)?;
+        }
+        state.hosts.upsert(host)?
+    };
     state.forwarders.restart(&host).await;
     state.conns.lock().await.remove(&host.id);
     match secret.as_deref() {
@@ -428,6 +450,10 @@ fn settings_save(state: State<AppState>, patch: SettingsPatch) -> CmdResult<Sett
         next.privacy = privacy;
     }
     next.check_cloud_names()?;
+    // 只在改了内置端口时重查主机：只改隐私开关等不该被已有的端口问题挡住
+    if next.remote_port != s.remote_port {
+        check_all_hosts(&state, &next)?;
+    }
     next.save(&state.settings_path)?;
     // 内置工具的云端端口变了，端口映射要重建
     if next.remote_port != s.remote_port {
@@ -481,6 +507,7 @@ fn toolbox_save(state: State<AppState>, items: Vec<ToolboxItem>) -> CmdResult<Ve
         let mut next = s.clone();
         next.toolbox = items.into_iter().map(|i| ToolboxItem { alias: i.alias.trim().to_string(), ..i }).collect();
         next.check_cloud_names()?;
+        check_all_hosts(&state, &next)?;
         next.save(&state.settings_path)?;
         // 条目的端口、地址或启停变了，端口映射按新配置重建
         if next.toolbox != s.toolbox {
@@ -1222,13 +1249,17 @@ pub fn run() {
             setup_tray(app)?;
             let dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&dir)?;
+            // 本机标识放本机专用目录（Windows 是 Local，不随漫游配置、目录重定向跑到别的电脑）
+            let local = app.path().app_local_data_dir()?;
+            std::fs::create_dir_all(&local)?;
+            forward::init_device(&local);
             let settings_path = dir.join("settings.json");
             let settings = Arc::new(RwLock::new(Settings::load_or_init(&settings_path)?));
             let data_dir = app.path().app_data_dir()?;
             let guard = Arc::new(mcp::Guard::new(settings.clone(), &data_dir));
             let toolbox = Arc::new(mcp::Toolbox::new(settings.clone()));
             let approvals = Arc::new(mcp::Approvals::default());
-            let mcp_port = tauri::async_runtime::block_on(mcp::serve(
+            let (mcp_port, mcp_forward_port) = tauri::async_runtime::block_on(mcp::serve(
                 app.handle().clone(),
                 guard.clone(),
                 toolbox.clone(),
@@ -1245,6 +1276,7 @@ pub fn run() {
                 ui_prefs_path: dir.join("ui.json"),
                 cache_default: app.path().app_local_data_dir()?.join("chat-cache"),
                 mcp_port,
+                mcp_forward_port,
                 guard,
                 toolbox,
                 conns: Default::default(),

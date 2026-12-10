@@ -22,7 +22,7 @@ const isoSec = (s: string | null | undefined) => {
   return isNaN(t) ? null : t / 1000;
 };
 
-/** onRefresh 返回 Promise 就等它；数据靠控制请求回执推回来的传 data，等它从 null 变回来 */
+/** onRefresh 返回 Promise 就等它；数据靠控制请求回执推回来的传 data，等它从 null / stale 变回来（stale 时旧数据变淡显示） */
 function Panel(p: {
   title: ReactNode;
   className: string;
@@ -32,6 +32,7 @@ function Panel(p: {
   children: ReactNode;
 }) {
   const [round, setRound] = useState(0);
+  const stale = !!p.data?.stale;
   return (
     <div
       className="pane-overlay"
@@ -41,18 +42,19 @@ function Panel(p: {
       <div className={`dialog native-panel ${p.className}`} tabIndex={-1} ref={(el) => el?.focus()}>
         <div className="native-head">
           <h3>{p.title}</h3>
+          {stale && <span className="native-stale">更新中…</span>}
           <div className="grow" />
           {p.onRefresh && (
             <RefreshButton
               className="link"
               onClick={p.onRefresh}
-              busy={p.data === undefined ? undefined : p.data === null}
+              busy={p.data === undefined ? undefined : p.data === null || stale}
               result={() => !p.data?.error && undefined}
               onDone={() => setRound((n) => n + 1)}
             />
           )}
         </div>
-        <div key={round} className={round ? "refreshed" : undefined}>
+        <div key={round} className={stale ? "native-stale-body" : round ? "refreshed" : undefined}>
           {p.children}
         </div>
         <div className="dialog-actions">

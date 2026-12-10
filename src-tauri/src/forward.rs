@@ -4,6 +4,7 @@
 //! 端口被占（比如服务器上还留着没发现已断的旧会话）时隔一会儿重试，旧会话一释放就接上
 use serde::Serialize;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::async_runtime::JoinHandle;
@@ -20,6 +21,8 @@ const TICK: Duration = Duration::from_secs(3);
 const RETRY_BIND: Duration = Duration::from_secs(10);
 /// 独立连接连不上时从 2 秒起翻倍重连，最长隔这么久
 const BACKOFF_MAX: Duration = Duration::from_secs(60);
+/// 云端端口登记命令最多等这么久
+const MARK_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,66 +36,124 @@ pub struct Status {
 
 struct Job {
     stop: Arc<Notify>,
+    /// 已叫停：正在跑的申请不再往连接上登记新目标
+    halted: Arc<AtomicBool>,
     status: Arc<Mutex<Status>>,
-    task: JoinHandle<()>,
+    /// 正在用的连接：叫停时先同步删掉它上面的本机登记，不等远端撤销
+    conn: Arc<Mutex<Option<Arc<Conn>>>>,
+    /// 叫停时取走去等它结束
+    task: Option<JoinHandle<()>>,
 }
 
 pub struct Forwarders {
     app: AppHandle,
+    /// 叫停的任务撤完端口才移出：这期间 ensure 看到它在，不会另起一个和它抢同一连接上的端口
     jobs: Mutex<HashMap<String, Job>>,
+    /// 每台主机一把锁：叫停、重启排队进行
+    ops: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Forwarders {
     pub fn new(app: AppHandle) -> Self {
-        Self { app, jobs: Mutex::default() }
+        Self { app, jobs: Mutex::default(), ops: Mutex::default() }
     }
 
-    /// 没在跑就启动；已在跑不动它
+    fn op_lock(&self, host_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.ops.lock().unwrap().entry(host_id.to_string()).or_default().clone()
+    }
+
+    /// 没在跑就启动；已在跑（含正在停止、还没撤完端口的）不动它
     pub fn ensure(&self, host_id: &str) {
         let mut jobs = self.jobs.lock().unwrap();
         if jobs.contains_key(host_id) {
             return;
         }
-        let (stop, status) = (Arc::new(Notify::new()), Arc::new(Mutex::new(Status::default())));
-        let task = tauri::async_runtime::spawn(run(self.app.clone(), host_id.to_string(), stop.clone(), status.clone()));
-        jobs.insert(host_id.to_string(), Job { stop, status, task });
+        let (stop, status, conn) = (Arc::new(Notify::new()), Arc::new(Mutex::new(Status::default())), Arc::new(Mutex::new(None)));
+        let halted = Arc::new(AtomicBool::new(false));
+        let task = tauri::async_runtime::spawn(run(
+            self.app.clone(),
+            host_id.to_string(),
+            stop.clone(),
+            halted.clone(),
+            status.clone(),
+            conn.clone(),
+        ));
+        jobs.insert(host_id.to_string(), Job { stop, halted, status, conn, task: Some(task) });
     }
 
     /// 停掉并等它撤完端口；返回之前是否在跑
     pub async fn halt(&self, host_id: &str) -> bool {
-        let job = self.jobs.lock().unwrap().remove(host_id);
-        let Some(job) = job else { return false };
+        let _op = self.op_lock(host_id).lock_owned().await;
+        self.halt_locked(host_id).await
+    }
+
+    /// 先置停止标志再当场删它的本机登记（之后的申请不会再登记），再通知任务去撤远端监听
+    fn stop_now(job: &Job) {
+        job.halted.store(true, Ordering::SeqCst);
+        if let Some(c) = job.conn.lock().unwrap().take() {
+            c.drop_targets(&job.halted);
+        }
         job.stop.notify_one();
-        let _ = job.task.await;
+    }
+
+    /// 撤完才从任务表移出，期间占着位置
+    async fn halt_locked(&self, host_id: &str) -> bool {
+        let task = {
+            let mut jobs = self.jobs.lock().unwrap();
+            let Some(job) = jobs.get_mut(host_id) else { return false };
+            Self::stop_now(job);
+            job.task.take()
+        };
+        if let Some(t) = task {
+            let _ = t.await;
+        }
+        self.jobs.lock().unwrap().remove(host_id);
         true
     }
 
     /// 主机配置改了：之前在跑、设了随应用启动、或已经连着这台主机的，按新配置重来
     pub async fn restart(&self, host: &Host) {
-        let was = self.halt(&host.id).await;
+        let _op = self.op_lock(&host.id).lock_owned().await;
+        let was = self.halt_locked(&host.id).await;
         let connected = self.app.state::<AppState>().conns.lock().await.contains_key(&host.id);
         if host.mcp && (was || connected || host.mcp_autostart) {
             self.ensure(&host.id);
         }
     }
 
-    /// 工具箱或端口设置改了：在跑的全部按新配置重来
+    /// 工具箱或端口设置改了：在跑的全部按新配置重来。
+    /// 本机登记当场删掉再返回（停用的工具保存完就不再接新连接），远端撤销和重新申请在后台
     pub fn restart_all(&self) {
-        let ids: Vec<String> = self.jobs.lock().unwrap().keys().cloned().collect();
+        let ids: Vec<String> = {
+            let jobs = self.jobs.lock().unwrap();
+            jobs.values().for_each(Self::stop_now);
+            jobs.keys().cloned().collect()
+        };
         let app = self.app.clone();
+        // 各主机并行：停用的工具在所有主机上尽快撤掉，不排在前面主机的远端撤销后面
         tauri::async_runtime::spawn(async move {
-            let state = app.state::<AppState>();
-            for id in ids {
-                if let Ok(host) = state.hosts.get(&id) {
-                    state.forwarders.restart(&host).await;
+            let state = &*app.state::<AppState>();
+            // 读不到配置的也要等它撤完、移出任务表：已经停了，留着占位的话之后正常连接也起不来
+            futures_util::future::join_all(ids.iter().map(|id| async move {
+                match state.hosts.get(id) {
+                    Ok(h) => state.forwarders.restart(&h).await,
+                    Err(e) => {
+                        log::warn!("端口映射重建时读取主机 {id} 失败，已停止，下次连接时再建：{e:#}");
+                        state.forwarders.halt(id).await;
+                    }
                 }
-            }
+            }))
+            .await;
         });
     }
 
     pub fn status(&self) -> Vec<(String, Status)> {
         let jobs = self.jobs.lock().unwrap();
-        jobs.iter().map(|(id, j)| (id.clone(), j.status.lock().unwrap().clone())).collect()
+        // 正在停止的不算在跑
+        jobs.iter()
+            .filter(|(_, j)| !j.halted.load(Ordering::SeqCst))
+            .map(|(id, j)| (id.clone(), j.status.lock().unwrap().clone()))
+            .collect()
     }
 }
 
@@ -107,43 +168,116 @@ async fn wait(stop: &Notify, d: Duration) -> bool {
 const MARK_DIR: &str = "~/.cache/ccws";
 /// 进程启动时刻（/proc/pid/stat 第 22 列），防 pid 被复用后误杀
 const START_OF: &str = "sed 's/.*) //' /proc/$1/stat | cut -d' ' -f20";
+/// 登记命令写到 stderr 的跳过原因
+const NO_FLOCK: &str = "ccws-no-flock";
+const LOCK_FAIL: &str = "ccws-lock-fail";
 
-/// 本机标识，只留字母数字，直接拼进云端命令
-fn machine() -> String {
-    let name = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_default();
-    let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
-    if name.is_empty() { "pc".into() } else { name }
+/// 本机标识：首次运行随机生成、存在本机专用的数据目录里（计算机名可能重名，两台同名电脑连同一账号会互相误认；
+/// 漫游配置目录会被同步到别的电脑，也不能放）。
+/// 只有十六进制字符，直接拼进云端命令
+static DEVICE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// 启动时读取或生成本机标识
+pub fn init_device(local_dir: &std::path::Path) {
+    let path = local_dir.join("device-id");
+    let saved = std::fs::read_to_string(&path).unwrap_or_default().trim().to_string();
+    let id = if saved.len() == 32 && saved.bytes().all(|b| b.is_ascii_hexdigit()) {
+        saved
+    } else {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        if let Err(e) = std::fs::write(&path, &id) {
+            log::warn!("保存本机标识失败：{e}");
+        }
+        id
+    };
+    let _ = DEVICE.set(id);
 }
 
-/// 记下这些端口现在由本连接的 sshd 会话占着；顺带取云主机时区，命令输出里的时间按它换算
-async fn mark(conn: &Arc<Conn>, host_id: &str, ports: &[u16]) {
+fn machine() -> &'static str {
+    DEVICE.get().map_or("unknown", String::as_str)
+}
+
+/// 记下这些端口现在由本连接的 sshd 会话占着（连同本机的属主：进程号-连接编号）；顺带取云主机时区，命令输出里的时间按它换算。
+/// 远端先等 stdin 里的 go 再写。命令和通道交给后台（exec_gated）：cancel（叫停、超时）先到时这里不等了、置取消标志，
+/// 还没放行的不再放行，通道由后台关掉。
+/// 每条登记带一个本机序号：同一台电脑上，序号小的不覆盖序号大的；比较和替换在 flock 锁里一起做，
+/// 旧任务的写入就算在途、晚到，也盖不掉之后新任务写的（同一主机的新任务要等旧任务退出才起，序号一定更大）。
+/// 换电脑不比较：两台电脑的序号不相干，能申请到端口说明前一个已经释放
+async fn mark(conn: &Arc<Conn>, host_id: &str, ports: &[u16], cancel: impl std::future::Future<Output = ()>) {
     let ports = ports.iter().map(u16::to_string).collect::<Vec<_>>().join(" ");
+    let seq = next_stamp();
+    let me = machine();
+    // 拿到锁才写：子 shell 里取锁，取不到（超时、出错）就跳过这个端口（exit 0 只退出子 shell）；
+    // 云端没有 flock 就一个都不写。没登记的端口回收时认不出，照常报冲突，不会误杀。
+    // 跳过的原因写到 stderr，本机记日志
     let cmd = format!(
-        "st() {{ {START_OF}; }}; d={MARK_DIR}; mkdir -p $d && s=$(st $PPID) && for p in {ports}; do echo \"$PPID $s {}\" > $d/fwd-$p; done; date +%z",
-        machine()
+        "read go && [ \"$go\" = go ] || exit 1; st() {{ {START_OF}; }}; d={MARK_DIR}; \
+         if ! command -v flock >/dev/null; then echo {NO_FLOCK} >&2; \
+         elif mkdir -p $d && s=$(st $PPID); then for p in {ports}; do f=$d/fwd-$p; ( \
+         flock -w 5 9 || {{ echo \"{LOCK_FAIL} $p\" >&2; exit 0; }}; \
+         read _ _ who _ t _ 2>/dev/null < $f && [ \"$who\" = {me} ] && [ \"$t\" -gt {seq} ] 2>/dev/null && exit 0; \
+         echo \"$PPID $s {me} {} {seq}\" > $f.$$ && mv -f $f.$$ $f ) 9>$f.lock; done; fi; date +%z",
+        conn.owner()
     );
-    match conn.exec(&cmd, None).await {
-        Ok(out) => {
-            if let Some(z) = String::from_utf8_lossy(&out.stdout).lines().last() {
-                crate::mcp::set_host_offset(host_id, z);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let done = conn.exec_gated(cmd, b"go\n", cancelled.clone());
+    tokio::select! {
+        r = done => match r {
+            Ok(Ok(out)) => {
+                if let Some(z) = String::from_utf8_lossy(&out.stdout).lines().last() {
+                    crate::mcp::set_host_offset(host_id, z);
+                }
+                let err = String::from_utf8_lossy(&out.stderr);
+                if err.contains(NO_FLOCK) {
+                    log::warn!("云主机没有 flock，不登记云端端口；端口被本机旧会话占着时不会自动回收");
+                }
+                for line in err.lines().filter_map(|l| l.strip_prefix(LOCK_FAIL)) {
+                    log::warn!("云端端口{line} 的登记锁 5 秒没拿到，这次没登记");
+                }
             }
-        }
-        Err(e) => log::warn!("登记云端端口失败：{e:#}"),
+            Ok(Err(e)) => log::warn!("登记云端端口失败：{e:#}"),
+            Err(_) => {}
+        },
+        _ = cancel => cancelled.store(true, Ordering::SeqCst),
     }
 }
 
-/// 端口申请失败时调用：登记的是本机、另一条（已断的）连接，且那个 sshd 进程还在，就结束它。
-/// 别的电脑、别的程序占着的不碰。返回是否结束了旧会话
+/// 云端登记的序号：取当前毫秒数，但至少比上一个大 1，系统时间回拨也只增不减。
+/// 跨应用重启靠时钟：旧进程已退出，它的连接和远端命令随之结束
+fn next_stamp() -> u64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let prev = LAST.try_update(Ordering::SeqCst, Ordering::SeqCst, |last| Some(now.max(last + 1))).unwrap();
+    now.max(prev + 1)
+}
+
+/// 端口申请失败时调用：登记的是本机、另一条连接，那个 sshd 进程还在，且本机确认那条连接已经不在了
+/// （属于本进程但已释放，或登记它的本机进程已退出），才结束它。别的电脑、别的程序、还健康或确认不了的都不碰，
+/// 照常报端口冲突。返回是否结束了旧会话
 async fn reclaim(conn: &Arc<Conn>, port: u16) -> bool {
-    let cmd = format!(
-        "st() {{ {START_OF}; }}; read pid s who < {MARK_DIR}/fwd-{port} || exit 1; \
+    let check = format!(
+        "st() {{ {START_OF}; }}; read pid s who owner _ < {MARK_DIR}/fwd-{port} || exit 1; \
          [ \"$who\" = {} ] && [ \"$pid\" != \"$PPID\" ] && [ \"$(st $pid)\" = \"$s\" ] || exit 1; \
-         case $(cat /proc/$pid/comm) in sshd*) ;; *) exit 1;; esac; kill $pid && echo $pid",
+         case $(cat /proc/$pid/comm) in sshd*) ;; *) exit 1;; esac; echo \"$pid $s $owner\"",
         machine()
     );
-    match conn.exec(&cmd, None).await {
+    let Ok(o) = conn.exec(&check, None).await else { return false };
+    let out = String::from_utf8_lossy(&o.stdout).into_owned();
+    let mut it = out.split_whitespace();
+    let (Some(pid), Some(start), Some(owner)) = (it.next(), it.next(), it.next()) else { return false };
+    let numeric = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if o.code != 0 || !numeric(pid) || !numeric(start) {
+        return false;
+    }
+    let owner = owner.to_string();
+    if !tokio::task::spawn_blocking(move || ssh::owner_gone(&owner)).await.unwrap_or(false) {
+        return false;
+    }
+    // 再核对一次启动时刻再结束，防 pid 刚好被复用
+    let kill = format!("st() {{ {START_OF}; }}; [ \"$(st {pid})\" = {start} ] && kill {pid}");
+    match conn.exec(&kill, None).await {
         Ok(o) if o.code == 0 => {
-            log::warn!("云端端口 {port} 被本机已断开的旧会话占着，已结束它（PID {}）", String::from_utf8_lossy(&o.stdout).trim());
+            log::warn!("云端端口 {port} 被本机已断开的旧会话占着，已结束它（PID {pid}）");
             true
         }
         _ => false,
@@ -151,12 +285,12 @@ async fn reclaim(conn: &Arc<Conn>, port: u16) -> bool {
 }
 
 /// 申请一个云端端口；被本机以前留下的旧会话占着就结束它再申请，不干等服务器回收
-async fn bind(conn: &Arc<Conn>, f: &Forward) -> anyhow::Result<()> {
-    let mut r = conn.forward(f).await;
-    if r.is_err() && reclaim(conn, f.remote_port).await {
+async fn bind(conn: &Arc<Conn>, f: &Forward, halted: &Arc<AtomicBool>) -> anyhow::Result<()> {
+    let mut r = conn.forward(f, halted).await;
+    if r.is_err() && !halted.load(Ordering::SeqCst) && reclaim(conn, f.remote_port).await {
         for _ in 0..5 {
             tokio::time::sleep(Duration::from_millis(400)).await;
-            r = conn.forward(f).await;
+            r = conn.forward(f, halted).await;
             if r.is_ok() {
                 break;
             }
@@ -169,7 +303,14 @@ fn ptr(c: &Arc<Conn>) -> usize {
     Arc::as_ptr(c) as usize
 }
 
-async fn run(app: AppHandle, host_id: String, stop: Arc<Notify>, status: Arc<Mutex<Status>>) {
+async fn run(
+    app: AppHandle,
+    host_id: String,
+    stop: Arc<Notify>,
+    halted: Arc<AtomicBool>,
+    status: Arc<Mutex<Status>>,
+    current: Arc<Mutex<Option<Arc<Conn>>>>,
+) {
     let state = app.state::<AppState>();
     let set = |mode: &'static str, note: Option<String>, forwards: Vec<ForwardState>| {
         *status.lock().unwrap() = Status { mode, note, forwards };
@@ -181,7 +322,17 @@ async fn run(app: AppHandle, host_id: String, stop: Arc<Notify>, status: Arc<Mut
     // 确认了密钥）换了新连接后再试一次独立连接。要验证码的不再试，免得每次都多问一遍
     let mut retry_own_after: Option<usize> = None;
     loop {
-        let Ok(host) = state.hosts.get(&host_id) else { return };
+        // 读不到配置不退出：退出了任务表里还占着位置，配置恢复后也起不来。原因显示在状态里，隔一会儿再读
+        let host = match state.hosts.get(&host_id) {
+            Ok(h) => h,
+            Err(e) => {
+                set("", Some(format!("读取主机配置失败，{} 秒后重试：{e:#}", RETRY_BIND.as_secs())), vec![]);
+                if wait(&stop, RETRY_BIND).await {
+                    return;
+                }
+                continue;
+            }
+        };
         let list = crate::host_forwards(&state, &host);
         if list.is_empty() {
             set("", None, vec![]);
@@ -204,7 +355,13 @@ async fn run(app: AppHandle, host_id: String, stop: Arc<Notify>, status: Arc<Mut
                 }
             }
         } else {
-            match ssh::connect(&state.hosts, &state.known_hosts, &host, None, &Credentials::default(), None).await {
+            // 连不上的主机 TCP 握手要等很久，期间被叫停直接退出
+            let creds = Credentials::default();
+            let r = tokio::select! {
+                r = ssh::connect(&state.hosts, &state.known_hosts, &host, None, &creds, None) => r,
+                _ = stop.notified() => return,
+            };
+            match r {
                 Ok(c) => {
                     backoff = Duration::from_secs(2);
                     Arc::new(c)
@@ -229,6 +386,7 @@ async fn run(app: AppHandle, host_id: String, stop: Arc<Notify>, status: Arc<Mut
             }
         };
 
+        *current.lock().unwrap() = Some(conn.clone());
         let mode = if borrow { "shared" } else { "own" };
         let mut states: Vec<ForwardState> = list
             .iter()
@@ -245,26 +403,50 @@ async fn run(app: AppHandle, host_id: String, stop: Arc<Notify>, status: Arc<Mut
                 // 各端口同时申请：每条要一个来回，跨境链路上逐条排队，工具多时要好几秒
                 let mut jobs = tokio::task::JoinSet::new();
                 for (i, f) in list.iter().enumerate().filter(|(i, _)| states[*i].error.is_some()) {
-                    let (conn, f) = (conn.clone(), f.clone());
-                    jobs.spawn(async move { (i, bind(&conn, &f).await) });
+                    let (conn, f, halted) = (conn.clone(), f.clone(), halted.clone());
+                    jobs.spawn(async move { (i, bind(&conn, &f, &halted).await) });
                 }
                 let mut bound = vec![];
-                while let Some(done) = jobs.join_next().await {
-                    let Ok((i, r)) = done else { continue };
-                    let f = &list[i];
-                    if r.is_ok() {
-                        bound.push(f.remote_port);
-                    }
-                    states[i].error = r.err().map(|e| {
-                        format!(
-                            "云端端口 {} 申请失败：{e:#}。可能被占用（另一台电脑连着这台主机用了同一端口，或服务器上别的程序在用，可在「MCP 工具箱 → 这台电脑」里换端口），或服务器禁止转发。每 {} 秒自动重试",
-                            f.remote_port,
-                            RETRY_BIND.as_secs()
-                        )
-                    });
+                // 申请期间也听停止信号：被叫停就不等了，下面清理时所有端口都撤一遍
+                let interrupted = tokio::select! {
+                    _ = async {
+                        while let Some(done) = jobs.join_next().await {
+                            let Ok((i, r)) = done else { continue };
+                            let f = &list[i];
+                            if r.is_ok() {
+                                bound.push(f.remote_port);
+                            }
+                            states[i].error = r.err().map(|e| {
+                                format!(
+                                    "云端端口 {} 申请失败：{e:#}。可能被占用（另一台电脑连着这台主机用了同一端口，或服务器上别的程序在用，可在「MCP 工具箱 → 这台电脑」里换端口），或服务器禁止转发。每 {} 秒自动重试",
+                                    f.remote_port,
+                                    RETRY_BIND.as_secs()
+                                )
+                            });
+                        }
+                    } => false,
+                    _ = stop.notified() => true,
+                };
+                if interrupted {
+                    // 等申请任务全部退出（取消后很快）再撤远端，免得撤完又有申请落地
+                    jobs.abort_all();
+                    while jobs.join_next().await.is_some() {}
+                    break true;
                 }
+                // 云端登记是一条远端命令，可能迟迟不结束：限时，期间被叫停就放弃。取消交给 mark 自己处理
+                // （关通道、不放行），不能在这里直接丢掉它
                 if !bound.is_empty() {
-                    mark(&conn, &host_id, &bound).await;
+                    let cancel = async {
+                        tokio::select! {
+                            _ = stop.notified() => {}
+                            _ = tokio::time::sleep(MARK_TIMEOUT) => {}
+                        }
+                    };
+                    mark(&conn, &host_id, &bound, cancel).await;
+                    // 叫停时先置标志再通知：通知被上面用掉了也看得到
+                    if halted.load(Ordering::SeqCst) {
+                        break true;
+                    }
                 }
                 next_bind = Instant::now() + RETRY_BIND;
                 set(mode, None, states.clone());
@@ -277,11 +459,12 @@ async fn run(app: AppHandle, host_id: String, stop: Arc<Notify>, status: Arc<Mut
                 break false;
             }
         };
-        for (f, s) in list.iter().zip(&states) {
-            if s.error.is_none() {
-                conn.unforward(f.remote_port).await;
-            }
-        }
+        // 所有端口一起撤：失败的也撤，申请超时或中途叫停的可能在云端留了监听（本来没有的，云端回个拒绝而已）。
+        // 先删本机登记（不再接新连接、已有的断开）再放掉 current：反过来的话，夹在中间的叫停拿不到连接，
+        // 保存返回时旧目标还在接连接。远端撤销再慢也不耽误本机这头
+        conn.drop_targets(&halted);
+        *current.lock().unwrap() = None;
+        futures_util::future::join_all(list.iter().map(|f| conn.unforward(f.remote_port, &halted))).await;
         if !borrow {
             let _ = conn.handle.disconnect(russh::Disconnect::ByApplication, "", "").await;
         }

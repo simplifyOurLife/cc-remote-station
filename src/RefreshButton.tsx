@@ -42,9 +42,11 @@ export function RefreshButton(p: {
     return () => clearTimeout(t);
   }, [waiting, p.busy]);
 
+  // 别处发起的刷新（如打开面板时重新取数据）busy 期间也转
+  const active = spinning || !!p.busy;
   return (
-    <button className={`refresh-btn ${p.className ?? ""}`} onClick={click} disabled={spinning}>
-      {spinning ? (
+    <button className={`refresh-btn ${p.className ?? ""}`} onClick={click} disabled={active}>
+      {active ? (
         <>
           刷新中
           <span className="spinner" />

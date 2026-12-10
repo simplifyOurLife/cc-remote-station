@@ -74,20 +74,29 @@ export function HostForm({
           <section className="he-sec">
             <header><b>01</b>连接</header>
             <div className="he-grid">
-              <label>
+              {/* 两个输入框不能共用一个 label：鼠标放在端口上，地址框也会跟着亮 */}
+              <div className="he-field">
                 主机地址
                 <div className="he-hostport">
-                  <input required autoFocus={isNew} value={host.host} onChange={(e) => set({ host: e.target.value.trim() })} placeholder="IP 或域名" />
+                  <input
+                    required
+                    autoFocus={isNew}
+                    aria-label="主机地址"
+                    value={host.host}
+                    onChange={(e) => set({ host: e.target.value.trim() })}
+                    placeholder="IP 或域名"
+                  />
                   <NumberInput required min={1} max={65535} value={host.port} onChange={(port) => set({ port })} />
                 </div>
-              </label>
+              </div>
               <label>
                 用户名
                 <input required value={host.user} onChange={(e) => set({ user: e.target.value.trim() })} />
               </label>
-              <label>
+              {/* 不能用 label 包：label 会把整块区域的悬停、按下和点击都转给第一个按钮 */}
+              <div className="he-field">
                 认证方式
-                <div className="he-seg">
+                <div className="he-seg" role="radiogroup" aria-label="认证方式">
                   {(
                     [
                       ["password", "密码"],
@@ -98,6 +107,8 @@ export function HostForm({
                     <button
                       type="button"
                       key={k}
+                      role="radio"
+                      aria-checked={host.auth.kind === k}
                       className={host.auth.kind === k ? "on" : ""}
                       onClick={() => setAuthKind(k)}
                       title={k === "agent" ? "ssh-agent / Pageant：用本机已加载的密钥，无需凭据" : undefined}
@@ -106,7 +117,7 @@ export function HostForm({
                     </button>
                   ))}
                 </div>
-              </label>
+              </div>
               {host.auth.kind === "agent" ? (
                 <p className="he-note">使用本机 ssh-agent / Pageant 已加载的密钥，无需填写凭据</p>
               ) : (

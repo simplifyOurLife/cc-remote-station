@@ -12,13 +12,14 @@ mod tools;
 
 use anyhow::Result;
 use axum::body::Bytes;
+use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Path, State};
+use axum::serve::IncomingStream;
 use axum::http::{HeaderMap, Method, StatusCode, header::AUTHORIZATION};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, post};
 use axum::{Json, Router};
 use serde_json::{Value, json};
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -82,7 +83,29 @@ pub fn builtin_tools() -> Value {
 /// 内置服务优先用的本机端口：固定下来界面上的「本机 127.0.0.1:端口」才不会每次启动都变
 pub const PREFERRED_PORT: u16 = 47800;
 
-/// 启动服务，返回本机监听端口（只听 127.0.0.1，给 SSH 反向转发用）。固定端口被占用时退回系统分配
+/// 只收 SSH 反向转发连接的端口（启动时系统分配）：从这里进来的一定是转发来的，认不出主机就拒绝
+static FORWARD_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+/// 本机程序用的端口
+static LOCAL_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+
+/// host:port 是不是内置服务自己（旧版 SSE 直连映射不能指过来：那样绕开按主机的授权）
+pub fn is_self(host: &str, port: u16) -> bool {
+    let ours = LOCAL_PORT.get() == Some(&port) || FORWARD_PORT.get() == Some(&port);
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host.parse::<std::net::IpAddr>().map(|ip| ip.to_canonical()).is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified());
+    ours && loopback
+}
+
+/// 转发拨号的实际地址是不是本机程序用的固定端口。配置里的名字可能解析到这里（is_self 只认字面地址），
+/// 转发连接到了固定端口、登记又过期的话会被当成本机程序，所以拨号时按解析结果再拦一次。
+/// 转发进来的连接只该接到转发端口
+pub fn is_local_entry(addr: std::net::SocketAddr) -> bool {
+    let ip = addr.ip().to_canonical();
+    LOCAL_PORT.get() == Some(&addr.port()) && (ip.is_loopback() || ip.is_unspecified())
+}
+
+/// 启动服务（只听 127.0.0.1），返回（本机程序用的端口，SSH 反向转发用的端口）。
+/// 本机程序用的端口固定，被占用时退回系统分配；转发用的另开一个，两类连接靠端口区分
 pub async fn serve(
     app: AppHandle,
     guard: Arc<Guard>,
@@ -90,7 +113,7 @@ pub async fn serve(
     hosts: HostStore,
     approvals: Arc<Approvals>,
     settings_path: PathBuf,
-) -> Result<u16> {
+) -> Result<(u16, u16)> {
     let state = Arc::new(McpState { guard, tasks: Tasks::default(), toolbox, app, hosts, approvals, settings_path });
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", PREFERRED_PORT)).await {
         Ok(l) => l,
@@ -99,18 +122,24 @@ pub async fn serve(
             tokio::net::TcpListener::bind("127.0.0.1:0").await?
         }
     };
-    let port = listener.local_addr()?.port();
+    let forwarded = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let (port, fwd_port) = (listener.local_addr()?.port(), forwarded.local_addr()?.port());
+    let _ = FORWARD_PORT.set(fwd_port);
+    let _ = LOCAL_PORT.set(port);
     let router = Router::new()
         .route("/mcp", post(handle).get(|| async { StatusCode::METHOD_NOT_ALLOWED }))
         .route("/mcp/{name}", any(proxy))
         .with_state(state);
-    tauri::async_runtime::spawn(async move {
-        // 带上对端地址：经反向转发进来的连接按源端口认出主机
-        if let Err(e) = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await {
-            log::error!("MCP 服务退出: {e}");
-        }
-    });
-    Ok(port)
+    for l in [listener, forwarded] {
+        let router = router.clone();
+        tauri::async_runtime::spawn(async move {
+            // 接受连接时认出经反向转发进来的是哪台主机
+            if let Err(e) = axum::serve(l, router.into_make_service_with_connect_info::<Peer>()).await {
+                log::error!("MCP 服务退出: {e}");
+            }
+        });
+    }
+    Ok((port, fwd_port))
 }
 
 fn authorized(st: &McpState, headers: &HeaderMap) -> bool {
@@ -118,10 +147,42 @@ fn authorized(st: &McpState, headers: &HeaderMap) -> bool {
     headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) == Some(expected.as_str())
 }
 
+/// 连接从哪来：接受连接时认定，整条连接上的请求都沿用，不受转发登记后来删除的影响。
+/// 先按（源端口，本服务端口）查转发登记：查到就是那台主机，哪个端口进来的都一样（防转发映射直接指到本机程序用的端口）；
+/// 查不到时，转发端口进来的为 Forwarded(None)（登记已失效，拒绝），本机程序用的端口进来的才是 Local
+#[derive(Clone)]
+enum Peer {
+    Local,
+    Forwarded(Option<String>),
+}
+
+impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Peer {
+    fn connect_info(s: IncomingStream<'_, tokio::net::TcpListener>) -> Self {
+        let local = s.io().local_addr().map_or(0, |a| a.port());
+        match crate::ssh::peer_host(s.remote_addr().port(), local) {
+            Some(id) => Peer::Forwarded(Some(id)),
+            None if FORWARD_PORT.get() == Some(&local) => Peer::Forwarded(None),
+            None => Peer::Local,
+        }
+    }
+}
+
+/// 请求来自哪台主机：本机程序为 None。从转发端口进来却认不出主机（登记已失效）或读不到主机配置（刚删除等）的拒绝，
+/// 不能当本机程序放行
+fn peer_of(st: &McpState, peer: &Peer) -> Result<Option<Host>, Response> {
+    match peer {
+        Peer::Local => Ok(None),
+        Peer::Forwarded(None) => Err((StatusCode::FORBIDDEN, "认不出发起请求的主机（转发连接的来源登记已失效），请重试").into_response()),
+        Peer::Forwarded(Some(id)) => {
+            st.hosts.get(id).map(Some).map_err(|_| (StatusCode::FORBIDDEN, "发起请求的主机已不在主机列表里").into_response())
+        }
+    }
+}
+
 /// 工具箱里的本机命令和 HTTP 服务；旧版 SSE 走自己的端口映射，不经过这里
 async fn proxy(
     State(st): State<Arc<McpState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
     Path(name): Path<String>,
     method: Method,
     headers: HeaderMap,
@@ -133,7 +194,14 @@ async fn proxy(
     let Some(item) = st.toolbox.enabled(&name).filter(toolbox::via_gateway) else {
         return (StatusCode::NOT_FOUND, format!("MCP 工具箱里没有已启用的「{name}」")).into_response();
     };
-    let host = crate::ssh::peer_host(peer.port()).and_then(|id| st.hosts.get(&id).ok()).map(|h| h.name);
+    let host = match peer_of(&st, &peer) {
+        Ok(h) => h,
+        Err(r) => return r,
+    };
+    if let Some(h) = host.as_ref().filter(|h| !crate::host_uses(h, &name)) {
+        return (StatusCode::FORBIDDEN, format!("主机「{}」没有共享「{name}」", h.name)).into_response();
+    }
+    let host = host.map(|h| h.name);
     match item.source {
         crate::settings::Source::Stdio { .. } => toolbox::stdio(&st, &item, host.as_deref(), method, body).await,
         crate::settings::Source::Http { .. } => toolbox::http(st.clone(), &item, host, method, &headers, body).await,
@@ -148,14 +216,21 @@ fn record(st: &McpState, entry: &Value) {
 
 async fn handle(
     State(st): State<Arc<McpState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
     headers: HeaderMap,
     Json(req): Json<Value>,
 ) -> Response {
     if !authorized(&st, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let host = crate::ssh::peer_host(peer.port()).and_then(|id| st.hosts.get(&id).ok());
+    let host = match peer_of(&st, &peer) {
+        Ok(h) => h,
+        Err(r) => return r,
+    };
+    // 经转发进来的：这台主机得选了内置工具（本机程序直连不受限）
+    if let Some(h) = host.as_ref().filter(|h| !crate::host_uses(h, crate::settings::BUILTIN_NAME)) {
+        return (StatusCode::FORBIDDEN, format!("主机「{}」没有共享内置工具", h.name)).into_response();
+    }
     // 没有 id 的是通知（如 notifications/initialized），按协议回 202 且无内容
     let Some(id) = req.get("id").cloned() else {
         return StatusCode::ACCEPTED.into_response();

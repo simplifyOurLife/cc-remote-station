@@ -8,10 +8,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 pub struct Identity {
-    /// (记号, 真实值, 匹配真实值的正则)；长的在前，邮箱先于里面的用户名
+    /// (记号, 真实值, 匹配真实值的正则)；长的在前，邮箱先于里面的用户名。记号和值一一对应，云端传回时按它换回
     pairs: Vec<(&'static str, String, Regex)>,
-    /// 云端传回的记号换成哪个值：每个记号取第一个识别到的（全局 git 配置先于仓库里的）
-    back: Vec<(&'static str, String)>,
 }
 
 /// 太常见的名字不换，免得输出里的同名单词全被换掉
@@ -24,7 +22,8 @@ impl Identity {
     }
 
     fn new(found: Vec<(&'static str, String)>) -> Self {
-        let (mut pairs, mut back) = (Vec::<(&'static str, String, Regex)>::new(), Vec::<(&'static str, String)>::new());
+        let mut pairs = Vec::<(&'static str, String, Regex)>::new();
+        let mut kinds = std::collections::HashMap::<&'static str, usize>::new();
         for (t, v) in found {
             // 太短的不换：英文至少 3 个字符，中文名至少 2 个字；同一个值只认第一次（git 姓名和计算机名相同时算 [@pc]）
             if v.chars().count() < (if v.is_ascii() { 3 } else { 2 })
@@ -33,14 +32,16 @@ impl Identity {
             {
                 continue;
             }
-            if !back.iter().any(|(b, _)| *b == t) {
-                back.push((t, v.clone()));
-            }
+            // 同类的第二个值起记号带序号（如 git 邮箱 -2、-3），全局配置先识别、用不带序号的；
+            // 多个仓库各配了身份时，云端传回哪个记号就换回哪个值，不会换成别的仓库的身份。只在启动时算一次，leak 有限
+            let n = kinds.entry(t).or_insert(0);
+            *n += 1;
+            let token: &'static str = if *n == 1 { t } else { Box::leak(format!("{}-{n}]", &t[..t.len() - 1]).into_boxed_str()) };
             let re = value_regex(&v);
-            pairs.push((t, v, re));
+            pairs.push((token, v, re));
         }
         pairs.sort_by_key(|(_, v, _)| std::cmp::Reverse(v.len()));
-        Self { pairs, back }
+        Self { pairs }
     }
 
     /// 识别到的 (真实值, 记号)，给「隐私」页展示
@@ -67,7 +68,7 @@ impl Identity {
     /// 云端传来的参数：记号 → 真实值
     pub fn reveal(&self, v: &mut Value) {
         super::strings_mut(v, &mut |s| {
-            for (token, real) in &self.back {
+            for (token, real, _) in &self.pairs {
                 if s.contains(token) {
                     *s = s.replace(token, real);
                 }
@@ -163,11 +164,15 @@ mod tests {
         ]);
         let mut n = 0;
         let out = id.hide(r"desktop-ab12\ZhangSan; zhangsan2; 作者张三 <zhangsan@corp.com>; ab; zs@home.com", &mut n);
-        assert_eq!(out, r"[@pc]\[@user]; zhangsan2; 作者[@git-user] <[@git-email]>; ab; [@git-email]");
+        assert_eq!(out, r"[@pc]\[@user]; zhangsan2; 作者[@git-user] <[@git-email]>; ab; [@git-email-2]");
         assert_eq!(n, 5);
         let mut args = json!({ "command": "git log --author=[@git-email]", "x": ["users[user]"] });
         id.reveal(&mut args);
         assert_eq!(args, json!({ "command": "git log --author=zhangsan@corp.com", "x": ["users[user]"] }));
+        // 第二个仓库的邮箱带序号，换回它自己的值
+        let mut args = json!({ "command": "git log --author=[@git-email-2]" });
+        id.reveal(&mut args);
+        assert_eq!(args["command"], "git log --author=zs@home.com");
     }
 
     #[test]

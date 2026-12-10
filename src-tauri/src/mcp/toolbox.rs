@@ -219,7 +219,8 @@ pub fn validate(items: &[ToolboxItem], builtin_port: u16) -> Result<()> {
             Source::Stdio { command, .. } => ensure!(!command.trim().is_empty(), "「{n}」没有填启动命令"),
             Source::Http { url, .. } => {
                 ensure!(url.starts_with("http://") || url.starts_with("https://"), "「{n}」的地址要以 http:// 或 https:// 开头");
-                http_target(url).with_context(|| format!("「{n}」"))?;
+                let (host, port) = http_target(url).with_context(|| format!("「{n}」"))?;
+                ensure!(via_gateway(item) || !super::is_self(&host, port), "「{n}」的地址指向本应用的内置服务，旧版 SSE 不能这样映射");
             }
         }
     }
@@ -327,39 +328,90 @@ pub async fn http(st: Arc<McpState>, item: &ToolboxItem, host: Option<String>, m
         return out.body(Body::from(body)).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
     }
     let server = item.name.clone();
-    let state = (resp, Vec::<u8>::new(), relay, call);
+    let state = (resp, SseBuf::default(), relay, call);
     let stream = futures_util::stream::unfold(state, move |(mut resp, mut buf, mut relay, mut call)| {
         let (st, server, host) = (st.clone(), server.clone(), host.clone());
         async move {
             loop {
-                if let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-                    let line: Vec<u8> = buf.drain(..=pos).collect();
-                    let line = String::from_utf8_lossy(&line).into_owned();
-                    let Some(data) = line.strip_prefix("data:") else {
-                        return Some((Ok::<_, std::convert::Infallible>(Bytes::from(line)), (resp, buf, relay, call)));
-                    };
-                    let out = match serde_json::from_str::<Value>(data.trim()) {
-                        Ok(mut v) => {
-                            relay.outbound(&mut v);
-                            if call.as_ref().is_some_and(|c| c["id"] == v["id"] && v.get("method").is_none()) {
-                                audit_call(&st, &server, host.as_deref(), &call.take().unwrap(), &v, &relay.stats, started);
-                            }
-                            format!("data: {v}{}", if line.ends_with("\r\n") { "\r\n" } else { "\n" })
+                // 按完整事件处理（空行结束）：一个事件可以有多条 data，拼起来才是完整的 JSON
+                let Some(block) = buf.take_event() else {
+                    match resp.chunk().await {
+                        Ok(Some(c)) => {
+                            buf.push(&c);
+                            continue;
                         }
-                        Err(_) => line,
-                    };
-                    return Some((Ok(Bytes::from(out)), (resp, buf, relay, call)));
+                        // 流结束：没收完的半个事件按规范丢弃，不发出去
+                        _ => return None,
+                    }
+                };
+                let (out, msg) = relay_event(&String::from_utf8_lossy(&block), &mut relay);
+                if let Some(v) = msg.filter(|v| call.as_ref().is_some_and(|c| c["id"] == v["id"] && v.get("method").is_none())) {
+                    audit_call(&st, &server, host.as_deref(), &call.take().unwrap(), &v, &relay.stats, started);
                 }
-                match resp.chunk().await {
-                    Ok(Some(c)) => buf.extend_from_slice(&c),
-                    _ if buf.is_empty() => return None,
-                    // 最后一行没有换行符：原样发出
-                    _ => return Some((Ok(Bytes::from(std::mem::take(&mut buf))), (resp, buf, relay, call))),
-                }
+                return Some((Ok::<_, std::convert::Infallible>(Bytes::from(out)), (resp, buf, relay, call)));
             }
         }
     });
     out.body(Body::from_stream(stream)).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
+/// SSE 字节缓冲：CRLF、LF、单独的 CR 三种换行（规范都允许）统一成 LF，跨数据块的 CRLF 也只算一个
+#[derive(Default)]
+struct SseBuf {
+    buf: Vec<u8>,
+    /// 上一块以 CR 结尾：下一块开头的 LF 是同一个换行
+    cr: bool,
+}
+
+impl SseBuf {
+    fn push(&mut self, chunk: &[u8]) {
+        for &b in chunk {
+            if std::mem::take(&mut self.cr) && b == b'\n' {
+                continue;
+            }
+            if b == b'\r' {
+                self.cr = true;
+                self.buf.push(b'\n');
+            } else {
+                self.buf.push(b);
+            }
+        }
+    }
+
+    /// 取出下一个完整事件（含结尾空行）；还没收完返回 None
+    fn take_event(&mut self) -> Option<Vec<u8>> {
+        let pos = self.buf.windows(2).position(|w| w == b"\n\n")?;
+        Some(self.buf.drain(..pos + 2).collect())
+    }
+}
+
+/// 一个 SSE 事件（不含 \r）过网关：各条 data 拼成一段，是 JSON 就整条脱敏后单行发出（返回它，供审计），
+/// 不是 JSON 也当文字脱敏，按原来的行数发出；event / id / 注释等其他行原样保留
+fn relay_event(block: &str, relay: &mut Relay) -> (String, Option<Value>) {
+    let (mut other, mut data) = (String::new(), Vec::new());
+    for line in block.lines() {
+        match line.strip_prefix("data:") {
+            Some(d) => data.push(d.strip_prefix(' ').unwrap_or(d)),
+            None if !line.is_empty() => other += &format!("{line}\n"),
+            None => {}
+        }
+    }
+    if data.is_empty() {
+        return (if other.is_empty() { String::new() } else { other + "\n" }, None);
+    }
+    let joined = data.join("\n");
+    let (lines, msg) = match serde_json::from_str::<Value>(&joined) {
+        Ok(mut v) => {
+            relay.outbound(&mut v);
+            (format!("data: {v}\n"), Some(v))
+        }
+        Err(_) => {
+            let mut v = Value::String(joined);
+            relay.outbound(&mut v);
+            (v.as_str().unwrap_or_default().split('\n').map(|l| format!("data: {l}\n")).collect(), None)
+        }
+    };
+    (format!("{other}{lines}\n"), msg)
 }
 
 /// 工具失败的原因：JSON-RPC 错误或 isError 的第一段文字；成功返回 None
@@ -622,21 +674,21 @@ async fn read_rpc(resp: reqwest::Response, id: u64) -> Result<Value> {
     Ok(serde_json::from_slice(&resp.bytes().await?).context("响应不是 JSON")?)
 }
 
+/// 连接测试用的 SSE 读取：和代理共用 SseBuf 的事件边界
 struct SseReader {
     resp: reqwest::Response,
-    buf: Vec<u8>,
+    buf: SseBuf,
 }
 
 impl SseReader {
     fn new(resp: reqwest::Response) -> Self {
-        Self { resp, buf: vec![] }
+        Self { resp, buf: SseBuf::default() }
     }
 
     /// 下一个事件 (event, data)；流结束返回 None
     async fn next(&mut self) -> Result<Option<(String, String)>> {
         loop {
-            if let Some(pos) = self.buf.windows(2).position(|w| w == b"\n\n") {
-                let block: Vec<u8> = self.buf.drain(..pos + 2).collect();
+            if let Some(block) = self.buf.take_event() {
                 let block = String::from_utf8_lossy(&block);
                 let (mut event, mut data) = (String::new(), Vec::new());
                 for line in block.lines() {
@@ -652,7 +704,7 @@ impl SseReader {
                 return Ok(Some((event, data.join("\n"))));
             }
             match self.resp.chunk().await? {
-                Some(chunk) => self.buf.extend(chunk.iter().filter(|&&b| b != b'\r')),
+                Some(chunk) => self.buf.push(&chunk),
                 None => return Ok(None),
             }
         }
@@ -667,5 +719,22 @@ impl SseReader {
             }
         }
         bail!("连接已关闭，没有收到响应")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SseBuf;
+
+    #[test]
+    fn sse_line_endings() {
+        let mut b = SseBuf::default();
+        // CRLF 跨块、单独的 CR 也算换行；没收完的事件不交出
+        b.push(b"data: a\r");
+        b.push(b"\ndata: b\r\rdata: c\n");
+        assert_eq!(b.take_event().as_deref(), Some(&b"data: a\ndata: b\n\n"[..]));
+        assert_eq!(b.take_event(), None);
+        b.push(b"\n");
+        assert_eq!(b.take_event().as_deref(), Some(&b"data: c\n\n"[..]));
     }
 }

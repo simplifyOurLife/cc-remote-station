@@ -92,7 +92,8 @@ pub fn list() -> Value {
                 "old_string": { "type": "string" },
                 "new_string": { "type": "string" },
                 "replace_all": { "type": "boolean" },
-                "expect_count": { "type": "integer", "description": "预期匹配次数：相符才全部替换，不符则不写入并报出各处行号" }
+                "expect_count": { "type": "integer", "description": "预期匹配次数：相符才全部替换，不符则不写入并报出各处行号" },
+                "literal": { "type": "boolean", "description": "new_string 一律按字面写入，其中的路径别名、身份记号不换成真实值（要往文件里写这些记号本身时传 true）" }
             } }
         },
         {
@@ -212,7 +213,8 @@ pub async fn call(st: &McpState, gw: &mut Gateway<'_>, name: &str, args: &Value,
         }
         "write_file" => {
             let path = st.guard.check(str_arg(args, "path")?)?;
-            let content = str_arg(args, "content")?.to_string();
+            // 正文按云端原样写，不还原别名、记号（路径参数照常还原）
+            let content = str_arg(&gw.raw, "content")?.to_string();
             st.guard.backup(&path, name)?;
             blocking(move || {
                 // 覆盖已有文件时沿用其编码，新文件一律 UTF-8
@@ -227,14 +229,23 @@ pub async fn call(st: &McpState, gw: &mut Gateway<'_>, name: &str, args: &Value,
         }
         "edit_file" => {
             let path = st.guard.check(str_arg(args, "path")?)?;
-            let old = str_arg(args, "old_string")?.to_string();
-            let new = str_arg(args, "new_string")?.to_string();
+            // 两段默认按云端原样用；还原后的留作读写一致时用：old_string 全部还原用来定位，
+            // new_string 只还原 old_string 里出现过的记号，别的字面记号照原样写；literal 时 new_string 一律按字面
+            let (old, new) = (str_arg(&gw.raw, "old_string")?.to_string(), str_arg(&gw.raw, "new_string")?.to_string());
+            let literal = args["literal"].as_bool().unwrap_or(false);
+            let revealed = (str_arg(args, "old_string")?.to_string(), if literal { new.clone() } else { gw.reveal_like(&new, &old) });
             let all = args["replace_all"].as_bool().unwrap_or(false);
             let expect = args["expect_count"].as_u64().map(|n| n as usize);
             // 找不到 old_string 时会回显文件里的行
             gw.check_file(&path).await?;
             st.guard.backup(&path, name)?;
-            blocking(move || edit_file(&path, &old, &new, all, expect)).await?
+            blocking(move || {
+                // 原样的 old_string 在文件里一处都没有、还原后的能找到：读出来时文件里的路径、身份被换成了记号，
+                // 云端照着改的，改用还原后的两段。其余情况（含多处匹配、计数不符）一律按原样匹配和报错，不换参数重试
+                let (old, new) = if revealed.0 != old && occurs(&path, &old)? == 0 && occurs(&path, &revealed.0)? > 0 { revealed } else { (old, new) };
+                edit_file(&path, &old, &new, all, expect)
+            })
+            .await?
         }
         "delete_file" => {
             let path = st.guard.check(str_arg(args, "path")?)?;
@@ -291,7 +302,8 @@ pub async fn call(st: &McpState, gw: &mut Gateway<'_>, name: &str, args: &Value,
             st.app.clipboard().read_text()?
         }
         "clipboard_write" => {
-            st.app.clipboard().write_text(str_arg(args, "text")?)?;
+            // 和写文件一样按原样写，不还原别名、记号
+            st.app.clipboard().write_text(str_arg(&gw.raw, "text")?)?;
             "已写入剪贴板".into()
         }
         "notify" => {
@@ -454,6 +466,12 @@ fn read_file(path: &Path, offset: usize, limit: usize) -> Result<String> {
         let _ = write!(out, "\n[共 {total} 行{note}]");
     }
     Ok(out)
+}
+
+/// 片段在文件里出现几次（和 edit_file 一样按 LF 比较）
+fn occurs(path: &Path, s: &str) -> Result<usize> {
+    let (text, _) = read_text(path)?;
+    Ok(text.replace("\r\n", "\n").matches(s).count())
 }
 
 /// expect：预期匹配次数，相符才替换（全部），不符不写入

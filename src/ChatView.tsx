@@ -304,8 +304,17 @@ export function ChatView(props: Props) {
   const forkRef = useRef(false);
   /**
    * 没缓存的会话在读历史时已提前按它启动了进程：事件先攒着，切过去后再回放（不然会落进旧对话的状态）。
+   * 启动参数存在这里，不读 ref：预热期间界面还是原会话，重新渲染会把 ref 写回原会话的值。
+   * id：按它起来的进程，切过去时只复用这个进程
    */
-  const early = useRef<{ sessionId: string; events: Record<string, any>[] } | null>(null);
+  const early = useRef<{
+    sessionId: string;
+    cwd: string;
+    mode: PermissionMode;
+    model: string;
+    events: Record<string, any>[];
+    id?: string;
+  } | null>(null);
   /** 第几代进程：切会话、关窗格时加一，迟到的启动结果和旧进程的事件按代丢掉 */
   const genRef = useRef(0);
   /** 正在进行的启动 */
@@ -326,6 +335,8 @@ export function ChatView(props: Props) {
   const [mcpPending, setMcpPending] = useState<string | null>(null);
   /** 打开中的原生命令面板（/usage /context /model /status） */
   const [panel, setPanel] = useState<NativePanel | null>(null);
+  const panelRef = useRef(panel);
+  panelRef.current = panel;
   /** 用户在本窗格选过的会话级设置（思考强度、输出风格）：进程重启（换会话、分叉）后重新应用 */
   const flagsRef = useRef<Record<string, string>>({});
 
@@ -408,7 +419,12 @@ export function ChatView(props: Props) {
       propsRef.current.onTitle(`⑂ ${f.title.slice(0, 28)}`);
     } else if (props.initialSession) resume(props.initialSession);
     else warm();
-    return () => stopChat();
+    // 关窗格时还在读的历史作废：读完了也不会再切过去、起进程
+    return () => {
+      resumeSeq.current++;
+      cancelPanels();
+      stopChat();
+    };
   }, []);
 
   useEffect(() => propsRef.current.onSession(state.sessionId), [state.sessionId]);
@@ -448,18 +464,24 @@ export function ChatView(props: Props) {
       .catch(() => {});
   }, [host]);
 
+  /** 草稿按会话存（还没有会话 id 的新对话按目录），切会话时换成那个会话的草稿 */
+  const loadDraft = (sessionId: string | null, dir: string) => {
+    try {
+      return localStorage.getItem(draftKey(host.id, sessionId ?? dir)) ?? "";
+    } catch {
+      return ""; // 存储不可用时只是没有草稿
+    }
+  };
   const preset = useRef(props.initialInput);
   useEffect(() => {
-    try {
-      setInput(preset.current ?? localStorage.getItem(draftKey(host.id, cwd)) ?? "");
-      preset.current = undefined;
-    } catch {
-      // 存储不可用时只是没有草稿
-    }
-  }, [cwd]);
+    setInput(preset.current ?? loadDraft(null, cwd));
+    preset.current = undefined;
+  }, []);
   useEffect(() => {
     try {
-      localStorage.setItem(draftKey(host.id, cwd), input);
+      const key = draftKey(host.id, state.sessionId ?? cwd);
+      if (input) localStorage.setItem(key, input);
+      else localStorage.removeItem(key);
     } catch {
       // 同上
     }
@@ -605,6 +627,16 @@ export function ChatView(props: Props) {
       setMcpPending(null);
       if (e.response.subtype !== "error") write(mcpStatusRequest());
     }
+    // 面板刷新等的那次回执到了：不再算超时
+    if (e.type === "control_response") {
+      const rid = String(e.response?.request_id ?? "");
+      for (const [p, id] of Object.entries(panelReq.current)) {
+        if (id !== rid) continue;
+        delete panelReq.current[p];
+        clearTimeout(panelTimers.current[p]);
+        setWaiting({ ...panelReq.current });
+      }
+    }
     // 思考强度设置成功：重读实际生效的值
     if (e.type === "control_response" && e.response?.subtype !== "error" && String(e.response?.request_id ?? "").startsWith(FLAGS_PREFIX)) {
       write(settingsRequest());
@@ -618,16 +650,16 @@ export function ChatView(props: Props) {
     setState((s) => reduce(s, e));
   };
 
-  /** 拿当前进程；还没有就启动，启动中（预热时就发消息）共用同一次，不重复起进程 */
+  /** 拿当前进程；还没有就启动，启动中（预热时就发消息）共用同一次，不重复起进程。
+   * 拿到 id 后还要发完初始化控制消息才算好：这期间 chatIdRef 已有值（停止要用），但仍等启动的 Promise */
   const ensureStarted = (): Promise<string> => {
+    if (startingRef.current) return startingRef.current;
     if (chatIdRef.current) return Promise.resolve(chatIdRef.current);
-    if (!startingRef.current) {
-      const p: Promise<string> = startChat(genRef.current).finally(() => {
-        if (startingRef.current === p) startingRef.current = null;
-      });
-      startingRef.current = p;
-    }
-    return startingRef.current;
+    const p: Promise<string> = startChat(genRef.current).finally(() => {
+      if (startingRef.current === p) startingRef.current = null;
+    });
+    startingRef.current = p;
+    return p;
   };
 
   /** 起一个进程；gen 是发起时的代，期间切了会话或关了窗格就作废：迟到的进程关掉，它的事件不再分发 */
@@ -643,15 +675,18 @@ export function ChatView(props: Props) {
     };
     const fork = forkRef.current;
     forkRef.current = false;
+    const args = buf
+      ? { cwd: buf.cwd, resume: buf.sessionId, model: buf.model, mode: buf.mode }
+      : { cwd: cwdRef.current, resume: sessionIdRef.current, model: modelRef.current, mode: modeRef.current };
     const id = await api
       .chatStart(
         {
           hostId: host.id,
-          cwd: cwdRef.current,
-          resume: sessionIdRef.current,
+          cwd: args.cwd,
+          resume: args.resume,
           fork,
-          model: modelRef.current || null,
-          permissionMode: modeRef.current,
+          model: args.model || null,
+          permissionMode: args.mode,
           promptSuggestions: promptSuggestionsOn(),
         },
         channel,
@@ -666,6 +701,7 @@ export function ChatView(props: Props) {
       throw STALE;
     }
     chatIdRef.current = id;
+    if (buf) buf.id = id;
     try {
       // 和 Agent SDK 一样先发 initialize：不用等第一条消息就能拿到命令列表和可选模型
       await api.chatSend(id, initializeRequest());
@@ -674,10 +710,12 @@ export function ChatView(props: Props) {
       await api.chatSend(id, usageRequest());
       await api.chatSend(id, settingsRequest());
       // 继续的会话最后是压缩点时记录里没有压缩后的用量：查一次补上（只在 contextUsed 为空时生效）
-      if (sessionIdRef.current) await api.chatSend(id, contextRequest());
+      if (args.resume) await api.chatSend(id, contextRequest());
     } catch (e) {
       throw stale() ? STALE : e;
     }
+    // 最后一条初始化消息发完时已经切走了：这个进程 stopChat 已经关掉，别当成可用的返回
+    if (stale()) throw STALE;
     return id;
   };
 
@@ -708,8 +746,10 @@ export function ChatView(props: Props) {
 
   const write = async (message: unknown) => {
     const id = chatIdRef.current;
-    if (!id) return;
-    await api.chatSend(id, message).catch((e) => setState((s) => system(s, errorText(e), "error")));
+    // 正在为另一个历史会话预热：进程已是那个会话的，界面上原会话的权限、模型等操作不能发给它
+    if (!id || early.current) return;
+    // 失败时已经换了进程（切了会话）就不提示，免得旧进程的错误写进新会话
+    await api.chatSend(id, message).catch((e) => chatIdRef.current === id && setState((s) => system(s, errorText(e), "error")));
   };
 
   /** 本地命令在这里执行，返回 true 表示已处理、不再发给云端 */
@@ -755,14 +795,53 @@ export function ChatView(props: Props) {
   const openPanel = (p: NativePanel) => {
     setPanel(p);
     if (p === "config") return;
-    const req = p === "usage" ? usageRequest() : p === "context" ? contextRequest() : settingsRequest();
+    if (p === "usage" || p === "context") return refreshPanel(p);
     ensureStarted()
-      .then(() => write(req))
+      .then(() => write(settingsRequest()))
       .catch((e) => startFailed(e));
   };
+  /**
+   * 重新取用量 / 上下文：上次的结果标 stale 照常显示（面板变淡、刷新按钮转），新回执到了整体替换；上次失败的直接清空。
+   * 在等哪次请求另记在 panelReq / waiting 里：面板原来没数据、别的回执（如启动时顺带查的）先到了，也照样等自己那次。
+   * 发不出去或 20 秒没回执就换成错误，刷新按钮恢复可点
+   */
   const refreshPanel = (p: "usage" | "context") => {
-    setState((s) => ({ ...s, native: { ...s.native, [p]: null } }));
-    write(p === "usage" ? usageRequest() : contextRequest());
+    // 正在为另一个会话预热：不发给它，切过去时 switchTo 会为开着的面板重新取
+    if (early.current) return;
+    const req = p === "usage" ? usageRequest() : contextRequest();
+    const id = req.request_id;
+    setState((s) => {
+      const old = s.native[p];
+      return { ...s, native: { ...s.native, [p]: old && !old.error ? { ...old, stale: id } : null } };
+    });
+    panelReq.current[p] = id;
+    setWaiting({ ...panelReq.current });
+    const fail = (error: string) => {
+      if (panelReq.current[p] !== id) return; // 已有回执、又刷新了一次，或切了会话
+      delete panelReq.current[p];
+      setWaiting({ ...panelReq.current });
+      setState((s) => ({ ...s, native: { ...s.native, [p]: { error } } }));
+    };
+    clearTimeout(panelTimers.current[p]);
+    panelTimers.current[p] = window.setTimeout(() => fail("云端 20 秒没有回应"), 20000);
+    ensureStarted()
+      .then((chat) => (panelReq.current[p] === id ? api.chatSend(chat, req) : undefined))
+      .catch((e) => e !== STALE && fail(errorText(e)));
+  };
+  /** 面板刷新在等的请求 id 和超时计时；回执到了、切会话、关窗格时清掉 */
+  const panelReq = useRef<Record<string, string>>({});
+  const [waiting, setWaiting] = useState<Record<string, string>>({});
+  const panelTimers = useRef<Record<string, number>>({});
+  const cancelPanels = () => {
+    Object.values(panelTimers.current).forEach(clearTimeout);
+    panelTimers.current = {};
+    panelReq.current = {};
+    setWaiting({});
+  };
+  /** 给面板的数据：还在等自己那次回执时，已有的数据（可能是别的回执带来的）标成 stale，刷新按钮接着转 */
+  const panelData = (p: "usage" | "context") => {
+    const d = state.native[p];
+    return d && waiting[p] && !d.stale ? { ...d, stale: waiting[p] } : d;
   };
 
   /** 会话级设置：立即应用，并记下来供进程重启后重新应用 */
@@ -828,17 +907,34 @@ export function ChatView(props: Props) {
     setSuggestion(null);
     if (!state.items.length) propsRef.current.onTitle(collapsePastes(text).trim().slice(0, 30) || basename(cwd));
     setState((s) => addLocalUser(s, text, imgs));
+    await post(text, imgs);
+  };
+
+  /**
+   * 把用户消息发给当前会话的进程。发送前和失败后都核对代次和实际发送的进程 id：途中切了会话、
+   * 或旧进程退出后同一代里又起了新进程，就不发给新进程，失败也不算到新进程头上。
+   * 正在为另一个历史会话预热（界面还是旧会话、进程已换成新的）时不发
+   */
+  const post = async (text: string, imgs: string[]) => {
+    if (early.current) {
+      setState((s) => system({ ...s, running: false }, "正在打开另一个会话，这条消息没有发出", "error"));
+      return;
+    }
+    const gen = genRef.current;
+    let id: string | null = null;
     try {
-      const id = await ensureStarted();
+      id = await ensureStarted();
+      if (genRef.current !== gen || chatIdRef.current !== id) return;
       await api.chatSend(id, userMessage(text, imgs, sessionIdRef.current));
     } catch (e) {
-      startFailed(e, "发送失败", { running: false });
+      // 启动失败（还没拿到 id）按本代算；发送失败只在那个进程还是当前进程时算（退出了由退出事件收尾）
+      if (genRef.current === gen && (id === null || chatIdRef.current === id)) startFailed(e, "发送失败", { running: false });
     }
   };
 
-  // 一轮结束就发下一条候补；等额度恢复期间先不发（发了也是立刻被拒）
+  // 一轮结束就发下一条候补；等额度恢复期间先不发（发了也是立刻被拒）；正在为别的会话预热时也不发
   useEffect(() => {
-    if (state.running || queuePaused || queueEditing !== null || !queue.length || autoWait) return;
+    if (state.running || queuePaused || queueEditing !== null || !queue.length || autoWait || early.current) return;
     const [next, ...rest] = queue;
     setQueue(rest);
     dispatch(next.text, next.images);
@@ -856,7 +952,7 @@ export function ChatView(props: Props) {
   /** 到点（或点「立即重试」）：有排队的消息就放行队列，否则发「继续」。直接发算用户事先同意冷启动 */
   const autoGo = () => {
     setAutoWait(null);
-    if (state.running) return;
+    if (state.running || early.current) return;
     if (queue.length) {
       if (coldTokens() !== null) ackCold();
       setQueuePaused(false);
@@ -907,8 +1003,14 @@ export function ChatView(props: Props) {
 
   /** 切换到另一个会话：结束当前进程，按新会话（或 --resume）立刻重新预热 */
   const switchTo = (next: ChatState, nextCwd: string) => {
-    // 读历史时已为这个会话提前启动的进程：接着用，不重启
-    const pre = next.sessionId && early.current?.sessionId === next.sessionId ? early.current : null;
+    // 还在读的历史作废（新建对话、切到别的会话后，迟到的结果不再覆盖）；resume 自己调用时切完再认领新序号
+    resumeSeq.current++;
+    setLoadingSession(null);
+    cancelPanels();
+    // 读历史时已为这个会话提前启动的进程：接着用，不重启。只认按这份预热参数起来的（或还在起的），
+    // 当前进程不是它起的（预热失败、进程已退出又换了）就重来
+    const buf = early.current;
+    const pre = next.sessionId && buf?.sessionId === next.sessionId && (chatIdRef.current ? chatIdRef.current === buf.id : !!startingRef.current) ? buf : null;
     early.current = null;
     if (!pre) stopChat();
     filesRef.current = null;
@@ -919,6 +1021,10 @@ export function ChatView(props: Props) {
     setShownFrom(0);
     setColdArmed(false);
     setSuggestion(null);
+    // 输入框换成新会话的草稿；附带的图片、粘贴卡片不跟过去
+    setInput(loadDraft(next.sessionId, nextCwd));
+    setImages([]);
+    setPastes([]);
     setQueue([]);
     setQueuePaused(false);
     setQueueEditing(null);
@@ -930,14 +1036,18 @@ export function ChatView(props: Props) {
     propsRef.current.onTitle(basename(nextCwd));
     if (pre) pre.events.forEach(onEvent);
     else warm();
+    // 用量、上下文面板还开着：上面清掉了它在等的请求，按新会话重新取，免得一直转
+    const p = panelRef.current;
+    if (p === "usage" || p === "context") refreshPanel(p);
   };
 
   /** 没缓存要等云端读历史：同时就按这个会话把进程起起来（claude --resume 启动要好几秒） */
-  const startEarly = (s: ChatSession) => {
+  const startEarly = (s: ChatSession, prefs: { mode: PermissionMode; model: string }) => {
+    // 要离开当前会话了：它的自动继续取消、候补暂停，免得发给正在为新会话预热的进程
+    setAutoWait(null);
+    setQueuePaused(true);
     stopChat();
-    sessionIdRef.current = s.sessionId;
-    cwdRef.current = s.cwd;
-    early.current = { sessionId: s.sessionId, events: [] };
+    early.current = { sessionId: s.sessionId, cwd: s.cwd, mode: prefs.mode, model: prefs.model, events: [] };
     warm();
   };
 
@@ -1044,26 +1154,28 @@ export function ChatView(props: Props) {
     );
 
   const resume = async (s: ChatSession) => {
-    const seq = ++resumeSeq.current;
+    let seq = ++resumeSeq.current;
     setLoadingSession(s);
+    // 这个会话上次的权限模式和模型：预热按它们启动（存在 early 里）；界面上的要等切过去时
+    // 和会话一起换（applyPrefs），不然读历史期间界面还是原会话，偏好会被记到原会话上
+    // 本机没记过的（别处建的、记录被清了）用默认值，不沿用原会话的：原会话开了宽松权限也不能带过去
+    const saved = sessionPrefs()[s.sessionId] ?? { mode: "default" as PermissionMode, model: "" };
+    const applyPrefs = () => {
+      modeRef.current = saved.mode;
+      modelRef.current = saved.model;
+      setMode(saved.mode);
+      setModel(saved.model);
+      lastModel.current = saved.model;
+    };
     try {
       const t0 = performance.now();
       // 有本机缓存就先用它立即显示，云端只补新增的部分（下面 refresh）
       const cached = await api.chatHistoryCached(host.id, s.file).catch(() => null);
       if (seq !== resumeSeq.current) return;
-      // 先恢复这个会话上次的权限模式和模型，再启动进程（预热时就按它们启动）
-      const saved = sessionPrefs()[s.sessionId];
-      if (saved) {
-        setMode(saved.mode);
-        setModel(saved.model);
-        modeRef.current = saved.mode;
-        modelRef.current = saved.model;
-        lastModel.current = saved.model;
-      }
       let lines = cached;
       if (!lines) {
         // 没缓存：进程和读历史同时进行；先读最后 1MB 尽快显示，完整的（最后 3MB，写入缓存）随后补上
-        startEarly(s);
+        startEarly(s, saved);
         lines = await api.chatHistory(host.id, s.file, true);
         if (seq !== resumeSeq.current) return;
       }
@@ -1074,7 +1186,9 @@ export function ChatView(props: Props) {
       nearBottom.current = true;
       const hist = fromHistory(lines);
       const t2 = performance.now();
+      applyPrefs();
       switchTo({ ...hist, sessionId: s.sessionId }, s.cwd);
+      seq = resumeSeq.current;
       cacheFile.current = s.file;
       setShownFrom(Math.max(0, hist.items.length - PAGE));
       // 耗时分段：读取 = SSH 传输 + 解压 + Rust 解析 + IPC；渲染等下一帧画完再记
@@ -1091,7 +1205,11 @@ export function ChatView(props: Props) {
     } catch (e) {
       if (seq === resumeSeq.current) {
         // 已为它提前启动了进程：照样切过去（claude 那边有完整上下文，能接着聊），只是界面上没有历史
-        if (early.current?.sessionId === s.sessionId) switchTo({ ...emptyState, sessionId: s.sessionId }, s.cwd);
+        if (early.current?.sessionId === s.sessionId) {
+          applyPrefs();
+          switchTo({ ...emptyState, sessionId: s.sessionId }, s.cwd);
+          seq = resumeSeq.current;
+        }
         setState((st) => system(st, `读取会话失败：${errorText(e)}`, "error"));
       }
       // 新标签首次载入失败就不会再唤醒，收掉唤醒屏让人看到报错
@@ -1171,12 +1289,7 @@ export function ChatView(props: Props) {
     setSuggestion(null);
     nearBottom.current = true;
     setState((s) => addLocalUser(s, text, []));
-    try {
-      const id = await ensureStarted();
-      await api.chatSend(id, userMessage(text, [], sessionIdRef.current));
-    } catch (e) {
-      startFailed(e, "发送失败", { running: false });
-    }
+    await post(text, []);
   };
 
   /** 从本机选文件传到云主机，把远端路径插进输入框，由 Claude 用 Read 读取（支持图片、PDF、文本等） */
@@ -1714,7 +1827,7 @@ export function ChatView(props: Props) {
       )}
       {panel === "usage" && (
         <UsagePanel
-          data={state.native.usage}
+          data={panelData("usage")}
           tz={tz}
           onRefresh={() => refreshPanel("usage")}
           onSend={(t) => {
@@ -1730,7 +1843,7 @@ export function ChatView(props: Props) {
       )}
       {panel === "context" && (
         <ContextPanel
-          data={state.native.context}
+          data={panelData("context")}
           running={state.running}
           onRefresh={() => refreshPanel("context")}
           onCompact={() => {

@@ -77,7 +77,8 @@ export function withSavedUsage(s: ChatState, u: Omit<SavedUsage, "baseContext">)
   return { ...s, rateLimits: u.rateLimits, usage: { ...s.usage, contextWindow: s.usage.contextWindow ?? u.contextWindow } };
 }
 
-export const draftKey = (hostId: string, cwd: string) => `ccws.draft.${hostId}.${cwd}`;
+/** 输入框草稿：key 是会话 id，还没有会话 id 的新对话用目录 */
+export const draftKey = (hostId: string, sessionOrCwd: string) => `ccws.draft.${hostId}.${sessionOrCwd}`;
 export const TITLES_KEY = "ccws.sessionTitles";
 /** 某个窗格重命名了会话后广播，其他窗格据此刷新标题 */
 export const TITLES_EVENT = "ccws-session-renamed";

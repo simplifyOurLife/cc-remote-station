@@ -461,6 +461,15 @@ export default function App() {
             <span className="muted rail-tagline">让云端 Claude 操作这台电脑</span>
           </div>
         </div>
+        {/* 放在顶部：和会话列表的收起按钮、对话工具栏的 ☰ 在同一高度，鼠标不用上下跑 */}
+        <button
+          className="rail-toggle"
+          title={railCollapsed ? "展开导航" : "收起导航，给工作区让出空间"}
+          aria-label={railCollapsed ? "展开导航" : "收起导航"}
+          onClick={toggleRail}
+        >
+          <span className="fold-chip">{railCollapsed ? "»" : "«"}</span>
+        </button>
         {navItem("hosts", "▣", "主机")}
         {navItem(
           "workspace",
@@ -495,9 +504,18 @@ export default function App() {
           ),
         )}
         <div className="grow" />
-        <button className="rail-toggle" title={railCollapsed ? "展开导航" : "收起导航，给工作区让出空间"} onClick={toggleRail}>
-          {railCollapsed ? "»" : "« 收起"}
-        </button>
+        {updater.current && (
+          <button
+            className="rail-ver"
+            title="当前版本，点击到「设置 · 关于」检查更新"
+            onClick={() => {
+              setSettingsGroup("about");
+              setPage("settings");
+            }}
+          >
+            v{updater.current}
+          </button>
+        )}
       </nav>
 
       <main className="main">
