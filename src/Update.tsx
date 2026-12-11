@@ -55,22 +55,37 @@ export function useUpdater(): Updater {
     }
   };
 
-  const check = useCallback(async () => {
+  // 同一代理下正在查的直接共用（自动检查和手动点击撞上）；代理改了另发一次，只认最后发起的那次
+  const seq = useRef(0);
+  const inflight = useRef<{ proxy: string; done: Promise<Updater["status"]> } | null>(null);
+  /** 最后发起的那次：较早的调用返回它的结果，按钮回执和主状态一致 */
+  const latest = useRef<Promise<Updater["status"]> | null>(null);
+  const check = useCallback((): Promise<Updater["status"]> => {
+    const proxy = loadProxy();
+    if (inflight.current?.proxy === proxy) return inflight.current.done;
+    const my = ++seq.current;
     setChecking(true);
     setError("");
-    let result: Updater["status"];
-    try {
-      const found = await api.updateCheck(loadProxy());
-      setInfo(found);
-      result = found ? "found" : "latest";
-    } catch (e) {
-      setError(errorText(e));
-      result = "error";
-    }
-    setStatus(result);
-    setCheckedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
-    setChecking(false);
-    return result;
+    const done = (async () => {
+      let result: Updater["status"];
+      try {
+        const found = await api.updateCheck(proxy);
+        if (my === seq.current) setInfo(found);
+        result = found ? "found" : "latest";
+      } catch (e) {
+        if (my === seq.current) setError(errorText(e));
+        result = "error";
+      }
+      if (my !== seq.current) return latest.current!;
+      inflight.current = null;
+      setStatus(result);
+      setCheckedAt(new Date().toLocaleTimeString("zh-CN", { hour12: false }));
+      setChecking(false);
+      return result;
+    })();
+    inflight.current = { proxy, done };
+    latest.current = done;
+    return done;
   }, []);
 
   useEffect(() => {
@@ -149,7 +164,7 @@ export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; op
     setInstalling(true);
     setError("");
     try {
-      await api.updateInstall(setProgress);
+      await api.updateInstall(info.version, setProgress);
     } catch (e) {
       setError(errorText(e));
       setInstalling(false);

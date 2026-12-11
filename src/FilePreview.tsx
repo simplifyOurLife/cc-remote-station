@@ -67,7 +67,11 @@ export function FilePreview({
   /** 新开终端标签，cd 到这个目录 */
   onOpenTerminal: (dir: string) => void;
 }) {
-  const [data, setData] = useState<FilePreviewData | null>(null);
+  /** 读到的内容连同它属于哪个文件：只有属于当前文件的才拿来显示、复制路径和下载，切换文件后同步失效 */
+  const [loaded, setLoaded] = useState<{ key: string; data: FilePreviewData } | null>(null);
+  const fileKey = `${hostId}\n${cwd}\n${target.path}`;
+  const data = loaded?.key === fileKey ? loaded.data : null;
+  const setData = (d: FilePreviewData | null) => setLoaded(d && { key: fileKey, data: d });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>("code");
@@ -76,16 +80,23 @@ export function FilePreview({
   const isMd = /\.(md|markdown)$/i.test(target.path);
   const fullPath = data?.path ?? target.path;
 
+  /** 请求序号：只认最新一次的结果和结束状态，切换文件后先发出的请求迟到也不会盖掉当前文件 */
+  const seq = useRef(0);
   const load = () => {
+    const my = ++seq.current;
     setLoading(true);
     setError(null);
     api
       .filePreview(hostId, cwd, target.path)
-      .then(setData, (e) => {
-        setData(null);
-        setError(errorText(e));
-      })
-      .finally(() => setLoading(false));
+      .then(
+        (d) => my === seq.current && setData(d),
+        (e) => {
+          if (my !== seq.current) return;
+          setData(null);
+          setError(errorText(e));
+        },
+      )
+      .finally(() => my === seq.current && setLoading(false));
   };
   useEffect(() => {
     setData(null);
@@ -117,7 +128,8 @@ export function FilePreview({
   }, [codeHtml, mode]);
 
   const download = async () => {
-    if (!data) return;
+    // 加载中（切换文件、刷新）不下载：手里的 data 可能还是上一个文件的
+    if (!data || loading) return;
     const dest = await save({ defaultPath: basename(data.path) });
     if (!dest) return;
     api.fileDownload(hostId, cwd, data.path, dest).then(

@@ -50,7 +50,6 @@ export interface HostTool {
 export type SettingsField =
   | "roots"
   | "commandMode"
-  | "commandAllowlist"
   | "remotePort"
   | "device"
   | "builtinAlias"
@@ -82,12 +81,19 @@ export interface Privacy {
 export interface Grant {
   /** 主机 id；本机程序为空 */
   host: string;
+  /** 授权时的登录身份；换了地址或账号就不再生效。撤销时原样传回 */
+  login?: string;
   /** 受保护文件的绝对路径；null 为剪贴板 */
   file: string | null;
 }
 
-/** settings_save 的参数：隐私只传改了的字段，后端在设置锁里合并 */
-export type SettingsPatch = Omit<Pick<Settings, SettingsField>, "privacy"> & { privacy?: Partial<Privacy> };
+/** settings_save 的参数：只传改了的字段（隐私也只传改了的项），后端在设置锁里合并；
+ *  白名单只传增删，不传整份列表，确认弹窗同时加的规则不会被盖掉 */
+export type SettingsPatch = Partial<Omit<Pick<Settings, SettingsField>, "privacy">> & {
+  privacy?: Partial<Privacy>;
+  allowlistAdd?: string[];
+  allowlistRemove?: string[];
+};
 
 /** 网关对一次调用做了什么（操作记录里的 privacy 字段） */
 export interface PrivacyStats {
@@ -205,6 +211,8 @@ export interface TrustedKey {
 
 export interface NeedSecret {
   hostId: string;
+  /** 输入的密码/口令按这个键放进 secrets（主机 id + 登录身份）：主机改了身份后旧输入不会被拿去登新身份 */
+  secretKey: string;
   hostName: string;
   kind: "password" | "passphrase";
   /** 刚才试过的密码不对 */
@@ -343,11 +351,13 @@ export interface ChatStartArgs {
 export type CmdError =
   | ({ code: "hostKeyUnknown" } & TrustedKey)
   | ({ code: "needSecret" } & NeedSecret)
+  /** 主机配置已保存、写凭据失败：saved 是保存后的主机（新建的带上了 id） */
+  | { code: "partlySaved"; saved: Host; message: string }
   | { code: "failed"; message: string };
 
 export interface OpenOptions {
   trust: TrustedKey | null;
-  /** 弹窗里临时输入的密码/口令，按主机 id（含跳板机） */
+  /** 弹窗里临时输入的密码/口令，按 NeedSecret.secretKey（含跳板机） */
   secrets: Record<string, string>;
   /** 认证成功后把 secrets 存入系统凭据管理器 */
   remember: boolean;
@@ -385,8 +395,11 @@ const preconnectAt = new Map<string, number>();
 
 export const api = {
   hostsList: () => invoke<Host[]>("hosts_list"),
-  /** secret: undefined 不改；"" 删除；其他写入系统凭据管理器 */
+  /** secret: undefined 不改；"" 删除；其他写入系统凭据管理器。
+   *  host.id 为空是新建；非空是更新，找不到这条（已被删除）会报错。新建的 id 由后端分配 */
   hostSave: (host: Host, secret?: string) => invoke<Host>("host_save", { host, secret }),
+  /** 批量导入：id 由后端分配，传入的 id 只当同批跳板引用的临时标记；整批一次写入，失败什么都没写 */
+  hostsImport: (hosts: Host[]) => invoke<Host[]>("hosts_import", { hosts }),
   hostDelete: (id: string) => invoke<void>("host_delete", { id }),
   terminalOpen: (hostId: string, cols: number, rows: number, opts: OpenOptions, onData: Channel<ArrayBuffer>) =>
     invoke<string>("terminal_open", { hostId, cols, rows, ...opts, onData }),
@@ -394,7 +407,8 @@ export const api = {
     invoke<void>("terminal_write", { id, data: Array.from(data) }),
   terminalResize: (id: string, cols: number, rows: number) =>
     invoke<void>("terminal_resize", { id, cols, rows }),
-  terminalClose: (id: string, killSession = false) => invoke<void>("terminal_close", { id, killSession }),
+  /** 返回远端程序是否确认已结束（普通终端：关闭后远端报了退出状态；tmux：kill-session 成功） */
+  terminalClose: (id: string, killSession = false) => invoke<boolean>("terminal_close", { id, killSession }),
   /** 回答登录中途的验证码弹窗；null 表示取消 */
   sshPromptAnswer: (id: string, answers: string[] | null) => invoke<void>("ssh_prompt_answer", { id, answers }),
   /** 检查云主机环境：claude 是否安装、是否登录、有没有 tmux；没连接会自动连上 */
@@ -408,11 +422,11 @@ export const api = {
   },
   /** 检查新版本；proxy 为空走系统代理；没有新版本返回 null */
   updateCheck: (proxy: string) => invoke<UpdateInfo | null>("update_check", { proxy }),
-  /** 下载并安装刚检查到的版本，完成后应用重启 */
-  updateInstall: (onProgress: (p: UpdateProgress) => void) => {
+  /** 下载并安装刚检查到的版本，完成后应用重启；version 是界面上显示的版本，和后端待安装的不一致时报错不装 */
+  updateInstall: (version: string, onProgress: (p: UpdateProgress) => void) => {
     const ch = new Channel<UpdateProgress>();
     ch.onmessage = onProgress;
-    return invoke<void>("update_install", { onProgress: ch });
+    return invoke<void>("update_install", { version, onProgress: ch });
   },
   /** 回答命令确认弹窗；always 时 rule 加进白名单 */
   commandConfirmAnswer: (id: string, decision: "once" | "always" | "deny", rule: string | null) =>
@@ -456,6 +470,10 @@ export const api = {
     invoke<string>("chat_start", { args, onEvent }),
   chatSend: (id: string, message: unknown) => invoke<void>("chat_send", { id, message }),
   chatStop: (id: string) => invoke<void>("chat_stop", { id }),
+  /** 终端交接前：停掉这台主机上所有在写这个会话的对话进程（含启动中的）并等远端确认退出（最多 15 秒），返回是否都确认了 */
+  chatWaitSession: (hostId: string, sessionId: string) => invoke<boolean>("chat_wait_session", { hostId, sessionId }),
+  /** 用户看过「没能确认已退出」仍选择打开终端：清掉这个会话没确认退出的记录 */
+  chatAckSession: (hostId: string, sessionId: string) => invoke<void>("chat_ack_session", { hostId, sessionId }),
   /** dir 有值只读该工作目录的会话；null 扫全部目录最近的会话 */
   chatSessions: (hostId: string, dir: string | null) => invoke<ChatSession[]>("chat_sessions", { hostId, dir }),
   /** 云主机的时区：对话里的时间按 Claude 运行的地方显示 */
@@ -493,7 +511,7 @@ export function hostToolbox(h: Host): string[] {
 
 export function errorText(e: unknown): string {
   const err = e as CmdError;
-  if (err?.code === "failed") return err.message;
+  if (err?.code === "failed" || err?.code === "partlySaved") return err.message;
   if (err?.code === "needSecret") return `${err.hostName} 需要${err.kind === "password" ? "密码" : "私钥口令"}，请先打开终端连接并输入`;
   if (err?.code === "hostKeyUnknown") return `尚未信任 ${err.host} 的主机密钥，请先打开终端连接确认`;
   return String(e);

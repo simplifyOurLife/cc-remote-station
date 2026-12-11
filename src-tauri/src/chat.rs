@@ -32,7 +32,40 @@ pub const CLAUDE_PATH_SETUP: &str = concat!(
 const PERMISSION_MODES: [&str; 4] = ["default", "acceptEdits", "plan", "bypassPermissions"];
 
 pub struct ChatHandle {
-    pub tx: mpsc::UnboundedSender<String>,
+    /// 写 stdin；停止时取走丢掉（句柄留到后台任务收完尾自己移出，期间还能等它停下）
+    pub tx: Option<mpsc::UnboundedSender<String>>,
+    /// 后台任务收完尾时变成 Some：true 是收到了远端的退出（退出码/信号，或进程退出后远端关了通道），
+    /// false 是没等到远端确认、只是本机发了关闭
+    pub done: tokio::sync::watch::Receiver<Option<bool>>,
+    pub host_id: String,
+    /// 这个进程在写的会话：启动时是继续的那个（分叉的不算），之后按输出里的 session_id 更新
+    pub session: Arc<std::sync::Mutex<Option<String>>>,
+}
+
+/// 停止时等进程自己退出（关 stdin 后 claude 收尾）最多这么久，之后关通道
+const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+/// 关通道后再等远端报退出（sshd 结束进程时发退出码或信号）最多这么久
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// 等远端报进程退出：收到退出码或退出信号返回 true；远端关了通道返回 closed_counts；
+/// 本机接收端结束（连接断了，远端什么也没说）和超时都是 false
+async fn wait_exit(channel: &mut russh::Channel<russh::client::Msg>, limit: std::time::Duration, code: &mut Option<u32>, closed_counts: bool) -> bool {
+    tokio::time::timeout(limit, async {
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::ExitStatus { exit_status }) => {
+                    *code = Some(exit_status);
+                    return true;
+                }
+                Some(ChannelMsg::ExitSignal { .. }) => return true,
+                Some(ChannelMsg::Close) => return closed_counts,
+                None => return false,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap_or(false)
 }
 
 pub struct StartOptions {
@@ -47,14 +80,8 @@ pub struct StartOptions {
 }
 
 /// 启动云端 claude 进程。stdout 每行 JSON 原样推给前端；stderr 包成 {type:"stderr"}；
-/// 进程结束发 {type:"exit"}。返回的 tx 用来写 stdin（每条一行 JSON）。
-pub async fn start(
-    app: AppHandle,
-    id: String,
-    conn: Arc<Conn>,
-    opts: StartOptions,
-    events: Channel<Value>,
-) -> Result<mpsc::UnboundedSender<String>> {
+/// 进程结束发 {type:"exit"}。返回的句柄里 tx 用来写 stdin（每条一行 JSON），丢掉它即停止。
+pub async fn start(app: AppHandle, id: String, host_id: String, conn: Arc<Conn>, opts: StartOptions, events: Channel<Value>) -> Result<ChatHandle> {
     ensure!(PERMISSION_MODES.contains(&opts.permission_mode.as_str()), "未知权限模式");
     let mut args = format!(
         "claude -p --input-format stream-json --output-format stream-json --verbose \
@@ -83,18 +110,31 @@ pub async fn start(
     channel.exec(true, format!("bash -lc {}", shell_quote(&script))).await?;
 
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (done_tx, done) = tokio::sync::watch::channel(None);
+    let session = Arc::new(std::sync::Mutex::new(opts.resume.clone().filter(|_| !opts.fork)));
+    let writing = session.clone();
+    let owner = host_id.clone();
     tokio::spawn(async move {
         let _conn = conn;
         let (mut out_buf, mut err_buf) = (Vec::new(), Vec::new());
         let mut code = None;
+        // 进程确实退出了：远端报了退出、或自己结束后远端关了通道才算；连接断了（接收端结束）、
+        // 本机写不进去、停止时没等到远端报退出的都不算
+        let mut confirmed = false;
         loop {
             tokio::select! {
                 msg = channel.wait() => match msg {
                     Some(ChannelMsg::Data { data }) => {
                         out_buf.extend_from_slice(&data);
                         for line in take_lines(&mut out_buf) {
-                            let value = serde_json::from_str(&line)
+                            let value: Value = serde_json::from_str(&line)
                                 .unwrap_or_else(|_| json!({ "type": "stdout", "text": line }));
+                            if let Some(sid) = value.get("session_id").and_then(Value::as_str) {
+                                let mut cur = writing.lock().unwrap();
+                                if cur.as_deref() != Some(sid) {
+                                    *cur = Some(sid.to_string());
+                                }
+                            }
                             let _ = events.send(value);
                         }
                     }
@@ -105,7 +145,11 @@ pub async fn start(
                         }
                     }
                     Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
-                    Some(ChannelMsg::Close) | None => break,
+                    Some(ChannelMsg::Close) => {
+                        confirmed = true;
+                        break;
+                    }
+                    None => break,
                     _ => {}
                 },
                 line = rx.recv() => match line {
@@ -114,9 +158,16 @@ pub async fn start(
                             break;
                         }
                     }
+                    // 停止：先关 stdin 让进程自己收尾退出（远端报退出码，或退出后关通道）；超时就关通道，
+                    // 再等远端报退出（只回一个关闭不算：russh 的 close 只是把请求放进发送队列，进程可能还在）。
+                    // 收尾完成才算停下，终端交接据此判断能不能开终端，免得两个进程同时写一个会话
                     None => {
                         let _ = channel.eof().await;
-                        let _ = channel.close().await;
+                        confirmed = wait_exit(&mut channel, EXIT_WAIT, &mut code, true).await;
+                        if !confirmed {
+                            let _ = channel.close().await;
+                            confirmed = wait_exit(&mut channel, CLOSE_WAIT, &mut code, false).await;
+                        }
                         break;
                     }
                 },
@@ -126,10 +177,17 @@ pub async fn start(
         if !err_buf.is_empty() {
             let _ = events.send(json!({ "type": "stderr", "text": String::from_utf8_lossy(&err_buf) }));
         }
-        app.state::<AppState>().chats.lock().unwrap().remove(&id);
         let _ = events.send(json!({ "type": "exit", "code": code }));
+        // 没确认退出：按（主机，会话）记下，一直留到用户在交接时明确选择仍然打开终端（chat_ack_session），
+        // 之后来的交接不管隔多久都能看到。先记录、再发结果、最后移出表：交接要么取到句柄等得到结果，要么查得到记录
+        let state = app.state::<AppState>();
+        if !confirmed && let Some(s) = writing.lock().unwrap().clone() {
+            state.chat_unconfirmed.lock().unwrap().insert((owner, s));
+        }
+        let _ = done_tx.send(Some(confirmed));
+        state.chats.lock().unwrap().remove(&id);
     });
-    Ok(tx)
+    Ok(ChatHandle { tx: Some(tx), done, host_id, session })
 }
 
 /// 从缓冲区取出所有完整行，剩余半行留在缓冲区
@@ -556,5 +614,5 @@ pub fn shell_quote(s: &str) -> String {
 pub fn send(state: &AppState, id: &str, line: String) -> Result<()> {
     let chats = state.chats.lock().unwrap();
     let chat = chats.get(id).context("对话进程已结束")?;
-    chat.tx.send(line).ok().context("对话进程已结束")
+    chat.tx.as_ref().context("对话进程已结束")?.send(line).ok().context("对话进程已结束")
 }

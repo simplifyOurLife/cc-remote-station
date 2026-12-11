@@ -91,17 +91,23 @@ static LOCAL_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 /// host:port 是不是内置服务自己（旧版 SSE 直连映射不能指过来：那样绕开按主机的授权）
 pub fn is_self(host: &str, port: u16) -> bool {
     let ours = LOCAL_PORT.get() == Some(&port) || FORWARD_PORT.get() == Some(&port);
-    let loopback = host.eq_ignore_ascii_case("localhost")
-        || host.parse::<std::net::IpAddr>().map(|ip| ip.to_canonical()).is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified());
-    ours && loopback
+    ours && (host.eq_ignore_ascii_case("localhost") || host.parse().is_ok_and(reaches_us))
+}
+
+/// 连这个地址能不能到内置服务：服务只听 127.0.0.1（0.0.0.0 在 Linux 上连的也是它）；
+/// 127.0.0.2 等其他回环地址、::1 上同端口可以是别的独立服务，不算
+fn reaches_us(ip: std::net::IpAddr) -> bool {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(v4) => v4 == std::net::Ipv4Addr::LOCALHOST || v4.is_unspecified(),
+        std::net::IpAddr::V6(_) => false,
+    }
 }
 
 /// 转发拨号的实际地址是不是本机程序用的固定端口。配置里的名字可能解析到这里（is_self 只认字面地址），
 /// 转发连接到了固定端口、登记又过期的话会被当成本机程序，所以拨号时按解析结果再拦一次。
 /// 转发进来的连接只该接到转发端口
 pub fn is_local_entry(addr: std::net::SocketAddr) -> bool {
-    let ip = addr.ip().to_canonical();
-    LOCAL_PORT.get() == Some(&addr.port()) && (ip.is_loopback() || ip.is_unspecified())
+    LOCAL_PORT.get() == Some(&addr.port()) && reaches_us(addr.ip())
 }
 
 /// 启动服务（只听 127.0.0.1），返回（本机程序用的端口，SSH 反向转发用的端口）。
@@ -160,7 +166,7 @@ impl Connected<IncomingStream<'_, tokio::net::TcpListener>> for Peer {
     fn connect_info(s: IncomingStream<'_, tokio::net::TcpListener>) -> Self {
         let local = s.io().local_addr().map_or(0, |a| a.port());
         match crate::ssh::peer_host(s.remote_addr().port(), local) {
-            Some(id) => Peer::Forwarded(Some(id)),
+            Some(principal) => Peer::Forwarded(Some(principal)),
             None if FORWARD_PORT.get() == Some(&local) => Peer::Forwarded(None),
             None => Peer::Local,
         }
@@ -173,8 +179,14 @@ fn peer_of(st: &McpState, peer: &Peer) -> Result<Option<Host>, Response> {
     match peer {
         Peer::Local => Ok(None),
         Peer::Forwarded(None) => Err((StatusCode::FORBIDDEN, "认不出发起请求的主机（转发连接的来源登记已失效），请重试").into_response()),
-        Peer::Forwarded(Some(id)) => {
-            st.hosts.get(id).map(Some).map_err(|_| (StatusCode::FORBIDDEN, "发起请求的主机已不在主机列表里").into_response())
+        // 登记的是建 SSH 连接时的 id + 登录身份：主机记录换了地址或账号后，旧连接上的请求不算新身份的
+        Peer::Forwarded(Some(principal)) => {
+            let id = principal.split('#').next().unwrap_or_default();
+            let host = st.hosts.get(id).map_err(|_| (StatusCode::FORBIDDEN, "发起请求的主机已不在主机列表里").into_response())?;
+            if host.principal() != *principal {
+                return Err((StatusCode::FORBIDDEN, "这台主机的登录身份已更改，旧连接上的请求被拒绝").into_response());
+            }
+            Ok(Some(host))
         }
     }
 }

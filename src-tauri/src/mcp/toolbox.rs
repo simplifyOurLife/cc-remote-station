@@ -67,12 +67,20 @@ impl Toolbox {
     }
 
     /// 配置保存后调用：结束已删除、已停用或参数改过的进程，下次请求按新配置启动
+    /// 正在启动的槽（锁被占着）等它启动完再按当时的配置查一次，免得停用、改参数前起的进程留下来
     pub fn prune(&self) {
         let items = self.settings.read().unwrap().toolbox.clone();
         for slot in self.slots.lock().unwrap().values() {
-            let Ok(mut slot) = slot.try_lock() else { continue };
-            if slot.as_ref().is_some_and(|p| !items.iter().any(|i| i.enabled && *i == p.item)) {
-                slot.take().unwrap().kill();
+            match slot.try_lock() {
+                Ok(mut slot) => prune_slot(&mut slot, &items),
+                Err(_) => {
+                    let (slot, settings) = (slot.clone(), self.settings.clone());
+                    tauri::async_runtime::spawn(async move {
+                        let mut slot = slot.lock().await;
+                        let items = settings.read().unwrap().toolbox.clone();
+                        prune_slot(&mut slot, &items);
+                    });
+                }
             }
         }
     }
@@ -89,6 +97,11 @@ impl Toolbox {
     async fn proc(&self, item: &ToolboxItem) -> Result<Arc<StdioProc>> {
         let slot = self.slots.lock().unwrap().entry(item.name.clone()).or_default().clone();
         let mut slot = slot.lock().await;
+        // 调用方拿配置快照到这里之间可能刚保存过：先确认快照还是当前配置，再复用或清理槽里的进程——
+        // 过期的请求直接失败，不能按旧快照把别的请求按新配置起的进程当成不匹配结束掉。
+        // 启动完发布前再查一次（保存后的 prune 可能在建槽之前就跑完了，看不到这个槽）
+        let current = || self.enabled(&item.name).is_some_and(|i| i == *item);
+        ensure!(current(), "「{}」的配置刚改过或已停用", item.name);
         if let Some(p) = slot.as_ref().filter(|p| p.alive() && p.item == *item) {
             return Ok(p.clone());
         }
@@ -96,6 +109,10 @@ impl Toolbox {
             old.kill();
         }
         let p = StdioProc::spawn(item.clone()).await?;
+        if !current() {
+            p.kill();
+            bail!("「{}」的配置刚改过或已停用", item.name);
+        }
         *slot = Some(p.clone());
         Ok(p)
     }
@@ -106,8 +123,8 @@ impl Toolbox {
             match &item.source {
                 Source::Stdio { .. } => {
                     let p = StdioProc::spawn(item.clone()).await?;
+                    let _reaper = Reaper(Some(p.clone()));
                     let list = p.request("tools/list", Some(json!({})), Duration::from_secs(60)).await;
-                    p.kill();
                     summarize(p.init.get().unwrap_or(&Value::Null), &rpc_result(list?)?)
                 }
                 Source::Http { url, headers, legacy_sse: false } => self.test_http(url, headers).await,
@@ -440,6 +457,24 @@ fn audit_call(st: &McpState, server: &str, host: Option<&str>, req: &Value, resp
     super::record(st, &entry);
 }
 
+/// 槽里的进程已删除、停用或参数改过就结束
+fn prune_slot(slot: &mut Option<Arc<StdioProc>>, items: &[ToolboxItem]) {
+    if slot.as_ref().is_some_and(|p| !items.iter().any(|i| i.enabled && *i == p.item)) {
+        slot.take().unwrap().kill();
+    }
+}
+
+/// 丢掉时结束进程：启动、测试被超时丢掉时也要结束（读输出的任务还持着 Arc，进程不会自己退）
+struct Reaper(Option<Arc<StdioProc>>);
+
+impl Drop for Reaper {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            p.kill();
+        }
+    }
+}
+
 /// 一个本机 stdio MCP 进程。云端各会话的请求 id 会撞，转发时换成这里自增的 id
 struct StdioProc {
     item: ToolboxItem,
@@ -494,15 +529,11 @@ impl StdioProc {
         });
         tokio::spawn(p.clone().read_stdout(stdout));
         tokio::spawn(p.clone().read_stderr(stderr));
-        let handshake = async {
-            let init = rpc_result(p.request("initialize", Some(init_params()), START_TIMEOUT).await?)?;
-            let _ = p.init.set(init);
-            p.write(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await
-        };
-        if let Err(e) = handshake.await {
-            p.kill();
-            return Err(e.context("握手失败"));
-        }
+        let mut guard = Reaper(Some(p.clone()));
+        let init = rpc_result(p.request("initialize", Some(init_params()), START_TIMEOUT).await.context("握手失败")?).context("握手失败")?;
+        let _ = p.init.set(init);
+        p.write(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).await.context("握手失败")?;
+        guard.0 = None;
         Ok(p)
     }
 
@@ -592,7 +623,7 @@ impl StdioProc {
     fn kill(&self) {
         self.alive.store(false, Ordering::SeqCst);
         if let Some(pid) = self.pid {
-            super::tasks::kill_tree(pid);
+            let _ = super::tasks::kill_tree(pid);
         }
         let _ = self.child.lock().unwrap().start_kill();
     }

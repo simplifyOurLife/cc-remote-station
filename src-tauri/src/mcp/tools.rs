@@ -290,12 +290,20 @@ pub async fn call(st: &McpState, gw: &mut Gateway<'_>, name: &str, args: &Value,
             blocking(move || search_files(&dir, &opts)).await?
         }
         "run_command" => run_command(st, gw, args, host).await?,
-        "command_output" => command_output(st, args).await?,
+        "command_output" => command_output(st, args, owner(host).as_deref()).await?,
         "stop_command" => {
-            let task = st.tasks.get(str_arg(args, "task_id")?).context("任务不存在")?;
-            task.kill();
-            task.wait(0, Duration::from_secs(5), true).await;
-            format!("已停止任务 {}", task.id)
+            let task = st.tasks.get(str_arg(args, "task_id")?, owner(host).as_deref()).context("任务不存在")?;
+            if task.exited() {
+                format!("任务 {} 已经结束，退出码 {}", task.id, exit_text(task.exit()))
+            } else {
+                // 只有确认退出了（拿到退出状态）才报已停止：结束进程失败、5 秒内没收完尾、读不到退出状态的都如实报错
+                let killed = task.kill().await;
+                task.wait(0, Duration::from_secs(5), true).await;
+                if !task.exited() {
+                    bail!("任务 {} 不能确认已停止（{}）。可稍后用 command_output 查看状态或再次停止", task.id, unconfirmed(&task, killed));
+                }
+                format!("已停止任务 {}", task.id)
+            }
         }
         "clipboard_read" => {
             gw.check_clipboard().await?;
@@ -725,7 +733,7 @@ async fn run_command(st: &McpState, gw: &Gateway<'_>, args: &Value, host: Option
     if let Some(rule) = st.approvals.check(&st.app, mode, &allowlist, who, command, &cwd_text, sensitive.as_deref()).await? {
         add_rule(st, &rule)?;
     }
-    let task = st.tasks.spawn(command, &cwd, gw.english_output())?;
+    let task = st.tasks.spawn(command, &cwd, gw.english_output(), owner(host))?;
     if args["background"].as_bool().unwrap_or(false) {
         return Ok(format!(
             "已在后台启动，任务 id：{}。用 command_output（task_id={}）取输出，stop_command 停止。",
@@ -738,10 +746,15 @@ async fn run_command(st: &McpState, gw: &Gateway<'_>, args: &Value, host: Option
     task.wait(0, Duration::from_secs(limit.unwrap_or(FOREGROUND_SECS)), true).await;
     if !task.is_done() {
         if let Some(t) = limit {
-            task.kill();
+            let killed = task.kill().await;
             task.wait(0, Duration::from_secs(5), true).await;
             let chunk = task.read_from(0);
-            bail!("命令超时（{t} 秒），已结束整个进程树。已产生的输出：\n{}", filter.apply(&chunk.text));
+            let what = if task.exited() {
+                "已结束整个进程树".to_string()
+            } else {
+                format!("不能确认已结束（{}），任务 id：{}", unconfirmed(&task, killed), task.id)
+            };
+            bail!("命令超时（{t} 秒），{what}。已产生的输出：\n{}", filter.apply(&chunk.text));
         }
         let chunk = task.read_from(0);
         let recent = OutFilter { tail_lines: filter.tail_lines.or(Some(5)), ..filter }.apply(&chunk.text);
@@ -754,30 +767,60 @@ async fn run_command(st: &McpState, gw: &Gateway<'_>, args: &Value, host: Option
         ));
     }
     let chunk = task.read_from(0);
-    Ok(format!("退出码：{}\n{}", exit_text(chunk.exit), filter.apply(&chunk.text)))
+    let code = match task.wait_error() {
+        Some(e) => format!("未知（等进程退出时出错：{e}）"),
+        None => exit_text(chunk.exit),
+    };
+    Ok(format!("退出码：{code}\n{}", filter.apply(&chunk.text)))
 }
 
-/// 确认弹窗里选了「总是允许」：规则加进白名单并保存
+/// 确认弹窗里选了「总是允许」：规则加进白名单并保存。先写副本、写盘成功才换进内存：
+/// 写失败时报错（本次命令不执行），白名单照旧，下一次请求仍按原规则确认
 fn add_rule(st: &McpState, rule: &str) -> Result<()> {
     let rule = rule.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut s = st.guard.settings.write().unwrap();
     if !rule.is_empty() && !s.command_allowlist.contains(&rule) {
-        s.command_allowlist.push(rule);
-        s.save(&st.settings_path)?;
+        let mut next = s.clone();
+        next.command_allowlist.push(rule);
+        next.save(&st.settings_path)?;
+        *s = next;
     }
     Ok(())
 }
 
-async fn command_output(st: &McpState, args: &Value) -> Result<String> {
+/// 结束进程后仍没确认退出的原因
+fn unconfirmed(task: &Task, killed: Result<()>) -> String {
+    match (task.wait_error(), killed) {
+        (Some(e), _) => format!("读不到进程的退出状态：{e}"),
+        (None, Err(e)) => format!("结束进程失败：{e:#}"),
+        (None, Ok(())) => "已请求结束，5 秒内还没确认退出".into(),
+    }
+}
+
+/// 任务状态文字：退出状态未知的单独说明
+fn task_state(task: &Task) -> String {
+    match (task.exit(), task.wait_error()) {
+        (None, _) => "运行中".into(),
+        (Some(_), Some(e)) => format!("输出已结束，退出状态未知（{e}）"),
+        (Some(code), None) => format!("已结束，退出码 {}", exit_text(Some(code))),
+    }
+}
+
+/// 命令任务的属主：发起的主机 id + 登录身份（同一条主机记录换了地址或账号就是另一个属主，看不到旧身份的任务）；
+/// 本机其他程序直连为 None，只管本机程序自己起的任务
+fn owner(host: Option<&Host>) -> Option<String> {
+    host.map(Host::principal)
+}
+
+async fn command_output(st: &McpState, args: &Value, owner: Option<&str>) -> Result<String> {
     let Some(id) = args["task_id"].as_str() else {
         let mut out = String::new();
-        for t in st.tasks.list() {
-            let state = if t.is_done() { exit_text(t.read_from(usize::MAX).exit) } else { "运行中".into() };
-            let _ = writeln!(out, "{}  [{state}]  {}s  {}", t.id, t.elapsed_secs(), t.command);
+        for t in st.tasks.list(owner) {
+            let _ = writeln!(out, "{}  [{}]  {}s  {}", t.id, task_state(&t), t.elapsed_secs(), t.command);
         }
         return Ok(if out.is_empty() { "（没有任务）".into() } else { out });
     };
-    let task: std::sync::Arc<Task> = st.tasks.get(id).context("任务不存在（可能已被清理）")?;
+    let task: std::sync::Arc<Task> = st.tasks.get(id, owner).context("任务不存在（可能已被清理）")?;
     let filter = OutFilter::from_args(args)?;
     let offset = args["offset"].as_u64().unwrap_or(0) as usize;
     let until = args["until"].as_str().map(regex::Regex::new).transpose().context("until 不是合法正则")?;
@@ -794,7 +837,7 @@ async fn command_output(st: &McpState, args: &Value) -> Result<String> {
     let state = match chunk.exit {
         None if missed => format!("运行中（已 {} 秒），等待时间内没出现 until 匹配的行", task.elapsed_secs()),
         None => format!("运行中（已 {} 秒）", task.elapsed_secs()),
-        Some(code) => format!("已结束，退出码 {}", exit_text(Some(code))),
+        Some(_) => task_state(&task),
     };
     let skipped = if chunk.skipped { "（最早的输出已超出缓存被丢弃）\n" } else { "" };
     Ok(format!("状态：{state}\nnext_offset：{}\n{skipped}{}", chunk.next_offset, filter.apply(&chunk.text)))

@@ -107,6 +107,8 @@
 .chat-session-list {
   flex: 1;
   overflow-y: auto;
+  /* 会话卡悬停的扫描光平移到卡片外，clip-path 只裁画面不裁滚动范围，不禁的话会闪出横向滚动条 */
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
   gap: 4px;

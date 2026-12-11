@@ -59,6 +59,8 @@ interface Props {
   onFocus: () => void;
   onSplit: (dir: "row" | "col") => void;
   onClose: () => void;
+  /** 窗格卸载（关闭）时调用，done 为远端程序是否确认已结束（见 api.terminalClose）；没连着时按之前是否已正常退出算 */
+  onClosed?: (done: Promise<boolean>) => void;
   onControl: (ctl: PaneControl | null) => void;
   /** 连接状态变化（主机页的状态灯用）；null = 已退出或窗格关闭 */
   onConn: (st: ConnState | null) => void;
@@ -74,6 +76,8 @@ export function TerminalView(props: Props) {
   const searchRef = useRef<SearchAddon | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const idRef = useRef<string | null>(null);
+  /** 远端程序已正常退出（收到退出码），重新连上后清掉 */
+  const exitedRef = useRef(false);
   const webglLost = useRef(false);
   const reloadWebgl = useRef<() => void>(() => {});
   /** 最近一次尚未收到输出的按键时间（诊断回显延迟用） */
@@ -298,8 +302,12 @@ export function TerminalView(props: Props) {
       propsRef.current.onControl(null);
       observer.disconnect();
       clearTimeout(retryRef.current.timer);
-      // 用户关窗格/标签：顺带结束远端 tmux 会话
-      if (idRef.current) api.terminalClose(idRef.current, true);
+      // 用户关窗格/标签：顺带结束远端 tmux 会话。
+      // 没连着（重连中、已退出）的：普通终端远端报过退出才算结束；tmux 脱离后会话可能还在，不算
+      const done = idRef.current
+        ? api.terminalClose(idRef.current, true).catch(() => false)
+        : Promise.resolve(exitedRef.current && !session);
+      propsRef.current.onClosed?.(done);
       typeAhead.dispose();
       term.dispose();
     };
@@ -351,6 +359,7 @@ export function TerminalView(props: Props) {
       .then((id) => {
         if (cancelled) return api.terminalClose(id);
         idRef.current = id;
+        exitedRef.current = false;
         quietUntil.current = performance.now() + 5000;
         retryRef.current.count = 0;
         setFails({ n: 0, at: 0 });
@@ -389,6 +398,7 @@ export function TerminalView(props: Props) {
         term.write("\r\n\x1b[33m[连接已断开，正在重连…]\x1b[0m\r\n");
         scheduleRetry();
       } else {
+        exitedRef.current = true;
         setStatus({ kind: "exited", code: e.payload.exitCode });
       }
     });
@@ -421,7 +431,7 @@ export function TerminalView(props: Props) {
 
   const submitSecret = (need: NeedSecret) => {
     if (!secretInput) return;
-    setSecrets((s) => ({ ...s, [need.hostId]: secretInput }));
+    setSecrets((s) => ({ ...s, [need.secretKey]: secretInput }));
     setAttempt((n) => n + 1);
   };
 

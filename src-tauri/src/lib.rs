@@ -46,6 +46,8 @@ pub struct AppState {
     forwarders: forward::Forwarders,
     /// 每台主机一把「正在建连接」的锁：同一台不重复连，不同主机互不阻塞
     connecting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// 每台主机的配置版本：保存、删除时加一（在 conns 锁里），按旧配置连上的连接不再入池
+    host_gen: Mutex<HashMap<String, u64>>,
     /// 登录中途的验证码等输入：弹窗问用户
     prompter: ssh::Prompter,
     /// 云端执行本机命令前的弹窗确认
@@ -53,6 +55,10 @@ pub struct AppState {
     terminals: Mutex<HashMap<String, TermHandle>>,
     /// 图形对话进程（chat id → stdin 写入端）
     chats: Mutex<HashMap<String, chat::ChatHandle>>,
+    /// 正在启动的对话进程：id → （主机，它继续的会话）
+    chat_launching: Mutex<HashMap<String, (String, Option<String>)>>,
+    /// 没确认退出的对话进程写过的（主机，会话）：交接时要用户确认，确认后才清掉
+    chat_unconfirmed: Mutex<std::collections::HashSet<(String, String)>>,
 }
 
 /// 前端靠 code 区分需要弹窗处理的情况（确认主机密钥、输入密码）和普通失败
@@ -61,7 +67,9 @@ pub struct AppState {
 enum CmdError {
     HostKeyUnknown { host: String, port: u16, fingerprint: String },
     #[serde(rename_all = "camelCase")]
-    NeedSecret { host_id: String, host_name: String, kind: String, wrong: bool },
+    NeedSecret { host_id: String, secret_key: String, host_name: String, kind: String, wrong: bool },
+    /// 主机配置已保存、后续步骤（写凭据）失败：带回保存后的主机
+    PartlySaved { saved: Host, message: String },
     Failed { message: String },
 }
 
@@ -74,6 +82,7 @@ impl<E: Into<anyhow::Error>> From<E> for CmdError {
         if let Some(n) = e.downcast_ref::<NeedSecret>() {
             return CmdError::NeedSecret {
                 host_id: n.host_id.clone(),
+                secret_key: n.secret_key.clone(),
                 host_name: n.host_name.clone(),
                 kind: n.kind.to_string(),
                 wrong: n.wrong,
@@ -115,13 +124,52 @@ async fn get_or_connect(
     if let Some(c) = alive_conn(state, host_id).await {
         return Ok((c, false));
     }
+    let version = host_gen(state, host_id);
     let host = state.hosts.get(host_id)?;
     let conn = Arc::new(ssh::connect(&state.hosts, &state.known_hosts, &host, trust, creds, Some(&state.prompter)).await?);
-    state.conns.lock().await.insert(host_id.to_string(), conn.clone());
-    if host.mcp {
+    // 连接期间主机被保存了：这条是按旧配置连的，只给这次打开用，不入池
+    if pool_conn(state, host_id, version, &conn).await && host.mcp {
         state.forwarders.ensure(host_id);
     }
     Ok((conn, true))
+}
+
+/// 主机的配置版本（只增不减）
+fn host_gen(state: &AppState, host_id: &str) -> u64 {
+    state.host_gen.lock().unwrap().get(host_id).copied().unwrap_or(0)
+}
+
+/// 配置版本还是读配置时那个才入池，返回是否入池
+async fn pool_conn(state: &AppState, host_id: &str, version: u64, conn: &Arc<Conn>) -> bool {
+    let mut conns = state.conns.lock().await;
+    let fresh = host_gen(state, host_id) == version;
+    if fresh {
+        conns.insert(host_id.to_string(), conn.clone());
+    }
+    fresh
+}
+
+/// 主机连接配置改了、或被删除：旧连接移出池，在途的按旧配置连上也不再入池（新开的标签按新配置连，已开的照常用旧连接）。
+/// 经它跳转的主机（多级跳板也算）一并作废，它们的连接是经旧跳板建的。
+/// 调用方持连接池锁，并在同一把锁里完成配置落盘：取连接要等这把锁，落盘和增代之间没有空档，
+/// 读到新配置的请求不会再拿到旧连接（见 claude_mcp_apply 的版本检查）。
+/// all：落盘那一刻的完整列表（含经它跳转的主机）。返回这台主机作废前是否连着，以及要按新配置重建转发的下游主机
+/// （各自作废前是否连着）；重建要 await，调用方放锁后再做
+fn retire_locked(state: &AppState, conns: &mut HashMap<String, Arc<Conn>>, host_id: &str, all: &[Host]) -> (bool, Vec<(String, bool)>) {
+    let mut ids = vec![host_id.to_string()];
+    while let Some(h) = all.iter().find(|h| !ids.contains(&h.id) && h.jump.as_ref().is_some_and(|j| ids.contains(j))) {
+        ids.push(h.id.clone());
+    }
+    let mut gens = state.host_gen.lock().unwrap();
+    let mut connected = Vec::new();
+    for id in &ids {
+        *gens.entry(id.clone()).or_default() += 1;
+        if conns.remove(id).is_some() {
+            connected.push(id.clone());
+        }
+    }
+    let downstream = all.iter().filter(|h| h.id != host_id && ids.contains(&h.id)).map(|h| (h.id.clone(), connected.contains(&h.id))).collect();
+    (connected.iter().any(|id| id == host_id), downstream)
 }
 
 /// 预连：能免交互登录就先把连接建好放进池里，打开终端/对话时直接复用（省掉握手、认证几个来回）。
@@ -136,12 +184,17 @@ async fn host_preconnect(state: State<'_, AppState>, host_id: String) -> CmdResu
     if alive_conn(&state, &host_id).await.is_some() {
         return Ok(());
     }
+    let version = host_gen(&state, &host_id);
     let host = state.hosts.get(&host_id)?;
     match ssh::connect(&state.hosts, &state.known_hosts, &host, None, &Credentials::default(), None).await {
         Ok(c) => {
-            state.conns.lock().await.insert(host_id.clone(), Arc::new(c));
-            if host.mcp {
-                state.forwarders.ensure(&host_id);
+            let c = Arc::new(c);
+            if pool_conn(&state, &host_id, version, &c).await {
+                if host.mcp {
+                    state.forwarders.ensure(&host_id);
+                }
+            } else {
+                let _ = c.handle.disconnect(russh::Disconnect::ByApplication, "", "").await;
             }
         }
         Err(e) => log::info!("预连 {} 跳过：{e:#}", host.name),
@@ -189,6 +242,33 @@ fn check_all_hosts(state: &AppState, next: &Settings) -> anyhow::Result<()> {
     }
     Ok(())
 }
+/// 启动时迁移早先没记登录身份的「总是允许」：补成主机此刻的身份（之前对这条记录的任何身份都生效，补上只会收窄）；
+/// 主机已删除的去掉（宁可再问一次）。读不到主机列表（没权限、格式错误等）就整个跳过、什么都不改，下次启动再迁移，
+/// 不会把读失败当成主机都删了而丢掉授权。没迁移、没存成都不影响：授权按身份精确匹配，空身份的主机授权不会放行；
+/// 期间换身份保存会先把这台的空身份条目钉到旧身份并落盘（见 host_save）
+fn migrate_grants(settings: &RwLock<Settings>, path: &std::path::Path, hosts: &HostStore) {
+    let mut s = settings.write().unwrap();
+    if !s.privacy.grants.iter().any(|g| !g.host.is_empty() && g.login.is_empty()) {
+        return;
+    }
+    let list = match hosts.list() {
+        Ok(list) => list,
+        Err(e) => {
+            log::warn!("读取主机列表失败，「总是允许」的登录身份迁移推迟到下次启动：{e:#}");
+            return;
+        }
+    };
+    s.privacy.grants.retain_mut(|g| {
+        if g.host.is_empty() || !g.login.is_empty() {
+            return true;
+        }
+        list.iter().find(|h| h.id == g.host).map(|h| g.login = h.login_key()).is_some()
+    });
+    if let Err(e) = s.save(path) {
+        log::warn!("迁移「总是允许」的登录身份后保存设置失败：{e:#}");
+    }
+}
+
 /// 主机用的工具各自的端口映射：内置工具和本机命令接到内置服务，HTTP 条目接到它自己的 host:port。
 /// 未开启工具箱的主机、已停用或已删除的条目不建转发
 fn host_forwards(state: &AppState, host: &Host) -> Vec<Forward> {
@@ -240,36 +320,119 @@ fn hosts_list(state: State<AppState>) -> CmdResult<Vec<Host>> {
 }
 
 /// secret：None 不改；空串删除；否则写入系统凭据管理器（密码或私钥口令）。
-/// 保存后从连接池移除该主机：新开的标签按新设置重连，已开的标签继续用旧连接直到关闭。
-/// 端口映射按新设置重建
+/// 地址、端口、账号、认证方式或跳板改了才作废连接（新开的标签按新设置重连，已开的标签继续用旧连接直到关闭）；
+/// 只改名字、分组、工具等的，池里的连接照常用。端口映射按新设置重建
 #[tauri::command]
 async fn host_save(state: State<'_, AppState>, host: Host, secret: Option<String>) -> CmdResult<Host> {
-    // 校验和写入都在设置读锁里：全局端口、工具箱的保存（持写锁校验全部主机）只能整个排在前面或后面，不会各按旧配置通过
-    let host = {
-        let s = state.settings.read().unwrap();
+    // 落盘和作废旧连接在连接池锁里一起做（见 retire_locked）；主机的保存、删除都经这把锁，彼此也串行
+    let mut conns = state.conns.lock().await;
+    // 校验、授权清理和写入都在设置写锁里：全局端口、工具箱的保存（持写锁校验全部主机）只能整个排在前面或后面，不会各按旧配置通过。
+    // 没落盘的失败（校验、读写配置）直接返回：主机配置没变、授权不缺，别的主机、这台的连接和转发都不动
+    let saved = {
+        let mut s = state.settings.write().unwrap();
         if host.mcp {
             check_host_tools(&s, &host)?;
         }
-        state.hosts.upsert(host)?
+        // 要换登录身份：授权按登录身份精确匹配，记了旧身份的条目新身份本来就用不上；
+        // 唯一的风险是磁盘上还留着没记身份的旧条目（启动迁移没存成），下次启动会被迁移给新身份。
+        // 所以提交主机配置前只做不丢东西的一步：把这台主机没记身份的条目钉到旧身份并落盘（换身份就一定写，
+        // 内存已迁移、磁盘没存成的借这次一并落盘），写不成就不保存主机。主机没保存成时旧身份照旧生效，
+        // 这些授权本来就属于它，不用恢复；进程中途退出也不会丢授权。删掉旧身份的条目放到提交之后。
+        // 旧记录用 HostStore::save 里读到、落盘时比对的同一份（读主机列表失败直接中止，不会当成新主机跳过）
+        let s = &mut *s;
+        // 新建的 id 由存储分配、已删除的记录不能按原 id 重新保存（见 HostStore::save），删除时留下的凭据、授权不会被新配置继承
+        let saved = state.hosts.save(host, secret.as_deref(), |old, new| {
+            if let Some(old) = old
+                && !old.same_login(new)
+            {
+                let login = old.login_key();
+                let mut next = s.clone();
+                next.privacy.grants.iter_mut().filter(|g| g.host == new.id && g.login.is_empty()).for_each(|g| g.login = login.clone());
+                next.save(&state.settings_path).context("写入这台主机旧登录身份的授权失败，主机没有保存")?;
+                *s = next;
+            }
+            Ok(())
+        })?;
+        // 已换身份：旧身份的「总是允许」清掉（新身份匹配不上，留着只是换回旧身份时又生效）。
+        // 先写副本、写成了才换进内存；没写成只记警告，留下的条目对新身份无效，之后可在列表里手动撤销
+        if let Some(old) = saved.old.as_ref().filter(|o| !o.same_login(&saved.host)) {
+            let login = saved.host.login_key();
+            let mut next = s.clone();
+            next.privacy.grants.retain(|g| g.host != old.id || g.login == login);
+            if next.privacy.grants.len() != s.privacy.grants.len() {
+                match next.save(&state.settings_path) {
+                    Ok(()) => *s = next,
+                    Err(e) => log::warn!("清除主机 {} 旧登录身份的授权失败（对新身份无效）：{e:#}", old.id),
+                }
+            }
+        }
+        saved
     };
-    state.forwarders.restart(&host).await;
-    state.conns.lock().await.remove(&host.id);
-    match secret.as_deref() {
-        None => {}
-        Some("") => hosts::secret_delete(&host.id)?,
-        Some(s) => hosts::secret_set(&host.id, s)?,
+    let host = saved.host;
+    let reconnect = saved.old.as_ref().is_some_and(|o| !o.same_conn(&host));
+    let (connected, downstream) =
+        if reconnect { retire_locked(&state, &mut conns, &host.id, &saved.all) } else { (conns.contains_key(&host.id), vec![]) };
+    // 收尾序号在连接池锁里领，先后和提交顺序一致：两次保存的收尾跑颠倒时，较早那次的发现自己过期就不动转发
+    let ticket = state.forwarders.ticket();
+    drop(conns);
+    // 已落盘（新凭据没写成也算）：重建转发，独立转发不会还按旧配置跑（restart 现读最新配置，见 CCWS-045/052/054）。
+    // 连接还在池里的（没改连接配置），借用连接的转发也能立刻起
+    for (id, was) in downstream {
+        state.forwarders.restart(&id, was, Some(ticket)).await;
+    }
+    state.forwarders.restart(&host.id, connected, Some(ticket)).await;
+    if let Some(e) = saved.secret_err {
+        // 带回已保存的主机：新建的拿到 id，表单重试时更新这一条，不会另建一条
+        return Err(CmdError::PartlySaved {
+            saved: host,
+            message: format!("{:#}", e.context("主机配置已保存，但密码/口令没写进系统凭据管理器，可以重新保存再试，或下次连接时再输入")),
+        });
     }
     Ok(host)
 }
 
+/// 批量导入：id 由存储分配，传入的 id 只是同批跳板引用的临时标记；整批一次落盘，失败什么都没写，重试不会重复。
+/// 都是新主机，没有旧连接要作废；转发按新配置起（开了自动建立的才会马上建）
 #[tauri::command]
-async fn host_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    state.forwarders.halt(&id).await;
-    state.conns.lock().await.remove(&id);
-    Ok(state.hosts.delete(&id)?)
+async fn hosts_import(state: State<'_, AppState>, hosts: Vec<Host>) -> CmdResult<Vec<Host>> {
+    let conns = state.conns.lock().await;
+    let added = {
+        let s = state.settings.read().unwrap();
+        for h in hosts.iter().filter(|h| h.mcp) {
+            check_host_tools(&s, h)?;
+        }
+        state.hosts.import(hosts)?
+    };
+    let ticket = state.forwarders.ticket();
+    drop(conns);
+    for h in &added {
+        state.forwarders.restart(&h.id, false, Some(ticket)).await;
+    }
+    Ok(added)
 }
 
-/// secrets：弹窗里刚输入的密码/口令（按主机 id）；remember 为 true 时认证成功后保存
+/// 先删记录再作废连接（同在连接池锁里）：作废之后开始的连接读不到主机，之前开始的版本对不上，都入不了池。
+/// 删成了才停转发：没删成什么都不动，转发不用恢复
+#[tauri::command]
+async fn host_delete(state: State<'_, AppState>, id: String) -> CmdResult<()> {
+    let mut conns = state.conns.lock().await;
+    let (all, secret_err) = state.hosts.delete(&id)?;
+    let (_, downstream) = retire_locked(&state, &mut conns, &id, &all);
+    let ticket = state.forwarders.ticket();
+    drop(conns);
+    // 带上删除的序号：删除前提交、收尾迟到的保存不会再把已删主机的转发起起来
+    state.forwarders.halt_retired(&id, ticket).await;
+    for (h, was) in downstream {
+        state.forwarders.restart(&h, was, Some(ticket)).await;
+    }
+    // 命令任务、授权按 id + 登录身份认，删掉的主机不会再有来源能用上；授权条目留在列表里可手动撤销
+    if let Some(e) = secret_err {
+        return Err(e.context("主机已删除，但它保存的密码/口令没能从系统凭据管理器删掉").into());
+    }
+    Ok(())
+}
+
+/// secrets：弹窗里刚输入的密码/口令（按 NeedSecret 给的 secretKey）；remember 为 true 时认证成功后保存
 #[tauri::command]
 async fn terminal_open(
     app: AppHandle,
@@ -311,19 +474,34 @@ fn terminal_resize(state: State<AppState>, id: String, cols: u32, rows: u32) {
     send(&state, &id, Input::Resize(cols, rows));
 }
 
-/// kill_session：用户主动关标签时为 true，顺带结束远端 tmux 会话，避免会话堆积
+/// kill_session：用户主动关标签时为 true，顺带结束远端 tmux 会话，避免会话堆积。
+/// 返回远端程序是否确认已结束（「在终端中继续」的会话据此决定能不能马上在别处打开）：
+/// 普通终端看关闭后远端有没有报退出状态；tmux 终端关通道只是脱离，要 kill-session 成功才算
 #[tauri::command]
-fn terminal_close(state: State<AppState>, id: String, kill_session: bool) {
+async fn terminal_close(state: State<'_, AppState>, id: String, kill_session: bool) -> CmdResult<bool> {
     let Some(TermHandle { tx, conn, session }) = state.terminals.lock().unwrap().remove(&id) else {
-        return;
+        return Ok(false);
     };
-    let _ = tx.send(Input::Close);
-    if let (true, Some(name)) = (kill_session, session) {
-        tauri::async_runtime::spawn(async move {
-            let _ = conn.exec(&format!("tmux kill-session -t {name}"), None).await;
-        });
-    }
+    let (reply, exited) = tokio::sync::oneshot::channel();
+    let _ = tx.send(Input::Close(Some(reply)));
+    let confirm = async move {
+        match session {
+            Some(name) if kill_session => {
+                // 先发出关闭再杀会话，两者并行；杀会话的结果才是准的
+                let killed = conn.exec(&format!("tmux kill-session -t {name}"), None).await.is_ok_and(|o| o.code == 0);
+                let _ = exited.await;
+                killed
+            }
+            Some(_) => false,
+            None => exited.await.unwrap_or(false),
+        }
+    };
+    // 整个关闭限时：远端迟迟不回（如 kill-session 发出后通道既不报退出也不关）时按没确认返回，交接走「没能确认已退出」的提示
+    Ok(tokio::time::timeout(std::time::Duration::from_secs(CLOSE_CONFIRM_SECS), confirm).await.unwrap_or(false))
 }
+
+/// 关闭终端时等远端确认退出的总时限（普通终端自身最多等 5 秒，留出余量）
+const CLOSE_CONFIRM_SECS: u64 = 8;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -391,47 +569,63 @@ fn settings_get(state: State<AppState>) -> Settings {
     state.settings.read().unwrap().clone()
 }
 
+/// 只带改了的字段，没带的保持设置里的现值。都在设置写锁里合并：后台同时写入的（确认弹窗加的白名单规则、
+/// 「总是允许」）不会被设置页上的旧快照盖掉。白名单只收增删，不收整份列表
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsPatch {
-    roots: Vec<String>,
-    command_mode: settings::CommandMode,
-    command_allowlist: Vec<String>,
-    remote_port: u16,
-    device: String,
-    builtin_alias: String,
-    disabled_tools: Vec<String>,
-    /// 只带改了的隐私字段
+    roots: Option<Vec<String>>,
+    command_mode: Option<settings::CommandMode>,
+    #[serde(default)]
+    allowlist_add: Vec<String>,
+    #[serde(default)]
+    allowlist_remove: Vec<String>,
+    remote_port: Option<u16>,
+    device: Option<String>,
+    builtin_alias: Option<String>,
+    disabled_tools: Option<Vec<String>>,
     privacy: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 #[tauri::command]
 fn settings_save(state: State<AppState>, patch: SettingsPatch) -> CmdResult<Settings> {
     let mut s = state.settings.write().unwrap();
-    if let Some(item) = s.toolbox.iter().find(|i| i.remote_port == patch.remote_port) {
-        return Err(anyhow!("云端端口 {} 已被工具箱里的「{}」占用", patch.remote_port, item.name).into());
-    }
-    // 标识会拼进云端命令和 MCP 名字
-    let device = patch.device.trim().to_string();
-    let valid = device.len() <= 16 && device.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if !valid {
-        return Err(anyhow!("电脑标识只能用英文字母、数字、- 和 _，最多 16 个字符").into());
-    }
     let mut next = s.clone();
-    next.roots = patch.roots;
-    next.command_mode = patch.command_mode;
-    let mut allowlist: Vec<String> = Vec::new();
-    for rule in patch.command_allowlist {
-        let rule = rule.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !rule.is_empty() && !allowlist.contains(&rule) {
-            allowlist.push(rule);
+    if let Some(port) = patch.remote_port {
+        if let Some(item) = s.toolbox.iter().find(|i| i.remote_port == port) {
+            return Err(anyhow!("云端端口 {port} 已被工具箱里的「{}」占用", item.name).into());
+        }
+        next.remote_port = port;
+    }
+    if let Some(device) = patch.device {
+        // 标识会拼进云端命令和 MCP 名字
+        let device = device.trim().to_string();
+        let valid = device.len() <= 16 && device.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !valid {
+            return Err(anyhow!("电脑标识只能用英文字母、数字、- 和 _，最多 16 个字符").into());
+        }
+        next.device = device;
+    }
+    if let Some(roots) = patch.roots {
+        next.roots = roots;
+    }
+    if let Some(mode) = patch.command_mode {
+        next.command_mode = mode;
+    }
+    let norm = |r: &String| r.split_whitespace().collect::<Vec<_>>().join(" ");
+    let remove: Vec<String> = patch.allowlist_remove.iter().map(norm).collect();
+    next.command_allowlist.retain(|r| !remove.contains(r));
+    for rule in patch.allowlist_add.iter().map(norm) {
+        if !rule.is_empty() && !next.command_allowlist.contains(&rule) {
+            next.command_allowlist.push(rule);
         }
     }
-    next.command_allowlist = allowlist;
-    next.remote_port = patch.remote_port;
-    next.device = device;
-    next.builtin_alias = patch.builtin_alias.trim().to_string();
-    next.disabled_tools = patch.disabled_tools;
+    if let Some(alias) = patch.builtin_alias {
+        next.builtin_alias = alias.trim().to_string();
+    }
+    if let Some(tools) = patch.disabled_tools {
+        next.disabled_tools = tools;
+    }
     if let Some(changes) = patch.privacy {
         // 只合并页面改了的字段，且在设置锁里做：确认弹窗同时写入的「总是允许」不会被页面上的旧快照盖掉
         let mut merged = serde_json::to_value(&next.privacy)?;
@@ -463,12 +657,15 @@ fn settings_save(state: State<AppState>, patch: SettingsPatch) -> CmdResult<Sett
     Ok(s.clone())
 }
 
-/// 撤销一条「总是允许」：在设置锁里删，不会盖掉同时新增的
+/// 撤销一条「总是允许」：在设置锁里删，不会盖掉同时新增的。先改副本、写盘成功才换进内存：
+/// 写失败时报错且授权照旧生效，不会出现「当前已撤销、重启后又恢复」
 #[tauri::command]
 fn privacy_revoke(state: State<AppState>, grant: settings::Grant) -> CmdResult<Settings> {
     let mut s = state.settings.write().unwrap();
-    s.privacy.grants.retain(|g| *g != grant);
-    s.save(&state.settings_path)?;
+    let mut next = s.clone();
+    next.privacy.grants.retain(|g| *g != grant);
+    next.save(&state.settings_path)?;
+    *s = next;
     Ok(s.clone())
 }
 
@@ -489,12 +686,15 @@ fn command_confirm_answer(state: State<AppState>, id: String, decision: String, 
     state.approvals.answer(&id, d);
 }
 
-/// 换新令牌后，已配置的云端 Claude Code 需要重新「一键配置」
+/// 换新令牌后，已配置的云端 Claude Code 需要重新「一键配置」。
+/// 先写副本、写盘成功才换进内存：写失败时报错，网关照旧认原令牌
 #[tauri::command]
 fn settings_regen_token(state: State<AppState>) -> CmdResult<Settings> {
     let mut s = state.settings.write().unwrap();
-    s.token = settings::new_token();
-    s.save(&state.settings_path)?;
+    let mut next = s.clone();
+    next.token = settings::new_token();
+    next.save(&state.settings_path)?;
+    *s = next;
     Ok(s.clone())
 }
 
@@ -750,9 +950,16 @@ async fn claude_mcp_apply(
     }) {
         return Err(anyhow!("名字「{}」无效：只能用英文字母、数字、- 和 _", a.cloud_name).into());
     }
+    // 配置和连接要对得上：先记版本、读配置再取连接，取完版本变了（等连接期间主机被改过），
+    // 拿到的可能是按旧地址/账号连的、不入池的连接，新配置的 MCP 不能写过去
+    let version = host_gen(&state, &host_id);
+    let host = state.hosts.get(&host_id)?;
     let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
+    if host_gen(&state, &host_id) != version {
+        return Err(anyhow!("主机配置刚被修改，请重试").into());
+    }
     let scope = if dir.is_some() { "local" } else { "user" };
-    let specs = mcp_specs(&state, &state.hosts.get(&host_id)?);
+    let specs = mcp_specs(&state, &host);
     // 移除的名字来自云端已有配置，可能带任意字符，一律加引号
     let mut steps: Vec<String> = add
         .iter()
@@ -908,8 +1115,19 @@ async fn chat_start(
     args: ChatStartArgs,
     on_event: Channel<Value>,
 ) -> CmdResult<String> {
-    let (conn, _) = get_or_connect(&state, &args.host_id, None, &Credentials::default()).await?;
     let id = uuid::Uuid::new_v4().to_string();
+    // 启动中的也登记（主机 + 会话），连接之前就登记：终端交接要等它起来再一起停掉，冷连接期间也算
+    let resumes = args.resume.clone().filter(|_| !args.fork);
+    state.chat_launching.lock().unwrap().insert(id.clone(), (args.host_id.clone(), resumes));
+    let started = launch(app, &state, id.clone(), args, on_event).await;
+    state.chat_launching.lock().unwrap().remove(&id);
+    started?;
+    Ok(id)
+}
+
+async fn launch(app: AppHandle, state: &AppState, id: String, args: ChatStartArgs, on_event: Channel<Value>) -> anyhow::Result<()> {
+    let (conn, _) = get_or_connect(state, &args.host_id, None, &Credentials::default()).await?;
+    let host_id = args.host_id.clone();
     let opts = chat::StartOptions {
         cwd: args.cwd,
         resume: args.resume,
@@ -918,9 +1136,9 @@ async fn chat_start(
         permission_mode: args.permission_mode,
         prompt_suggestions: args.prompt_suggestions,
     };
-    let tx = chat::start(app, id.clone(), conn, opts, on_event).await?;
-    state.chats.lock().unwrap().insert(id.clone(), chat::ChatHandle { tx });
-    Ok(id)
+    let handle = chat::start(app, id.clone(), host_id, conn, opts, on_event).await?;
+    state.chats.lock().unwrap().insert(id, handle);
+    Ok(())
 }
 
 /// 向对话进程写一行 JSON（用户消息、审批回复、中断等控制请求都由前端组好）
@@ -929,10 +1147,50 @@ fn chat_send(state: State<AppState>, id: String, message: Value) -> CmdResult<()
     Ok(chat::send(&state, &id, message.to_string())?)
 }
 
+/// 丢掉写入端即停止：后台任务关 stdin、等进程退出再关通道（收完尾自己移出表）。返回时不等它收尾
 #[tauri::command]
 fn chat_stop(state: State<AppState>, id: String) {
-    // 丢掉写入端即关闭 stdin，后台任务随之关闭通道
-    state.chats.lock().unwrap().remove(&id);
+    if let Some(h) = state.chats.lock().unwrap().get_mut(&id) {
+        h.tx = None;
+    }
+}
+
+/// 终端交接前调用：停掉这台主机上所有在写这个会话的对话进程（按它继续的、或新对话后来成了它的），
+/// 正在启动的（含还在等连接的）等它起来再停，然后等它们都收完尾。不管是哪个窗格的、窗格关没关、
+/// 前端拿没拿到进程 id 都算上。最多等 15 秒；超时或有进程没确认退出（远端没回应，只是本机关了通道）返回 false
+#[tauri::command]
+async fn chat_wait_session(state: State<'_, AppState>, host_id: String, session_id: String) -> CmdResult<bool> {
+    let ours = |host: &str, session: Option<&str>| host == host_id && session == Some(session_id.as_str());
+    let work = async {
+        while state.chat_launching.lock().unwrap().values().any(|(h, s)| ours(h, s.as_deref())) {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        let waits: Vec<_> = state
+            .chats
+            .lock()
+            .unwrap()
+            .values_mut()
+            .filter(|h| ours(&h.host_id, h.session.lock().unwrap().as_deref()))
+            .map(|h| {
+                h.tx = None;
+                h.done.clone()
+            })
+            .collect();
+        let exits = futures_util::future::join_all(waits.into_iter().map(|mut d| async move {
+            d.wait_for(Option::is_some).await.map(|v| *v == Some(true)).unwrap_or(false)
+        }))
+        .await;
+        // 之前（多久以前都算）有写它的进程没确认退出、用户还没确认过的，也不算安全
+        let earlier = state.chat_unconfirmed.lock().unwrap().contains(&(host_id.clone(), session_id.clone()));
+        exits.into_iter().all(|confirmed| confirmed) && !earlier
+    };
+    Ok(tokio::time::timeout(std::time::Duration::from_secs(15), work).await.unwrap_or(false))
+}
+
+/// 交接时用户看过「没能确认已退出」的提示、仍选择打开终端：清掉这个会话没确认退出的记录
+#[tauri::command]
+fn chat_ack_session(state: State<AppState>, host_id: String, session_id: String) {
+    state.chat_unconfirmed.lock().unwrap().remove(&(host_id, session_id));
 }
 
 /// dir 有值时只读这个工作目录的会话；为空时扫全部目录最近的会话
@@ -1255,6 +1513,7 @@ pub fn run() {
             forward::init_device(&local);
             let settings_path = dir.join("settings.json");
             let settings = Arc::new(RwLock::new(Settings::load_or_init(&settings_path)?));
+            migrate_grants(&settings, &settings_path, &HostStore::new(dir.join("hosts.json")));
             let data_dir = app.path().app_data_dir()?;
             let guard = Arc::new(mcp::Guard::new(settings.clone(), &data_dir));
             let toolbox = Arc::new(mcp::Toolbox::new(settings.clone()));
@@ -1282,9 +1541,12 @@ pub fn run() {
                 conns: Default::default(),
                 forwarders: forward::Forwarders::new(app.handle().clone()),
                 connecting: Default::default(),
+                host_gen: Default::default(),
                 prompter: ssh::Prompter::new(app.handle().clone()),
                 terminals: Default::default(),
                 chats: Default::default(),
+                chat_launching: Default::default(),
+            chat_unconfirmed: Default::default(),
             });
             // 设了「打开应用就建立」的主机，现在就把端口映射建起来
             let state = app.state::<AppState>();
@@ -1296,6 +1558,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             hosts_list,
             host_save,
+            hosts_import,
             host_delete,
             claude_mcp_state,
             claude_mcp_apply,
@@ -1337,6 +1600,8 @@ pub fn run() {
             chat_start,
             chat_send,
             chat_stop,
+            chat_wait_session,
+            chat_ack_session,
             chat_sessions,
             chat_dirs,
             host_timezone,

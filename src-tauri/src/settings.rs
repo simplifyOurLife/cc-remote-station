@@ -88,6 +88,10 @@ pub struct Privacy {
 pub struct Grant {
     /// 主机 id；不是经转发来的（本机程序）为空
     pub host: String,
+    /// 授权时那台主机的登录身份（Host::login_key）：同一条记录换了地址或账号就不再生效。
+    /// 早先记的没有这一项（空），启动时按主机当时的身份补上（见 migrate_grants）
+    #[serde(default)]
+    pub login: String,
     /// 受保护文件的规范化绝对路径；None 为剪贴板
     pub file: Option<String>,
 }
@@ -201,9 +205,12 @@ impl Settings {
         Ok(())
     }
 
+    /// 只有文件明确不存在才初始化；访问出错不当成不存在，免得用默认设置覆盖掉原有的令牌、授权
     pub fn load_or_init(path: &Path) -> Result<Self> {
-        if path.exists() {
-            return Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?);
+        match std::fs::read_to_string(path) {
+            Ok(text) => return Ok(serde_json::from_str(&text)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
         let settings = Settings {
             token: new_token(),

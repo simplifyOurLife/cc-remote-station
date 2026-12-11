@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { api, Auth, BUILTIN_NAME, errorText, Host } from "./api";
+import { api, Auth, BUILTIN_NAME, CmdError, errorText, Host } from "./api";
 import { NumberInput } from "./NumberInput";
 import { Combo, Select } from "./Select";
 
@@ -10,22 +10,34 @@ export function HostForm({
   hosts,
   onSaved,
   onCancel,
+  onCommitted,
 }: {
   initial: Host | null;
   hosts: Host[];
   onSaved: (h: Host) => void;
   onCancel: () => void;
+  /** 配置已落盘但保存没完全成功（凭据没写成）：表单留着显示错误，列表先按已落盘的刷新 */
+  onCommitted: () => void;
 }) {
   const [host, setHost] = useState<Host>(initial ?? emptyHost);
   const [secret, setSecret] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const isNew = !initial;
+  // 地址、端口、账号、认证方式或私钥变了：后端不沿用旧密码/口令（和 Host::same_login 一致）
+  const loginChanged =
+    !!initial && JSON.stringify([initial.host, initial.port, initial.user, initial.auth]) !== JSON.stringify([host.host, host.port, host.user, host.auth]);
   const set = (patch: Partial<Host>) => setHost((h) => ({ ...h, ...patch }));
-  const setAuthKind = (kind: Auth["kind"]) =>
+  // 换认证方式时清掉已输入的密码/口令：密码不能当私钥口令提交，反过来也一样
+  const setAuthKind = (kind: Auth["kind"]) => {
+    if (kind !== host.auth.kind) setSecret("");
     set({ auth: kind === "key" ? { kind, path: "~/.ssh/id_ed25519" } : { kind } });
+  };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     try {
       const name = host.name.trim() || `${host.user}@${host.host}`;
       // 编辑时留空表示不改已保存的密码/口令；agent 认证不需要凭据，顺手清掉
@@ -34,7 +46,16 @@ export function HostForm({
       const dir = host.dir?.trim() || null;
       onSaved(await api.hostSave({ ...host, name, group, dir }, secretArg));
     } catch (e) {
+      // 配置已保存、只是凭据没写成：表单换成保存后的主机（新建的拿到 id），再点保存更新这一条，不会另建一条；
+      // 列表同步刷新，退出表单后也看得到这条（再改走编辑，不会从新建表单另建一条）
+      const err = e as CmdError;
+      if (err?.code === "partlySaved") {
+        setHost(err.saved);
+        onCommitted();
+      }
       setError(errorText(e));
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -127,7 +148,9 @@ export function HostForm({
                     type="password"
                     value={secret}
                     onChange={(e) => setSecret(e.target.value)}
-                    placeholder={isNew ? (host.auth.kind === "key" ? "无口令可留空" : "") : "留空则不修改"}
+                    placeholder={
+                      isNew ? (host.auth.kind === "key" ? "无口令可留空" : "") : loginChanged ? "登录信息改了，旧的不再沿用；留空则连接时再问" : "留空则不修改"
+                    }
                   />
                 </label>
               )}
@@ -196,7 +219,7 @@ export function HostForm({
           <button type="button" onClick={onCancel}>
             取消
           </button>
-          <button type="submit" className="primary">
+          <button type="submit" className="primary" disabled={saving}>
             保存
           </button>
         </div>

@@ -9,10 +9,14 @@ use tokio::sync::mpsc;
 use crate::AppState;
 use crate::ssh::Conn;
 
+/// 关闭终端后等远端报进程退出的上限
+const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub enum Input {
     Data(Vec<u8>),
     Resize(u32, u32),
-    Close,
+    /// 关闭通道；带回执的在关闭后等远端报进程退出（最多 CLOSE_WAIT），回执为是否收到了退出状态
+    Close(Option<tokio::sync::oneshot::Sender<bool>>),
 }
 
 pub struct TermHandle {
@@ -89,7 +93,31 @@ pub async fn open(
                     Some(Input::Resize(cols, rows)) => {
                         let _ = channel.window_change(cols, rows, 0, 0).await;
                     }
-                    Some(Input::Close) | None => {
+                    Some(Input::Close(reply)) => {
+                        let _ = channel.close().await;
+                        // 关闭后远端结束会话进程，报了退出状态（或信号）才算确认退出；远端直接回关闭、断线、超时都不算
+                        let exited = exit_code.is_some()
+                            || tokio::time::timeout(CLOSE_WAIT, async {
+                                loop {
+                                    match channel.wait().await {
+                                        Some(ChannelMsg::ExitStatus { exit_status }) => {
+                                            exit_code = Some(exit_status);
+                                            return true;
+                                        }
+                                        Some(ChannelMsg::ExitSignal { .. }) => return true,
+                                        Some(ChannelMsg::Close) | None => return false,
+                                        _ => {}
+                                    }
+                                }
+                            })
+                            .await
+                            .unwrap_or(false);
+                        if let Some(r) = reply {
+                            let _ = r.send(exited);
+                        }
+                        break;
+                    }
+                    None => {
                         let _ = channel.close().await;
                         break;
                     }

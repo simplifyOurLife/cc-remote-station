@@ -63,15 +63,22 @@ impl Gateway<'_> {
             .map(|rule| format!("命令涉及受保护文件（规则「{rule}」）"))
     }
 
-    /// 这台主机对这个文件（None 为剪贴板）选过「总是允许」
+    /// 这台主机（按当前登录身份）对这个文件（None 为剪贴板）选过「总是允许」
     fn granted(&self, file: Option<&str>) -> bool {
-        let host = self.host.map_or("", |h| h.id.as_str());
-        self.cfg.grants.iter().any(|g| g.host == host && g.file.as_deref() == file)
+        let (host, login) = self.subject();
+        // 身份要完全一致：早先没记身份的旧条目启动时已按主机当时的身份补上（migrate_grants），空身份只剩本机程序的
+        self.cfg.grants.iter().any(|g| g.host == host && g.login == login && g.file.as_deref() == file)
     }
 
-    /// 记下「总是允许」：只对发起的这台主机生效
+    /// 授权主体：主机 id 和登录身份，本机程序都为空
+    fn subject(&self) -> (String, String) {
+        self.host.map_or_else(Default::default, |h| (h.id.clone(), h.login_key()))
+    }
+
+    /// 记下「总是允许」：只对发起的这台主机、当前登录身份生效
     fn grant(&self, file: Option<String>) -> Result<()> {
-        let g = Grant { host: self.host.map_or("", |h| h.id.as_str()).to_string(), file };
+        let (host, login) = self.subject();
+        let g = Grant { host, login, file };
         self.save(|p| {
             if !p.grants.contains(&g) {
                 p.grants.push(g);
@@ -79,11 +86,15 @@ impl Gateway<'_> {
         })
     }
 
-    /// 改隐私设置并保存
+    /// 改隐私设置并保存：持写锁改副本，写盘成功才换进内存。写失败时这次的授权不生效（报错的授权当前进程也不认），
+    /// 当前进程的判断和重启后从磁盘读到的一致
     fn save(&self, change: impl FnOnce(&mut crate::settings::Privacy)) -> Result<()> {
         let mut s = self.st.guard.settings.write().unwrap();
-        change(&mut s.privacy);
-        s.save(&self.st.settings_path)
+        let mut next = s.clone();
+        change(&mut next.privacy);
+        next.save(&self.st.settings_path)?;
+        *s = next;
+        Ok(())
     }
 }
 

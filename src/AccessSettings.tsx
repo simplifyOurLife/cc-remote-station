@@ -5,30 +5,37 @@ import { NumberInput } from "./NumberInput";
 import { copyText } from "./copy";
 import { SetRow } from "./SetRow";
 import { FileAlert, fileAlert, setFileAlert } from "./prefs";
-import { api, BUILTIN_NAME, COMMAND_MODES, CommandMode, defaultCloudName, errorText, Settings, SettingsPatch, ToolBrief } from "./api";
+import { api, BUILTIN_NAME, COMMAND_MODES, CommandMode, defaultCloudName, errorText, Privacy, Settings, SettingsPatch, ToolBrief } from "./api";
 import { useLocalPort } from "./HostTools";
 import { ToolList } from "./ToolboxPage";
 
-type Patch = Partial<SettingsPatch>;
+type Patch = SettingsPatch;
 
-/** 排队保存：每次保存前重读一次、只改自己的字段；排队免得两次保存同时读到旧值互相覆盖 */
+/** 排队读写：保存只提交改了的字段，后端在设置锁里合并（后台同时写入的白名单、授权不会被盖掉）；
+ *  失败后的重新读取也排进来，读到的一定晚于排在前面的保存，确认值只会往前走 */
 let queue: Promise<unknown> = Promise.resolve();
-function savePatch(patch: Patch) {
-  const job = queue.then(async () => {
-    const cur = await api.settingsGet();
-    return api.settingsSave({
-      roots: cur.roots,
-      commandMode: cur.commandMode,
-      commandAllowlist: cur.commandAllowlist,
-      remotePort: cur.remotePort,
-      device: cur.device,
-      builtinAlias: cur.builtinAlias,
-      disabledTools: cur.disabledTools,
-      ...patch,
-    });
-  });
+function queued<T>(f: () => Promise<T>) {
+  const job = queue.then(f);
   queue = job.catch(() => {});
   return job;
+}
+const savePatch = (patch: Patch) => queued(() => api.settingsSave(patch));
+
+/** 补丁涉及的字段：隐私按子项算，白名单增删都算 commandAllowlist（保存失败按字段提示、回退） */
+function fieldsOf(p: Patch): string[] {
+  const out = Object.keys(p).flatMap((k) =>
+    k === "privacy"
+      ? Object.keys(p.privacy ?? {}).map((x) => `privacy.${x}`)
+      : k === "allowlistAdd" || k === "allowlistRemove"
+        ? ["commandAllowlist"]
+        : [k],
+  );
+  return [...new Set(out)];
+}
+
+/** 白名单的改动换成增删：只动用户这次改的规则 */
+function allowlistDiff(prev: string[], next: string[]): Patch {
+  return { allowlistAdd: next.filter((r) => !prev.includes(r)), allowlistRemove: prev.filter((r) => !next.includes(r)) };
 }
 
 /**
@@ -37,22 +44,86 @@ function savePatch(patch: Patch) {
  */
 export function useSettings(onSaved: (s: Settings) => void) {
   const [s, setS] = useState<Settings | null>(null);
-  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  /** 按字段记保存失败的原因：别的字段保存成功不清掉它，只有这个字段之后保存成功才清 */
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  /** 失败后重新读取也失败、只能退回上次确认值的字段：提示里不能说已是实际生效的值 */
+  const [unsure, setUnsure] = useState<Record<string, true>>({});
   const savedRef = useRef(onSaved);
   savedRef.current = onSaved;
   const timers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const pending = useRef<Record<string, Patch>>({});
+  /** 每个字段本地改了几次：保存失败回退时，发起保存之后又改过的字段不动，以更新的操作为准 */
+  const versions = useRef<Record<string, number>>({});
+  const bump = (p: Patch) => fieldsOf(p).forEach((f) => (versions.current[f] = (versions.current[f] ?? 0) + 1));
+  /** 最近一次后端确认的整份设置（初次读取、每次保存成功的返回、失败后重新读到的）：回退的依据，
+   *  失败后重新读取也失败时照样有值可退，界面不会停在没生效的值上 */
+  const confirmed = useRef<Settings | null>(null);
+  /** 没存成、已回退的字段 → 当时的本地修改计数：之后别的保存成功时按返回的设置再校正一遍；用户又改过的不再动 */
+  const failedAt = useRef<Record<string, number>>({});
   useEffect(() => {
-    api.settingsGet().then(setS).catch((e) => setError(errorText(e)));
+    api
+      .settingsGet()
+      .then((x) => {
+        confirmed.current = x;
+        setS(x);
+      })
+      .catch((e) => setLoadError(errorText(e)));
   }, []);
+  /** 把 fields 换成 source 里的值；at 之后本地又改过的字段不动，以更新的操作为准 */
+  const revert = (source: Settings, fields: string[], at: Record<string, number>) =>
+    setS((cur) => {
+      if (!cur) return cur;
+      const next = { ...cur, privacy: { ...cur.privacy } };
+      for (const f of fields) {
+        if ((versions.current[f] ?? 0) !== at[f]) continue;
+        if (f.startsWith("privacy.")) {
+          const k = f.slice("privacy.".length) as keyof Privacy;
+          (next.privacy as unknown as Record<string, unknown>)[k] = source.privacy[k];
+        } else (next as unknown as Record<string, unknown>)[f] = (source as unknown as Record<string, unknown>)[f];
+      }
+      return next;
+    });
   const save = async (p: Patch) => {
+    const fields = fieldsOf(p);
+    const at = Object.fromEntries(fields.map((f) => [f, versions.current[f] ?? 0]));
     try {
-      savedRef.current(await savePatch(p));
-      setError("");
+      const saved = await savePatch(p);
+      confirmed.current = saved;
+      savedRef.current(saved);
+      fields.forEach((f) => delete failedAt.current[f]);
+      const drop = <T,>(cur: Record<string, T>) => {
+        const next = { ...cur };
+        fields.forEach((f) => delete next[f]);
+        return next;
+      };
+      setErrors(drop);
+      setUnsure(drop);
+      // 之前没存成、之后没再改的字段：按这次返回的实际设置再校正一遍
+      const stale = Object.keys(failedAt.current);
+      if (stale.length) revert(saved, stale, failedAt.current);
     } catch (e) {
-      setError(errorText(e));
+      const msg = errorText(e);
+      setErrors((cur) => ({ ...cur, ...Object.fromEntries(fields.map((f) => [f, msg])) }));
+      fields.forEach((f) => {
+        if ((versions.current[f] ?? 0) === at[f]) failedAt.current[f] = at[f];
+      });
+      // 没存成：界面上这些字段换回实际生效的值。优先重新读取（排队，不会读到比已确认更旧的）；读不到就退回最近一次确认的值
+      const server = await queued(() => api.settingsGet()).catch(() => null);
+      if (server) confirmed.current = server;
+      setUnsure((cur) => {
+        const next = { ...cur };
+        fields.forEach((f) => (server ? delete next[f] : (next[f] = true)));
+        return next;
+      });
+      if (confirmed.current) revert(confirmed.current, fields, at);
     }
   };
+  const failed = [...new Set(Object.values(errors))];
+  const note = Object.keys(unsure).some((f) => f in errors)
+    ? "没保存成的设置已回退到上次确认的值，当前状态无法确认，可再试一次"
+    : "没保存成的设置已恢复为实际生效的值";
+  const error = loadError || (failed.length ? `${failed.join("；")}（${note}）` : "");
   useEffect(
     () => () => {
       Object.values(timers.current).forEach(clearTimeout);
@@ -63,11 +134,14 @@ export function useSettings(onSaved: (s: Settings) => void) {
   );
   /** 本地改并立即保存 */
   const commit = (local: Partial<Settings>, p: Patch = local as Patch) => {
-    setS((cur) => cur && { ...cur, ...local });
+    bump(p);
+    // 隐私按补丁里的子项合到最新状态上，不用调用方渲染时的快照（快速连切两个开关时前一个不会被改回去）
+    setS((cur) => cur && { ...cur, ...local, ...(p.privacy && { privacy: { ...cur.privacy, ...p.privacy } }) });
     save(p);
   };
   /** 本地改，停一会儿再保存（同一个 key 只存最后一次） */
   const later = (key: string, local: Partial<Settings>, p: Patch) => {
+    bump(p);
     setS((cur) => cur && { ...cur, ...local });
     pending.current[key] = p;
     clearTimeout(timers.current[key]);
@@ -213,7 +287,7 @@ export function PermsPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
         mode={s.commandMode}
         allowlist={s.commandAllowlist}
         onMode={(commandMode) => commit({ commandMode })}
-        onAllowlist={(commandAllowlist) => commit({ commandAllowlist })}
+        onAllowlist={(commandAllowlist) => commit({ commandAllowlist }, allowlistDiff(s.commandAllowlist, commandAllowlist))}
       />
       <ToolSwitches off={s.disabledTools} onChange={(disabledTools) => commit({ disabledTools })} />
     </>

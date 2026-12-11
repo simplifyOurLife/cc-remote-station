@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::hosts::{Auth, Host, HostStore, secret_get, secret_set};
+use crate::hosts::{Auth, Host, HostStore};
 
 /// 一条已认证的 SSH 连接。经跳板机时必须持有跳板机连接，否则隧道会被一起关掉。
 pub struct Conn {
@@ -395,6 +395,8 @@ impl std::error::Error for UnknownHostKey {}
 #[derive(Debug)]
 pub struct NeedSecret {
     pub host_id: String,
+    /// 输入的密码/口令按这个键传回（Host::secret_key 加弹窗时的凭据版本：之后显式改过凭据的，旧输入作废）
+    pub secret_key: String,
     pub host_name: String,
     /// "password" 或 "passphrase"
     pub kind: &'static str,
@@ -484,7 +486,7 @@ impl Prompter {
     }
 }
 
-/// 用户在弹窗里临时输入的密码/口令（按主机 id，含跳板机）；
+/// 用户在弹窗里临时输入的密码/口令（按 NeedSecret.secret_key，即主机 id + 登录身份 + 弹窗时的凭据版本，含跳板机）；
 /// remember 为 true 时认证成功后存入系统凭据管理器
 #[derive(Default)]
 pub struct Credentials {
@@ -500,8 +502,8 @@ pub struct Client {
     unknown: Arc<Mutex<Option<String>>>,
     /// 云端经反向转发进来的连接按端口接到对应目标
     targets: Targets,
-    /// 这条连接属于哪台主机，转发进来的连接登记到 PEERS
-    host_id: String,
+    /// 这条连接属于哪台主机（Host::principal：id + 建连接时的登录身份），转发进来的连接登记到 PEERS
+    principal: String,
     /// 与 Conn::checked 共用：收到数据就刷新
     checked: Arc<Mutex<Instant>>,
 }
@@ -533,7 +535,7 @@ enum Cancel {
 }
 type Targets = Arc<Mutex<HashMap<u32, Target>>>;
 
-/// 经反向转发接进本机的连接：（本机一侧的源端口，目标端口）→ 主机 id。
+/// 经反向转发接进本机的连接：（本机一侧的源端口，目标端口）→ 授权主体（主机 id + 建这条 SSH 连接时的登录身份）。
 /// 内置服务在接受连接时据此认出来自哪台主机，整条连接沿用（源端口由本机分配，云端伪造不了）。
 /// 带目标端口：连别的转发目标的连接不会被内置服务认错。值带登记序号：删除时只删自己那条
 type PeerKey = (u16, u16);
@@ -615,7 +617,7 @@ async fn dial_addr(addr: std::net::SocketAddr, port: u16, host_id: &str) -> std:
     }
 }
 
-/// 连到本机 local_port 的连接（对端源端口 peer_port）属于哪台主机；不是经转发进来的（本机其他程序）为 None
+/// 连到本机 local_port 的连接（对端源端口 peer_port）属于哪个授权主体（Host::principal）；不是经转发进来的（本机其他程序）为 None
 pub fn peer_host(peer_port: u16, local_port: u16) -> Option<String> {
     PEERS.lock().unwrap().get(&(peer_port, local_port)).map(|(id, _)| id.clone())
 }
@@ -648,7 +650,7 @@ impl client::Handler for Client {
             return Ok(()); // 丢弃 reply 即拒绝
         };
         reply.accept().await;
-        let host_id = self.host_id.clone();
+        let host_id = self.principal.clone();
         tokio::spawn(async move {
             // 连本机目标期间撤销了转发也要停（登记随之丢掉）。还没包成 stream 的通道丢掉不会自动关，要显式 close
             let tcp = tokio::select! {
@@ -751,7 +753,7 @@ pub async fn connect(
         trust: trust.cloned(),
         unknown: unknown.clone(),
         targets: targets.clone(),
-        host_id: host.id.clone(),
+        principal: host.principal(),
     };
 
     let (result, jump) = match &host.jump {
@@ -760,6 +762,8 @@ pub async fn connect(
             (client::connect(config(), addr, handler).await, None)
         }
         Some(jump_id) => {
+            // 早先保存的配置里可能有环：先查清整条链，免得无限递归
+            crate::hosts::check_jump_chain(&store.list()?, host)?;
             let jump_host = store.get(jump_id)?;
             // NeedSecret / UnknownHostKey 要原样传给前端弹窗，不能被 context 包住后丢掉类型——
             // anyhow 的 downcast 能穿透 context，这里照常加提示
@@ -786,21 +790,26 @@ pub async fn connect(
         }
     };
 
-    authenticate(&mut handle, host, creds, prompter).await?;
+    authenticate(&mut handle, store, host, creds, prompter).await?;
     let id = CONN_SEQ.fetch_add(1, Ordering::Relaxed);
     LIVE.lock().unwrap().insert(id);
     Ok(Conn { handle, targets, _jump: jump, dead: AtomicBool::new(false), checked, unsettled: Mutex::default(), port_locks: Mutex::default(), id })
 }
 
 /// 密码/口令优先用弹窗里刚输入的，其次是凭据管理器里保存的；都没有或不对就返回 NeedSecret
-async fn authenticate(handle: &mut Handle<Client>, host: &Host, creds: &Credentials, prompter: Option<&Prompter>) -> Result<()> {
+async fn authenticate(handle: &mut Handle<Client>, store: &HostStore, host: &Host, creds: &Credentials, prompter: Option<&Prompter>) -> Result<()> {
     let user = host.user.as_str();
-    let supplied = creds.secrets.get(&host.id).cloned();
+    // 弹窗输入按「授权主体 + 弹窗那一刻的凭据版本」作键（NeedSecret.secret_key）：版本在弹窗时就绑定到这份输入上。
+    // 弹窗之后（含输入已交给连接、还在网络或跳板握手时）用户显式保存或清除了凭据，版本变了，
+    // 旧输入对不上键，这次和之后的重试都不再用它，也不会写回；改用刚保存的
+    let version = store.secret_gen(&host.id);
+    let key = format!("{}#v{version}", host.secret_key());
+    let supplied = creds.secrets.get(&key).cloned();
     let secret = match &supplied {
         Some(s) => Some(s.clone()),
-        None => secret_get(&host.id)?,
+        None => store.secret_for(host)?,
     };
-    let need = |kind, wrong| NeedSecret { host_id: host.id.clone(), host_name: host.name.clone(), kind, wrong };
+    let need = |kind, wrong| NeedSecret { host_id: host.id.clone(), secret_key: key.clone(), host_name: host.name.clone(), kind, wrong };
     let mut auth = Auth2fa { handle, user, host_name: &host.name, prompter, password: None, asked: false };
     let ok = match &host.auth {
         Auth::Password => {
@@ -848,7 +857,7 @@ async fn authenticate(handle: &mut Handle<Client>, host: &Host, creds: &Credenti
         if auth.asked { "：验证码不正确或已过期，请重新连接" } else { "" }
     );
     if let (true, Some(s)) = (creds.remember, supplied) {
-        secret_set(&host.id, &s)?;
+        store.remember(host, &s, version)?;
     }
     Ok(())
 }

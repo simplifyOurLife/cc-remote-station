@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, BUILTIN_CLOUD_NAME, BUILTIN_NAME, defaultCloudName, errorText, KeyValue, ToolboxItem, ToolboxTest, ToolBrief } from "./api";
 import { ask } from "./modal";
@@ -99,14 +99,30 @@ export function ToolboxPage({
 
   const toggleOpen = (name: string) => setOpen(open === name ? null : name);
 
-  const save = async (next: ToolboxItem[]) => {
-    try {
-      onItemsChange(await api.toolboxSave(next));
-      setError("");
-    } catch (e) {
-      setError(errorText(e));
-      throw e;
-    }
+  /** 保存按「改动」排队：每次改动都作用在上一次保存后的最新列表上，不用发起时的页面快照。
+   *  快速切两个开关、两次都成功时两项改动都保留，后一次不会把前一次改回去 */
+  const latest = useRef(items);
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const pending = useRef(0);
+  // 没有排队中的保存时跟上外部传入的列表；排队期间以保存结果为准
+  if (!pending.current) latest.current = items;
+  const save = (change: (cur: ToolboxItem[]) => ToolboxItem[]) => {
+    pending.current++;
+    const job = queue.current.then(async () => {
+      try {
+        const saved = await api.toolboxSave(change(latest.current));
+        latest.current = saved;
+        onItemsChange(saved);
+        setError("");
+      } catch (e) {
+        setError(errorText(e));
+        throw e;
+      } finally {
+        pending.current--;
+      }
+    });
+    queue.current = job.catch(() => {});
+    return job;
   };
 
   const test = async (item: ToolboxItem) => {
@@ -130,12 +146,11 @@ export function ToolboxPage({
       kind: "warning",
       okLabel: "删除",
     });
-    if (ok) await save(items.filter((i) => i.name !== item.name)).catch(() => {});
+    if (ok) await save((cur) => cur.filter((i) => i.name !== item.name)).catch(() => {});
   };
 
   const submit = async (item: ToolboxItem, original: string | null) => {
-    const next = original === null ? [...items, item] : items.map((i) => (i.name === original ? item : i));
-    await save(next);
+    await save((cur) => (original === null ? [...cur, item] : cur.map((i) => (i.name === original ? item : i))));
     if (original !== null && original !== item.name) testCache.delete(original);
     setEditing(null);
   };
@@ -181,7 +196,10 @@ export function ToolboxPage({
                     <input
                       type="checkbox"
                       checked={item.enabled}
-                      onChange={(e) => save(items.map((i) => (i.name === item.name ? { ...i, enabled: e.target.checked } : i))).catch(() => {})}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        save((cur) => cur.map((i) => (i.name === item.name ? { ...i, enabled } : i))).catch(() => {});
+                      }}
                     />
                     启用
                   </label>
@@ -243,7 +261,7 @@ export function ToolboxPage({
             items={items}
             builtinPort={builtinPort}
             onImport={async (added) => {
-              await save([...items, ...added]);
+              await save((cur) => [...cur, ...added]);
               setImporting(false);
             }}
             onCancel={() => setImporting(false)}

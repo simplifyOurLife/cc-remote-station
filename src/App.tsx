@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ask, ModalHost } from "./modal";
+import { ask, message, ModalHost } from "./modal";
 import { SettingsGroup, SettingsPage } from "./SettingsPage";
 import { listen } from "@tauri-apps/api/event";
 import { Entry, fileChangeAlert } from "./ActivityPanel";
@@ -45,6 +45,10 @@ interface Pane {
   chatPrompt?: string;
   /** 对话窗格当前的会话 id（同一会话只允许开一处） */
   chatId?: string | null;
+  /** 对话窗格正在预热的历史会话 id（界面还在原会话） */
+  warmIds?: string[];
+  /** 终端窗格：由「在终端中继续」接管的会话 id，窗格关掉前这个会话不能再在别处打开 */
+  resumedId?: string;
 }
 
 interface Tab {
@@ -71,6 +75,7 @@ type Dialog =
   | { kind: "mcp"; host: Host; tab: McpTab };
 
 const newKey = () => crypto.randomUUID().replace(/-/g, "");
+const handoffKey = (hostId: string, sessionId: string) => `${hostId}\n${sessionId}`;
 const OPENED_KEY = "ccws.hasOpened";
 const RAIL_KEY = "ccws.railCollapsed";
 
@@ -88,6 +93,13 @@ export default function App() {
   const [mcpGroup, setMcpGroup] = useState<McpGroup>("builtin");
   const [hosts, setHosts] = useState<Host[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
+  /** 最新的标签状态：异步等待（确认弹窗）之后按它核对，不用等待前的旧快照 */
+  const tabsRef = useRef(tabs);
+  /** 正在交给终端继续的会话（主机 id + 会话 id），见 resumeInTerminal */
+  const handoffs = useRef(new Set<string>());
+  /** 接管过会话、已关掉的终端窗格（主机 id + 会话 id）→ 远端是否确认已结束。确认前、或没确认的，会话仍算占着，见 closedTerminalGate */
+  const closingResumed = useRef(new Map<string, Promise<boolean>>());
+  tabsRef.current = tabs;
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [showKeys, setShowKeys] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -145,11 +157,21 @@ export default function App() {
   /** 云端最近一次调用本机 MCP 的时间，变了就刷新操作记录 */
   const [activityKey, setActivityKey] = useState("");
 
-  const reload = () =>
-    api
+  /** 主机列表的版本：只有最新一次读取的结果生效，本地合入新记录（见 addHosts）也会让之前发出的读取作废，
+   *  迟到的旧列表不会把刚合入的记录冲掉 */
+  const hostsSeq = useRef(0);
+  const reload = () => {
+    const seq = ++hostsSeq.current;
+    return api
       .hostsList()
-      .then(setHosts)
+      .then((list) => seq === hostsSeq.current && setHosts(list))
       .catch((e) => setError(errorText(e)));
+  };
+  /** 后端已提交的新主机先同步合进列表（如导入）：重开导入弹窗时按它判断已存在，不必等刷新回来 */
+  const addHosts = (added: Host[]) => {
+    hostsSeq.current++;
+    setHosts((cur) => [...cur, ...added.filter((h) => !cur.some((c) => c.id === h.id))]);
+  };
   useEffect(() => {
     reload();
     api.uiPrefsGet().then((raw) => setPrefs(mergePrefs(raw)));
@@ -184,18 +206,100 @@ export default function App() {
   const setPaneChatId = (tabKey: string, paneKey: string, chatId: string | null) =>
     patchTab(tabKey, (t) => ({ panes: t.panes.map((p) => (p.key === paneKey ? { ...p, chatId } : p)) }));
 
-  /** 从对话的历史列表打开会话：同一主机上别的窗格已开着就切过去；newTab 时开新标签；否则交回原窗格自己继续 */
-  const openChatSession = (from: Tab, paneKey: string, s: ChatSession, newTab: boolean): boolean => {
-    for (const t of tabs) {
-      const p = t.host.id === from.host.id && t.panes.find((x) => x.kind === "chat" && x.chatId === s.sessionId && x.key !== paneKey);
-      if (p) {
-        activate(t.key);
-        patchTab(t.key, { activePane: p.key });
-        return true;
+  /** 这台主机上占着这个会话的对话窗格（除 paneKey 外）：已显示它的，或正在载入（含读本机缓存）、预热它的。
+   *  图形打开和终端交接共用，两边对「已在别处打开」的判断一致 */
+  const chatHolders = (hostId: string, sessionId: string, paneKey: string) =>
+    tabsRef.current.flatMap((t) =>
+      t.host.id !== hostId
+        ? []
+        : t.panes
+            .filter((x) => x.kind === "chat" && x.key !== paneKey && (x.chatId === sessionId || x.warmIds?.includes(sessionId)))
+            .map((p) => ({ t, p })),
+    );
+
+  /** 这个会话已由「在终端中继续」交给某个终端窗格（窗格还开着）：切过去并说明，返回 true。
+   *  终端里的 claude 何时退出前端看不到，按窗格是否还开着认，关掉终端窗格才释放 */
+  const focusResumedTerminal = (hostId: string, sessionId: string) => {
+    for (const t of tabsRef.current) {
+      const p = t.host.id === hostId ? t.panes.find((x) => x.kind !== "chat" && x.resumedId === sessionId) : undefined;
+      if (!p) continue;
+      activate(t.key);
+      patchTab(t.key, { activePane: p.key });
+      message("这个会话已在这个终端里继续，两个进程同时写会弄乱记录。关掉这个终端窗格后才能在别处再打开它。", { title: "打开会话" });
+      return true;
+    }
+    return false;
+  };
+
+  /** 接管这个会话的终端窗格刚关掉：等后端回报远端是否已结束（最多几秒）。确认了就放行；
+   *  没确认（远端没报退出、tmux 会话没杀掉、关闭时没连着）沿用交接的提示，用户选仍然打开才放行并清掉记录 */
+  const closedTerminalGate = async (hostId: string, sessionId: string) => {
+    const hk = handoffKey(hostId, sessionId);
+    const done = closingResumed.current.get(hk);
+    if (!done) return true;
+    if (!(await done)) {
+      const go = await ask(
+        "接管这个会话的终端已关闭，但没能确认里面的 claude 已退出（远端没报退出，或 tmux 会话没能结束），现在打开可能两边同时写记录。仍然打开？",
+        { title: "打开会话", okLabel: "仍然打开" },
+      );
+      if (!go) return false;
+    }
+    // 期间又有终端接管、关闭的，记录已换成新的，不删
+    if (closingResumed.current.get(hk) === done) closingResumed.current.delete(hk);
+    return true;
+  };
+
+  /** 关掉接管过会话的终端窗格前先登记「关闭中」：窗格一移除，占用就由这条记录接上，直到窗格卸载交来远端是否确认结束
+   *  （见 terminalClosed、closedTerminalGate）。在移除之前登记，中间没有会话无人占着的空档 */
+  const closingWaiters = useRef(new Map<string, (done: Promise<boolean>) => void>());
+  const markClosing = (closing: Tab[], paneKey?: string) => {
+    for (const t of closing)
+      for (const p of t.panes) {
+        if (p.kind === "chat" || !p.resumedId || (paneKey && p.key !== paneKey)) continue;
+        const hk = handoffKey(t.host.id, p.resumedId);
+        closingResumed.current.set(
+          hk,
+          new Promise<boolean>((resolve) => closingWaiters.current.set(hk, (done) => done.then(resolve, () => resolve(false)))),
+        );
+      }
+  };
+  /** 接管会话的终端窗格卸载了，done 为远端是否确认结束 */
+  const terminalClosed = (hostId: string, sessionId: string, done: Promise<boolean>) => {
+    const hk = handoffKey(hostId, sessionId);
+    const settle = closingWaiters.current.get(hk);
+    if (settle) {
+      closingWaiters.current.delete(hk);
+      settle(done);
+    } else closingResumed.current.set(hk, done);
+  };
+
+  /** 打开历史会话（对话窗格的历史列表、启动页的最近会话都走这里）：同一主机上别的窗格已开着（含正在载入、预热）就切过去；
+   *  newTab 时开新标签；否则交回原窗格自己继续。paneKey 为发起的窗格，不是从窗格发起的传空串 */
+  const openChatSession = async (host: Host, paneKey: string, s: ChatSession, newTab: boolean): Promise<boolean> => {
+    const hk = handoffKey(host.id, s.sessionId);
+    // 正交给终端的会话：图形窗格不再载入它（返回 true，本窗格也不继续），免得和即将启动的终端进程同时写
+    if (handoffs.current.has(hk)) {
+      message("这个会话正在交给终端继续，图形窗格暂时不能打开它。", { title: "打开会话" });
+      return true;
+    }
+    if (focusResumedTerminal(host.id, s.sessionId)) return true;
+    // 接管它的终端刚关、远端还没确认结束：等回报（期间按交接中挡住别的打开），没确认的先问
+    if (closingResumed.current.has(hk)) {
+      handoffs.current.add(hk);
+      try {
+        if (!(await closedTerminalGate(host.id, s.sessionId))) return true;
+      } finally {
+        handoffs.current.delete(hk);
       }
     }
+    const [held] = chatHolders(host.id, s.sessionId, paneKey);
+    if (held) {
+      activate(held.t.key);
+      patchTab(held.t.key, { activePane: held.p.key });
+      return true;
+    }
     if (!newTab) return false;
-    openTab(from.host, undefined, "chat", s);
+    openTab(host, undefined, "chat", s);
     return true;
   };
 
@@ -204,14 +308,47 @@ export default function App() {
    * 同一会话不能两个进程同时写：别的对话窗格开着它就先确认、关掉那个窗格；本窗格开着的由 ChatView 自己先放开
    */
   const resumeInTerminal = async (from: Tab, paneKey: string, s: ChatSession) => {
-    for (const t of tabs) {
-      const p = t.host.id === from.host.id && t.panes.find((x) => x.kind === "chat" && x.chatId === s.sessionId && x.key !== paneKey);
-      if (!p) continue;
-      if (!(await ask("这个会话正在另一个对话窗格中打开，两边同时写会弄乱记录。关掉那个窗格并在终端中继续？", { title: "在终端中继续", okLabel: "关掉并继续" })))
-        return;
-      closePane(t, p.key);
+    const hk = handoffKey(from.host.id, s.sessionId);
+    if (handoffs.current.has(hk)) return; // 同一会话已在交接中
+    // 已交给一个终端、那个窗格还开着：不再开第二个终端
+    if (focusResumedTerminal(from.host.id, s.sessionId)) return;
+    // 交接期间（确认、等进程退出）挡住图形窗格再载入它，见 openChatSession
+    handoffs.current.add(hk);
+    try {
+      // 之前接管它的终端刚关、远端没确认结束的，先等回报 / 问过再继续
+      if (!(await closedTerminalGate(from.host.id, s.sessionId))) return;
+      // 等待期间仍可能有窗格开始载入它（交接开始前已在走的打开流程）：等完再查一遍，有就重新确认、关掉、再等，直到没人占着
+      for (;;) {
+        // 正在为它载入、预热的窗格也算开着：预热进程同样会写这个会话。
+        // 每次都按最新状态找：确认期间窗格可能已切到别的会话（不能再关它），也可能有别的窗格开始载入它
+        const handled = new Set<string>();
+        const next = () => chatHolders(from.host.id, s.sessionId, paneKey).find((x) => !handled.has(x.p.key));
+        for (let held = next(); held; held = next()) {
+          if (!(await ask("这个会话正在另一个对话窗格中打开，两边同时写会弄乱记录。关掉那个窗格并在终端中继续？", { title: "在终端中继续", okLabel: "关掉并继续" })))
+            return;
+          const key = held.p.key;
+          handled.add(key);
+          // 确认后再核对一次：这个窗格仍占着目标会话才关
+          const cur = chatHolders(from.host.id, s.sessionId, paneKey).find((x) => x.p.key === key);
+          if (cur) closePane(cur.t, key);
+        }
+        // 等图形窗格里写这个会话的进程（含关掉的窗格、还在启动的预热）都退出了再开终端。
+        // 没确认退出的记录一直留着（后端），用户明确选了仍然打开才清掉
+        if (!(await api.chatWaitSession(from.host.id, s.sessionId).catch(() => false))) {
+          const go = await ask(
+            "图形窗格里这个会话的对话进程没能确认已退出（15 秒内没结束，或连接断开、远端没报退出），现在开终端可能两边同时写记录。仍然打开终端？",
+            { title: "在终端中继续", okLabel: "仍然打开" },
+          );
+          if (!go) return;
+          api.chatAckSession(from.host.id, s.sessionId).catch(() => {});
+        }
+        if (!chatHolders(from.host.id, s.sessionId, paneKey).length) break;
+      }
+      // 终端窗格记下接管的会话：占用从交接一直延续到窗格关闭，期间图形打开、再次交接都切到这个终端
+      openTab(from.host, undefined, undefined, undefined, resumeCommand(s), undefined, undefined, undefined, s.sessionId);
+    } finally {
+      handoffs.current.delete(hk);
     }
-    openTab(from.host, undefined, undefined, undefined, resumeCommand(s));
   };
 
   /** 新开标签并切到工作区；第一次打开时记下，引导第 2 步打勾 */
@@ -224,8 +361,9 @@ export default function App() {
     chatDir?: string,
     chatFork?: ChatFork,
     chatPrompt?: string,
+    resumedId?: string,
   ) => {
-    const pane: Pane = { key: newKey(), session, kind, chatSession, command, chatDir, chatFork, chatPrompt };
+    const pane: Pane = { key: newKey(), session, kind, chatSession, command, chatDir, chatFork, chatPrompt, resumedId };
     const tab: Tab = {
       key: newKey(),
       host,
@@ -293,6 +431,7 @@ export default function App() {
   const bodies = bodyOrder.current.map((k) => tabs.find((t) => t.key === k)!);
 
   const closeTab = (key: string) => {
+    markClosing(tabsRef.current.filter((x) => x.key === key));
     setTabs((t) => {
       const rest = t.filter((x) => x.key !== key);
       if (key === activeKey) setActiveKey(rest[rest.length - 1]?.key ?? null);
@@ -302,6 +441,7 @@ export default function App() {
 
   /** 只留下 keep 里的标签；当前标签被关掉就切到 fallback */
   const keepTabs = (keep: (t: Tab, i: number) => boolean, fallback: string) => {
+    markClosing(tabsRef.current.filter((t, i) => !keep(t, i)));
     setTabs((ts) => {
       const rest = ts.filter(keep);
       if (!rest.some((t) => t.key === activeKey)) setActiveKey(fallback);
@@ -335,6 +475,7 @@ export default function App() {
 
   const closePane = (tab: Tab, paneKey: string) => {
     if (tab.panes.length === 1) return closeTab(tab.key);
+    markClosing([tab], paneKey);
     const rest = tab.panes.filter((p) => p.key !== paneKey);
     patchTab(tab.key, { panes: rest, activePane: rest[rest.length - 1].key });
   };
@@ -782,7 +923,8 @@ export default function App() {
                       initialInput={p.chatPrompt}
                       onFork={(f) => openTab(t.host, undefined, "chat", undefined, undefined, undefined, f)}
                       onSession={(chatId) => setPaneChatId(t.key, p.key, chatId)}
-                      onOpenSession={(s, newTab) => openChatSession(t, p.key, s, newTab)}
+                      onWarming={(warmIds) => patchTab(t.key, (tab) => ({ panes: tab.panes.map((x) => (x.key === p.key ? { ...x, warmIds } : x)) }))}
+                      onOpenSession={(s, newTab) => openChatSession(t.host, p.key, s, newTab)}
                       onResumeInTerminal={(s) => resumeInTerminal(t, p.key, s)}
                       onRunInTerminal={(cmd) => openTab(t.host, undefined, undefined, undefined, cmd)}
                       onEditHost={() => setDialog({ kind: "host", host: t.host })}
@@ -802,6 +944,7 @@ export default function App() {
                       onFocus={() => t.activePane !== p.key && patchTab(t.key, { activePane: p.key })}
                       onSplit={(dir) => splitPane(t.key, dir)}
                       onClose={() => closePane(t, p.key)}
+                      onClosed={p.resumedId ? (done) => terminalClosed(t.host.id, p.resumedId!, done) : undefined}
                       onControl={(ctl) => (ctl ? controls.current.set(p.key, ctl) : controls.current.delete(p.key))}
                       onConn={(st) => setConn(p.key, t.host.id, st)}
                       onEditHost={() => setDialog({ kind: "host", host: t.host })}
@@ -820,7 +963,7 @@ export default function App() {
                   onboarding={onboarding}
                   onImport={() => setDialog({ kind: "import" })}
                   onTerminal={(h) => openTab(h)}
-                  onChat={(h, s) => openTab(h, undefined, "chat", s)}
+                  onChat={(h, s) => (s ? void openChatSession(h, "", s, true) : openTab(h, undefined, "chat"))}
                   onAllHosts={() => setPage("hosts")}
                   onAddHost={() => setDialog({ kind: "host", host: null })}
                   onToolbox={() => setPage("toolbox")}
@@ -875,7 +1018,9 @@ export default function App() {
       {dialog?.kind === "import" && (
         <ImportDialog
           hosts={hosts}
-          onDone={() => {
+          onDone={(added) => {
+            // 先合入已提交的记录再关弹窗：列表刷新回来前重开导入，这批也已算「已存在」，不会再被预选提交
+            addHosts(added);
             setDialog(null);
             reload();
           }}
@@ -891,6 +1036,7 @@ export default function App() {
             setDialog(null);
             reload();
           }}
+          onCommitted={reload}
         />
       )}
       </div>

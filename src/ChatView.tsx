@@ -176,8 +176,10 @@ interface Props {
   onFork: (fork: ChatFork) => void;
   /** 当前会话 id 变了：上报给标签页，用来发现同一会话已在别处打开 */
   onSession: (sessionId: string | null) => void;
+  /** 正在载入（含还在读本机缓存的）、预热进程的历史会话（界面还在原会话）：上报给标签页，在终端中继续时一并检查 */
+  onWarming: (sessionIds: string[]) => void;
   /** 打开历史会话：已在别的窗格打开就切过去、newTab 时开新标签，这两种返回 true；返回 false 则在本窗格继续 */
-  onOpenSession: (s: ChatSession, newTab: boolean) => boolean;
+  onOpenSession: (s: ChatSession, newTab: boolean) => Promise<boolean>;
   /** 新开终端标签，用 claude --resume 接着聊这个会话 */
   onResumeInTerminal: (s: ChatSession) => void;
   /** 新开终端标签并执行这条命令（文件预览的「在终端打开」） */
@@ -194,6 +196,8 @@ interface Completion {
   /** 替换范围：输入框里 [start, caret) 的文字会被选中项替换 */
   start: number;
   prefix: "/" | "@";
+  /** 建议是按这段查询（[start, caret) 的文字）算的；接受时这一段得还是它 */
+  typed: string;
 }
 
 /** 各对话窗格的搜索高亮：CSS.highlights 是全局注册表，合并后统一写入两个名字 */
@@ -421,6 +425,7 @@ export function ChatView(props: Props) {
     else warm();
     // 关窗格时还在读的历史作废：读完了也不会再切过去、起进程
     return () => {
+      closedRef.current = true;
       resumeSeq.current++;
       cancelPanels();
       stopChat();
@@ -1005,6 +1010,8 @@ export function ChatView(props: Props) {
   const switchTo = (next: ChatState, nextCwd: string) => {
     // 还在读的历史作废（新建对话、切到别的会话后，迟到的结果不再覆盖）；resume 自己调用时切完再认领新序号
     resumeSeq.current++;
+    viewGen.current++;
+    deletedShown.current = null;
     setLoadingSession(null);
     cancelPanels();
     // 读历史时已为这个会话提前启动的进程：接着用，不重启。只认按这份预热参数起来的（或还在起的），
@@ -1012,6 +1019,7 @@ export function ChatView(props: Props) {
     const buf = early.current;
     const pre = next.sessionId && buf?.sessionId === next.sessionId && (chatIdRef.current ? chatIdRef.current === buf.id : !!startingRef.current) ? buf : null;
     early.current = null;
+    propsRef.current.onWarming([]);
     if (!pre) stopChat();
     filesRef.current = null;
     cacheFile.current = null;
@@ -1048,11 +1056,14 @@ export function ChatView(props: Props) {
     setQueuePaused(true);
     stopChat();
     early.current = { sessionId: s.sessionId, cwd: s.cwd, mode: prefs.mode, model: prefs.model, events: [] };
+    reportWarming(s.sessionId);
     warm();
   };
 
   /** 正在载入的历史会话（显示载入动画）；序号用来丢掉被后一次点击取代的结果 */
   const [loadingSession, setLoadingSession] = useState<ChatSession | null>(null);
+  const loadingIdRef = useRef<string | null>(null);
+  loadingIdRef.current = loadingSession?.sessionId ?? null;
   const commandsBtn = useRef<HTMLButtonElement>(null);
   /** 从第几条开始渲染：大会话先只画最近 PAGE 条，往上滚到顶或点按钮再加载更早的 */
   const [shownFrom, setShownFrom] = useState(0);
@@ -1113,6 +1124,12 @@ export function ChatView(props: Props) {
     write(usageRequest());
   };
   const resumeSeq = useRef(0);
+  /** 窗格已关闭：迟到的回执不再切会话、起进程 */
+  const closedRef = useRef(false);
+  /** 还显示着、但已从云端删除的会话（删除时窗格正在载入别的会话接管，见 deleteSession） */
+  const deletedShown = useRef<string | null>(null);
+  /** 窗格每换一次会话（switchTo）加一：上传、文件补全等异步回执按它认归属，换过就丢掉 */
+  const viewGen = useRef(0);
   /** 当前会话在云端的会话文件（从历史打开时直接知道，新对话等 init 事件拼出来）；本机缓存按它存 */
   const cacheFile = useRef<string | null>(null);
   /** 缓存同步串行进行：同一缓存文件不能两次同时写 */
@@ -1156,6 +1173,9 @@ export function ChatView(props: Props) {
   const resume = async (s: ChatSession) => {
     let seq = ++resumeSeq.current;
     setLoadingSession(s);
+    // 还在读本机缓存、没起预热进程时也报给上层：别的窗格把它交给终端会先关掉这个窗格（作废载入），
+    // 不然缓存回来后这里又起一个进程写同一个会话。之前点的会话的预热进程可能还在，一起报
+    reportWarming(s.sessionId);
     // 这个会话上次的权限模式和模型：预热按它们启动（存在 early 里）；界面上的要等切过去时
     // 和会话一起换（applyPrefs），不然读历史期间界面还是原会话，偏好会被记到原会话上
     // 本机没记过的（别处建的、记录被清了）用默认值，不沿用原会话的：原会话开了宽松权限也不能带过去
@@ -1209,13 +1229,17 @@ export function ChatView(props: Props) {
           applyPrefs();
           switchTo({ ...emptyState, sessionId: s.sessionId }, s.cwd);
           seq = resumeSeq.current;
-        }
+        } else if (leaveDeleted()) seq = resumeSeq.current;
         setState((st) => system(st, `读取会话失败：${errorText(e)}`, "error"));
       }
       // 新标签首次载入失败就不会再唤醒，收掉唤醒屏让人看到报错
       if (s === props.initialSession) setBooting(false);
     } finally {
-      if (seq === resumeSeq.current) setLoadingSession(null);
+      if (seq === resumeSeq.current) {
+        setLoadingSession(null);
+        // 载入结束（切过去了、或失败留在原处）：上报的只剩还在跑的预热
+        reportWarming(null);
+      }
     }
   };
 
@@ -1224,9 +1248,11 @@ export function ChatView(props: Props) {
    * 本窗格已有对话时先问，防误点；正在回答时说明会中断。careful = false：用户明确要切（/continue、Ctrl+E 选择框），空闲时不问
    */
   const openSession = async (s: ChatSession, newTab: boolean, careful = true) => {
-    // 点的就是当前会话
-    if (!newTab && s.sessionId === state.sessionId) return;
-    if (propsRef.current.onOpenSession(s, newTab)) return;
+    // 点的就是本窗格当前、正在载入或预热的会话：新标签也不开（两个进程会同时写它），留在这里
+    if (s.sessionId === state.sessionId || s.sessionId === loadingIdRef.current || s.sessionId === early.current?.sessionId) return;
+    if (await propsRef.current.onOpenSession(s, newTab)) return;
+    // 等待期间（上层在等关掉的终端回报）本窗格可能已开始载入、预热它：再核对一次
+    if (s.sessionId === loadingIdRef.current || s.sessionId === early.current?.sessionId) return;
     const busy = !!state.sessionId || state.items.some((i) => i.kind === "user");
     if (state.running || (careful && busy)) {
       const name = titles[s.sessionId] ?? s.title;
@@ -1252,10 +1278,50 @@ export function ChatView(props: Props) {
     else propsRef.current.onNewChat(dir);
   };
 
-  /** 在终端中继续：本窗格正开着这个会话就先切到新对话、结束进程，免得两个进程同时写一个会话 */
+  /** 在终端中继续：本窗格正开着这个会话就先切到新对话、结束进程，免得两个进程同时写一个会话。
+   *  正在为它载入、预热（界面还在原会话）的：载入作废、预热进程结束，界面留在原会话 */
   const resumeInTerminal = (s: ChatSession) => {
     if (s.sessionId === state.sessionId) switchTo(emptyState, cwd);
+    else abandonLoad(s.sessionId);
+    // 上层等写这个会话的进程都退出了才开终端
     propsRef.current.onResumeInTerminal(s);
+  };
+
+  /** 正在为这个会话载入、预热（界面还在原会话）：载入作废，界面留在原会话。返回是否命中。
+   *  载入和预热分开认：预热的是它、正在载入的却是后来点的别的会话（还在等缓存）时，只结束预热进程，那次载入照常 */
+  const abandonLoad = (sessionId: string) => {
+    const loading = loadingIdRef.current === sessionId;
+    const warming = early.current?.sessionId === sessionId;
+    if (!loading && !warming) return false;
+    if (loading) {
+      resumeSeq.current++;
+      setLoadingSession(null);
+      loadingIdRef.current = null;
+    }
+    // 有预热进程才结束：startEarly 时原会话的进程已经停了，它的退出事件不会再进来，
+    // 运行中状态在这里清掉，候补也不再暂停（下条消息给原会话起新进程）。走缓存没预热的，原会话进程照常
+    if (warming) {
+      early.current = null;
+      stopChat();
+      // 和进程退出事件一样收尾：没回完的流式内容、没答的审批卡片都属于已停的进程，答了也没人收
+      setState((st) => ({ ...st, running: false, streaming: "", permissions: [] }));
+      setQueuePaused(false);
+    }
+    reportWarming();
+    // 还有别的会话在载入接管：界面交给它换，不在这里切走（会打断那次载入）
+    if (!loadingIdRef.current) leaveDeleted();
+    return true;
+  };
+
+  /** 上报正在载入、预热的会话（loading 默认取当前载入的；loadingSession 是异步状态，刚设或刚清时显式传） */
+  const reportWarming = (loading: string | null = loadingIdRef.current) =>
+    propsRef.current.onWarming([...new Set([loading, early.current?.sessionId].filter((x): x is string => !!x))]);
+
+  /** 界面还停在已删除的会话（删除时正有别的会话在接管，没打断它）而接管没成：切到新对话。返回是否切了 */
+  const leaveDeleted = () => {
+    if (!deletedShown.current || deletedShown.current !== sessionIdRef.current) return false;
+    switchTo(emptyState, cwdRef.current);
+    return true;
   };
 
   const removePermission = (req: PermissionRequest) =>
@@ -1294,19 +1360,23 @@ export function ChatView(props: Props) {
 
   /** 从本机选文件传到云主机，把远端路径插进输入框，由 Claude 用 Read 读取（支持图片、PDF、文本等） */
   const attachFiles = async () => {
+    // 归属从点按钮那一刻算：选文件期间换了会话，选完也不传进新会话
+    const gen = viewGen.current;
     const picked = await open({ multiple: true });
-    uploadPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
+    uploadPaths(Array.isArray(picked) ? picked : picked ? [picked] : [], gen);
   };
-  const uploadPaths = async (paths: string[]) => {
-    if (!paths.length) return;
+  /** gen：发起时的会话代次；上传期间（或选文件期间）换了会话，路径不写进新会话的草稿，也不抢焦点、不报错到新会话 */
+  const uploadPaths = async (paths: string[], gen = viewGen.current) => {
+    if (!paths.length || gen !== viewGen.current) return;
     setUploading(true);
     try {
       const remote: string[] = [];
       for (const p of paths) remote.push(await api.chatUpload(host.id, p));
+      if (gen !== viewGen.current) return;
       setInput((v) => `${v}${v && !v.endsWith(" ") ? " " : ""}${remote.join(" ")} `);
       inputRef.current?.focus();
     } catch (e) {
-      setState((s) => system(s, `上传附件失败：${errorText(e)}`, "error"));
+      if (gen === viewGen.current) setState((s) => system(s, `上传附件失败：${errorText(e)}`, "error"));
     } finally {
       setUploading(false);
     }
@@ -1459,7 +1529,16 @@ export function ChatView(props: Props) {
       setState((st) => system(st, `删除失败：${errorText(e)}`, "error"));
       return;
     }
-    if (s.sessionId === state.sessionId) switchTo(emptyState, cwd);
+    // 删除等待期间窗格关了：不再切会话、起进程（列表是这个窗格的，也不用更新）
+    if (closedRef.current) return;
+    // 按此刻窗格里的会话判断（等待期间可能已切走）；正在为它载入（含还在读本机缓存的）、预热的只作废载入，界面留在原会话。
+    // 删的是还显示着的会话、但窗格正在载入别的会话接管：不打断那次载入（它切过去时自然换掉），只记下来，
+    // 载入失败或被放弃、界面还停在被删的会话时再切到新对话
+    if (s.sessionId === sessionIdRef.current) {
+      const taking = loadingIdRef.current ?? early.current?.sessionId;
+      if (taking && taking !== s.sessionId) deletedShown.current = s.sessionId;
+      else switchTo(emptyState, cwdRef.current);
+    } else abandonLoad(s.sessionId);
     await anim;
     setSessions((list) => {
       if (!list) return list;
@@ -1689,23 +1768,30 @@ export function ChatView(props: Props) {
       const cmds = all.filter((c) => c.name.toLowerCase().startsWith(q)).slice(0, 14);
       return setCompletion(
         cmds.length
-          ? { items: cmds.map((c) => c.name), hints: cmds.map((c) => c.description), index: 0, start: 0, prefix: "/" }
+          ? { items: cmds.map((c) => c.name), hints: cmds.map((c) => c.description), index: 0, start: 0, prefix: "/", typed: before }
           : null,
       );
     }
     const at = before.match(/(^|\s)@([^\s@]*)$/);
     if (!at) return setCompletion(null);
     if (filesRef.current?.cwd !== cwd) {
+      const gen = viewGen.current;
       const files = await api.chatFiles(host.id, cwd).catch(() => []);
+      if (gen !== viewGen.current) return;
       filesRef.current = { cwd, files };
+      // 等列表期间输入或光标变了（删了 @、接着打字、换了会话）：这次的建议作废，由最新的那次输入决定
+      const el = inputRef.current;
+      if (!el || el.value !== value || el.selectionStart !== caret) return;
     }
     const q = at[2].toLowerCase();
     const items = filesRef.current.files.filter((f) => f.toLowerCase().includes(q)).slice(0, 15);
-    setCompletion(items.length ? { items, index: 0, start: caret - at[2].length - 1, prefix: "@" } : null);
+    setCompletion(items.length ? { items, index: 0, start: caret - at[2].length - 1, prefix: "@", typed: `@${at[2]}` } : null);
   };
 
   const accept = (c: Completion) => {
     const caret = inputRef.current?.selectionStart ?? input.length;
+    // 起点到光标得还是算建议时的那段查询（光标挪进词中间、改过文字都算过时），否则不替换
+    if (input.slice(c.start, caret) !== c.typed) return setCompletion(null);
     const insert = `${c.prefix}${c.items[c.index]} `;
     setInput(input.slice(0, c.start) + insert + input.slice(caret));
     setCompletion(null);
