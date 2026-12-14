@@ -2,6 +2,7 @@ import { useContext, useState } from "react";
 import { toolSummary } from "./chatModel";
 import type { PermissionRequest, SubStep, ToolResult } from "./chatModel";
 import { FileLinkContext, PreviewTarget } from "./fileLinks";
+import { SKILL_ICON, SkillCardBody } from "./Skills";
 
 const ICONS: Record<string, string> = {
   Bash: "❯",
@@ -15,6 +16,7 @@ const ICONS: Record<string, string> = {
   WebSearch: "🌐",
   TodoWrite: "☑",
   Task: "✦",
+  Skill: SKILL_ICON,
 };
 
 function icon(name: string) {
@@ -136,7 +138,11 @@ export function ToolCard({
       </div>
       {open && (
         <div className="tool-body">
-          <ToolInput name={name} input={input} />
+          {name === "Skill" ? (
+            <SkillCardBody input={input} doc={result?.skill} hasResult={!!result?.text} />
+          ) : (
+            <ToolInput name={name} input={input} />
+          )}
           {steps && steps.length > 0 && (
             <ol className="sub-steps">
               {steps.map((s, i) => (
@@ -146,7 +152,8 @@ export function ToolCard({
               ))}
             </ol>
           )}
-          {result?.text && <Clipped text={result.text} />}
+          {/* 技能说明已收到时结果只是「已加载」的回执，不重复显示；没收到说明就照常显示结果 */}
+          {result?.text && !(name === "Skill" && !result.isError && result.skill) && <Clipped text={result.text} />}
         </div>
       )}
     </div>

@@ -621,6 +621,57 @@
   padding: 0;
   font-size: 12px;
 }
+/* 技能标签（Skills.tsx SkillChip）：输入框上方选中的技能、消息开头的「/技能名」。洋红 = 你选的 */
+.skill-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  font-size: 12px;
+  border: 1px solid var(--wire-hi);
+  border-left: 2px solid var(--magenta);
+  background: linear-gradient(90deg, rgb(255 61 154 / 0.08), transparent 70%), var(--deck-2);
+}
+.skill-chip-name {
+  cursor: pointer;
+}
+.skill-chip-name b {
+  font-family: var(--font-mono);
+  font-weight: normal;
+  color: var(--ink);
+}
+.skill-chip-name:hover,
+.skill-chip-name:hover b {
+  color: var(--cyan);
+}
+.skill-chip button {
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  font-size: 12px;
+}
+.chat-attachments > .skill-chip {
+  align-self: center;
+}
+.user-skill {
+  margin-bottom: 4px;
+}
+/* Skill 工具卡片里加载的技能说明（Skills.tsx SkillCardBody） */
+.skill-doc summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.skill-doc summary .link {
+  margin-left: auto;
+}
+.skill-doc-body {
+  max-height: 420px;
+  padding: 8px 10px;
+  overflow: auto;
+  border-top: 1px solid var(--wire);
+}
 /* 消息里的粘贴文字：点开看全文 */
 .paste-block {
   margin-top: 6px;

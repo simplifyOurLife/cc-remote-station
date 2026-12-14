@@ -331,6 +331,13 @@ export interface ChatCacheInfo {
   sessions: number;
 }
 
+/** 云端的一个技能文件：source 为 user / synced / project / plugin，插件技能的 name 带「插件名:」前缀 */
+export interface SkillFile {
+  source: string;
+  name: string;
+  path: string;
+}
+
 /** 在终端里接着聊这个会话的命令：-p 跑出的会话不出现在 claude --resume 的列表里，要在会话目录下按 id 恢复 */
 export const resumeCommand = (s: ChatSession) => `cd '${s.cwd.replace(/'/g, `'\\''`)}' && claude --resume ${s.sessionId}`;
 
@@ -487,6 +494,7 @@ export const api = {
   chatCacheSetDir: (dir: string | null) => invoke<ChatCacheInfo>("chat_cache_set_dir", { dir }),
   chatCacheClear: () => invoke<ChatCacheInfo>("chat_cache_clear"),
   chatFiles: (hostId: string, cwd: string) => invoke<string[]>("chat_files", { hostId, cwd }),
+  chatSkills: (hostId: string, cwd: string) => invoke<SkillFile[]>("chat_skills", { hostId, cwd }),
   chatDelete: (hostId: string, file: string) => invoke<void>("chat_delete", { hostId, file }),
   saveText: (path: string, text: string) => invoke<void>("save_text", { path, text }),
   /** dataUrl：data:image/...;base64,... */

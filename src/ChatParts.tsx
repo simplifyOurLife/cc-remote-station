@@ -1,5 +1,5 @@
 /** 对话窗格里的展示组件：角色标、单条消息、就绪屏、冷启动/等额度提示卡 */
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { ChatSession, Host, PermissionMode } from "./api";
 import { ChatState, Item, lineCount, splitPastes } from "./chatModel";
 import { duration, idleText } from "./chatShared";
@@ -8,6 +8,7 @@ import { hostDateTime, hostShortTime, HostTz, tzLabel } from "./hostTime";
 import { Logo } from "./Logo";
 import { Markdown } from "./Markdown";
 import { pctText } from "./quota";
+import { SkillChip, SkillContext, splitSkill } from "./Skills";
 import { ToolCard } from "./ToolCard";
 import { UserAvatar } from "./UserAvatar";
 
@@ -46,11 +47,18 @@ function UserRole({ at, tz }: { at?: number; tz: HostTz | null }) {
   );
 }
 
-/** 用户消息：粘贴的大段文字显示成可展开的卡片 */
+/** 用户消息：粘贴的大段文字显示成可展开的卡片；开头的「/技能名」显示成技能标签 */
 function UserText({ text }: { text: string }) {
-  const s = splitPastes(text);
+  const skills = useContext(SkillContext);
+  const sk = skills && splitSkill(text, skills.names);
+  const s = splitPastes(sk ? sk.rest : text);
   return (
     <>
+      {sk && (
+        <div className="user-skill">
+          <SkillChip name={sk.name} />
+        </div>
+      )}
       {s.text && <div className="user-text">{s.text}</div>}
       {s.pastes.map((p, i) => (
         <details key={i} className="paste-block">

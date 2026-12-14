@@ -1,62 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Loading } from "./Loading";
 import { api, errorText, Host } from "./api";
+import { Entry, parseSshConfig } from "./sshConfig";
 
-interface Entry {
-  alias: string;
-  hostName: string;
-  user: string;
-  port: number;
-  identityFile: string | null;
-  proxyJump: string | null;
-}
-
-/** 解析 ~/.ssh/config：只取具体主机块（跳过含通配符的 Host），关键字不区分大小写。
- *  同一别名在多个 Host 块里出现时合成一条（按别名唯一，选中和跳板引用都按别名认）；
- *  和 OpenSSH 一样每个选项取第一次出现的值 */
-function parseSshConfig(text: string): Entry[] {
-  const byAlias = new Map<string, { entry: Entry; set: Set<string> }>();
-  let current: { entry: Entry; set: Set<string> }[] = [];
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const m = line.match(/^(\S+)\s*=?\s*(.+)$/);
-    if (!m) continue;
-    const key = m[1].toLowerCase();
-    const value = m[2].trim().replace(/^"(.*)"$/, "$1");
-    if (key === "host") {
-      const aliases = [...new Set(value.split(/\s+/).filter((a) => !/[*?!]/.test(a)))];
-      current = aliases.map((alias) => {
-        let item = byAlias.get(alias);
-        if (!item) {
-          item = { entry: { alias, hostName: alias, user: "root", port: 22, identityFile: null, proxyJump: null }, set: new Set() };
-          byAlias.set(alias, item);
-        }
-        return item;
-      });
-    } else if (key === "match") {
-      current = [];
-    } else {
-      for (const { entry: e, set } of current) {
-        if (set.has(key)) continue;
-        if (key === "hostname") e.hostName = value;
-        else if (key === "user") e.user = value;
-        else if (key === "port") e.port = Number(value) || 22;
-        else if (key === "identityfile") e.identityFile = value;
-        else if (key === "proxyjump") e.proxyJump = value.split(",")[0];
-        else continue;
-        set.add(key);
-      }
-    }
-  }
-  return [...byAlias.values()].map((x) => x.entry);
-}
+/** ProxyJump 的各段（user@host:port 这类写法对不上主机别名，导入时会报出来） */
+const hopsOf = (e: Entry) => (e.proxyJump ? e.proxyJump.split(",").filter(Boolean) : []);
 
 export function ImportDialog({ hosts, onDone, onClose }: { hosts: Host[]; onDone: (added: Host[]) => void; onClose: () => void }) {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
-  const exists = (e: Entry) => hosts.some((h) => h.name === e.alias || (h.host === e.hostName && h.user === e.user && h.port === e.port));
+  /** 配置里没写 User 的主机，用户在列表里填的用户名 */
+  const [users, setUsers] = useState<Record<string, string>>({});
+  const userOf = (e: Entry) => e.user || users[e.alias]?.trim() || "";
+  const exists = (e: Entry) => hosts.some((h) => h.name === e.alias || (h.host === e.hostName && h.user === userOf(e) && h.port === e.port));
 
   /** 读取请求本身失败（不是配置为空）：显示原因和重试 */
   const [readError, setReadError] = useState("");
@@ -68,7 +25,7 @@ export function ImportDialog({ hosts, onDone, onClose }: { hosts: Host[]; onDone
       .then((text) => {
         const list = parseSshConfig(text);
         setEntries(list);
-        setPicked(new Set(list.filter((e) => !exists(e)).map((e) => e.alias)));
+        setPicked(new Set(list.filter((e) => !exists(e) && !e.unsupported.length).map((e) => e.alias)));
       })
       .catch((e) => setReadError(errorText(e)));
   };
@@ -94,19 +51,54 @@ export function ImportDialog({ hosts, onDone, onClose }: { hosts: Host[]; onDone
     setError("");
     try {
       const chosen = entries!.filter((e) => picked.has(e.alias));
+      const unsupported = chosen.filter((e) => e.unsupported.length);
+      if (unsupported.length) {
+        setError(
+          `这些主机用了暂不支持的配置，按直连导入会连错地方：${unsupported.map((e) => `${e.alias}（${e.unsupported.join("、")}）`).join("、")}。` +
+            "请取消勾选，或改用 ProxyJump 后重新导入",
+        );
+        return;
+      }
+      const noUser = chosen.filter((e) => !userOf(e));
+      if (noUser.length) {
+        setError(`这些主机的配置里没写 User，请在列表里填上登录用户名：${noUser.map((e) => e.alias).join("、")}`);
+        return;
+      }
       // 同批主机先用临时 id 互相引用跳板，后端整批换成新 id 并一次写入（失败什么都没写，重试不会重复）；
       // 也支持指向已有的同名主机
       const ids = new Map<string, string>(chosen.map((e, i) => [e.alias, `import-${i}`]));
       for (const h of hosts) if (!ids.has(h.name)) ids.set(h.name, h.id);
+      /** 某台（同批或已有）实际经哪台跳：返回跳板 id，直连为 null */
+      const viaOf = (alias: string) => {
+        const ent = chosen.find((c) => c.alias === alias);
+        if (ent) return ent.proxyJump ? (ids.get(hopsOf(ent).slice(-1)[0]) ?? null) : null;
+        return hosts.find((h) => h.name === alias)?.jump ?? null;
+      };
+      /** 目标的跳板：每一段都要能对上同批或已有主机，多级时前一段必须正是后一段自己的跳板；对不上返回 undefined，不静默改成直连 */
+      const jumpOf = (e: Entry): string | null | undefined => {
+        const hops = hopsOf(e);
+        if (!hops.length) return null;
+        if (!hops.every((a) => ids.has(a))) return undefined;
+        for (let i = 1; i < hops.length; i++) if (viaOf(hops[i]) !== ids.get(hops[i - 1])) return undefined;
+        return ids.get(hops[hops.length - 1])!;
+      };
+      const bad = chosen.filter((e) => jumpOf(e) === undefined);
+      if (bad.length) {
+        setError(
+          `这些主机的跳板对不上：${bad.map((e) => `${e.alias}（ProxyJump ${e.proxyJump}）`).join("、")}。` +
+            "请把跳板主机一起勾选导入（或先在应用里添加同名主机）；多级跳板要求每一段跳板主机自己的跳板与链上前一段一致",
+        );
+        return;
+      }
       const batch = chosen.map((e): Host => ({
         id: ids.get(e.alias)!,
         name: e.alias,
         host: e.hostName,
         port: e.port,
-        user: e.user,
+        user: userOf(e),
         // 没写 IdentityFile 时 OpenSSH 会试 agent 和默认密钥，这里对应用 agent
         auth: e.identityFile ? { kind: "key", path: e.identityFile } : { kind: "agent" },
-        jump: e.proxyJump ? ids.get(e.proxyJump) ?? null : null,
+        jump: jumpOf(e)!,
         tmux: false,
         claude: true,
         mcp: true,
@@ -140,7 +132,7 @@ export function ImportDialog({ hosts, onDone, onClose }: { hosts: Host[]; onDone
             <span>
               检出 <b>{entries.length}</b> 台 · 新主机 <b>{fresh.length}</b> · 已选 <b className="hot">{picked.size}</b>
             </span>
-            <button type="button" className="link" onClick={() => setPicked(new Set(fresh.map((e) => e.alias)))}>
+            <button type="button" className="link" onClick={() => setPicked(new Set(fresh.filter((e) => !e.unsupported.length).map((e) => e.alias)))}>
               选新主机
             </button>
             <button type="button" className="link" onClick={() => setPicked(new Set())}>
@@ -165,12 +157,32 @@ export function ImportDialog({ hosts, onDone, onClose }: { hosts: Host[]; onDone
                 <input type="checkbox" checked={picked.has(e.alias)} onChange={() => toggle(e.alias)} />
                 <span className="si-main">
                   <b>{e.alias}</b>
-                  <code>
-                    {e.user}@{e.hostName}
-                    {e.port !== 22 && `:${e.port}`}
-                  </code>
+                  {e.user ? (
+                    <code>
+                      {e.user}@{e.hostName}
+                      {e.port !== 22 && `:${e.port}`}
+                    </code>
+                  ) : (
+                    <span className="si-user">
+                      <input
+                        value={users[e.alias] ?? ""}
+                        placeholder="用户名"
+                        title="配置里没写 User，填上要登录的用户名"
+                        onChange={(ev) => setUsers((u) => ({ ...u, [e.alias]: ev.target.value }))}
+                      />
+                      <code>
+                        @{e.hostName}
+                        {e.port !== 22 && `:${e.port}`}
+                      </code>
+                    </span>
+                  )}
                 </span>
                 <span className="si-tags">
+                  {e.unsupported.map((u) => (
+                    <i key={u} className="warn" title="暂不支持，导入后会按直连或原样保存，可能连错">
+                      不支持 {u}
+                    </i>
+                  ))}
                   {e.proxyJump && <i title="ProxyJump">JUMP {e.proxyJump}</i>}
                   <i title={e.identityFile ?? "未写 IdentityFile，使用 ssh-agent"}>{e.identityFile ? "KEY" : "AGENT"}</i>
                   {exists(e) && <i className="warn">已存在</i>}

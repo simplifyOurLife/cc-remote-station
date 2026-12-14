@@ -230,6 +230,8 @@ export function SessionPicker(p: {
           placeholder="按标题或目录过滤（↑↓ 选择，Enter 继续，Esc 关闭）"
           onChange={(e) => p.onChange({ q: e.target.value, index: 0 })}
           onKeyDown={(e) => {
+            // 输入法组词中的 Enter、方向键交给输入法
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Escape") p.onClose();
             else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n) {
               e.preventDefault();

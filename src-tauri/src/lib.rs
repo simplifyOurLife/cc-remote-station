@@ -5,6 +5,7 @@ mod mcp;
 mod preview;
 mod settings;
 mod ssh;
+mod ssh_config;
 mod terminal;
 mod update;
 
@@ -792,12 +793,12 @@ fn mcp_status(state: State<AppState>) -> Vec<McpHostStatus> {
     state.forwarders.status().into_iter().map(|(host_id, status)| McpHostStatus { host_id, status }).collect()
 }
 
-/// 读取 ~/.ssh/config 原文（不存在返回空串），由前端解析后让用户勾选导入
+/// 读取 ~/.ssh/config（Include 已原地展开），由前端解析后让用户勾选导入。只有文件不存在才返回空串；
+/// 权限、I/O、编码等错误报给界面（显示原因和重试），不当成「没有配置」
 #[tauri::command]
-fn ssh_config_read() -> String {
-    dirs::home_dir()
-        .and_then(|h| std::fs::read_to_string(h.join(".ssh").join("config")).ok())
-        .unwrap_or_default()
+fn ssh_config_read() -> CmdResult<String> {
+    let home = dirs::home_dir().context("找不到用户目录")?;
+    Ok(ssh_config::read(&home)?)
 }
 
 /// 一个工具在云端 claude mcp add 用的参数
@@ -1101,6 +1102,7 @@ struct ChatStartArgs {
     resume: Option<String>,
     #[serde(default)]
     fork: bool,
+    resume_at: Option<String>,
     model: Option<String>,
     permission_mode: String,
     #[serde(default)]
@@ -1132,6 +1134,7 @@ async fn launch(app: AppHandle, state: &AppState, id: String, args: ChatStartArg
         cwd: args.cwd,
         resume: args.resume,
         fork: args.fork,
+        resume_at: args.resume_at,
         model: args.model,
         permission_mode: args.permission_mode,
         prompt_suggestions: args.prompt_suggestions,
@@ -1355,6 +1358,13 @@ fn save_image(path: String, data_url: String) -> CmdResult<()> {
 async fn chat_files(state: State<'_, AppState>, host_id: String, cwd: String) -> CmdResult<Vec<String>> {
     let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
     Ok(chat::list_files(&conn, &cwd).await?)
+}
+
+/// 云端可用技能的 SKILL.md 位置（技能选择器的来源分组和详情预览用）
+#[tauri::command]
+async fn chat_skills(state: State<'_, AppState>, host_id: String, cwd: String) -> CmdResult<Vec<chat::SkillFile>> {
+    let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
+    Ok(chat::list_skills(&conn, &cwd).await?)
 }
 
 /// 预览云主机上的文件（相对路径按对话的工作目录解析）
@@ -1611,6 +1621,7 @@ pub fn run() {
             chat_cache_set_dir,
             chat_cache_clear,
             chat_files,
+            chat_skills,
             chat_delete,
             chat_upload,
             file_preview,

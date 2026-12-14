@@ -16,6 +16,56 @@ export type Item =
 export interface ToolResult {
   text: string;
   isError: boolean;
+  /** Skill 工具：CLI 随后塞进对话的技能说明（SKILL.md 正文）和技能目录 */
+  skill?: SkillDoc;
+}
+
+export interface SkillDoc {
+  dir: string;
+  text: string;
+}
+
+const SKILL_DOC = /^Base directory for this skill: (.+)\n/;
+
+/** 技能说明消息（CLI 加载技能后以用户身份塞进对话）：认出来就返回目录和正文 */
+function skillDoc(content: any): SkillDoc | null {
+  const text = typeof content === "string" ? content : Array.isArray(content) && content.length === 1 && content[0]?.type === "text" ? String(content[0].text) : "";
+  const m = SKILL_DOC.exec(text);
+  return m ? { dir: m[1].trim(), text: text.slice(m[0].length).trim() } : null;
+}
+
+/** 实时说明没带工具 id 时找它属于哪个 Skill 调用：只在本轮（最后一条用户消息之后）还没有说明、没失败的 Skill 调用里找。
+ *  先在全部候选（已出结果和还在等的）里按技能名对上说明目录名，唯一就是它；对不上再按完成状态兜底：
+ *  已成功出结果的优先（说明紧跟在结果后面到），没有才看还在等结果的，只剩一个才挂。
+ *  同一回复里并行调用多个技能、又分不清归属时不挂，卡片照常显示原始结果 */
+function skillOwner(s: ChatState, doc: SkillDoc): string | null {
+  const calls: { id: string; name: string }[] = [];
+  for (let i = s.items.length - 1; i >= 0; i--) {
+    const it = s.items[i];
+    if (it.kind === "user") break;
+    if (it.kind !== "assistant") continue;
+    for (const b of it.blocks)
+      if (b.type === "tool_use" && b.name === "Skill" && !s.results[b.id]?.skill) calls.push({ id: b.id, name: String(b.input?.skill ?? "") });
+  }
+  const live = calls.filter((c) => !s.results[c.id]?.isError);
+  const dirName = doc.dir.replace(/\/+$/, "").split("/").pop();
+  const named = live.filter((c) => c.name.split(":").pop() === dirName);
+  // 名字对上的唯一一个直接是它；同名调用了几次就在这几次里按完成状态挑
+  const cand = named.length ? named : live;
+  const done = cand.filter((c) => s.results[c.id]);
+  const pool = done.length ? done : cand;
+  return pool.length === 1 ? pool[0].id : null;
+}
+
+/**
+ * 技能说明挂到对应的 Skill 工具卡片上，不当成用户消息。实测（2.1.339）：历史记录里是 isMeta 并带 sourceToolUseID；
+ * 实时事件只有 isSynthetic、不带工具 id（带了就用），紧跟在 Skill 结果后面到达，按 skillOwner 找归属。
+ * 自己打 /技能名 时没有工具调用，实时不推这条，历史里的也没有工具 id，丢掉
+ */
+function attachSkill(s: ChatState, id: string | null, doc: SkillDoc, latest: boolean): ChatState {
+  if (!id && latest) id = skillOwner(s, doc);
+  if (!id) return s;
+  return { ...s, results: { ...s.results, [id]: { ...(s.results[id] ?? { text: "", isError: false }), skill: doc } } };
 }
 
 /** 子代理（Task 工具）里的一步：只记摘要，展示在对应 Task 卡片里 */
@@ -38,11 +88,13 @@ export interface SlashCommand {
   name: string;
   description?: string;
   argumentHint?: string;
+  /** 别名：实测（2.1.339）云端同步的技能在 initialize 里叫 pdf、别名 anthropic-skills:pdf，init 的 skills 报的是别名 */
+  aliases?: string[];
 }
 
-/** init 只给命令名：补进列表，但不覆盖 initialize 已经拿到的说明 */
+/** init 只给命令名：补进列表，但不覆盖 initialize 已经拿到的说明；是已知命令的别名就不重复列 */
 function mergeCommands(cur: SlashCommand[], names: string[]): SlashCommand[] {
-  const known = new Set(cur.map((c) => c.name));
+  const known = new Set(cur.flatMap((c) => [c.name, ...(c.aliases ?? [])]));
   return [...cur, ...names.filter((n) => !known.has(n)).map((name) => ({ name }))];
 }
 
@@ -108,6 +160,8 @@ export interface ChatState {
   model: string | null;
   /** 可用斜杠命令：initialize 回执带说明，init 事件只有名字 */
   slashCommands: SlashCommand[];
+  /** 其中哪些是技能（init 事件的 skills）。null：CLI 还没报（第一轮开始前、或 init 不带这个字段）；[] 是 CLI 明确说没有技能 */
+  skills: string[] | null;
   /** initialize 回执里的可选模型；efforts 为支持的思考强度（不支持则没有） */
   models: ModelOption[];
   /** 图形版 /usage、/context、/model、/status 的数据 */
@@ -135,6 +189,7 @@ export const emptyState: ChatState = {
   sessionId: null,
   model: null,
   slashCommands: [],
+  skills: null,
   models: [],
   native: { version: null, account: null, outputStyle: null, outputStyles: [], agents: [], applied: null, usage: null, context: null },
   mcpServers: [],
@@ -159,6 +214,7 @@ export function toolSummary(name: string, input: Record<string, any>): string {
     input.query ??
     input.description ??
     input.prompt ??
+    input.skill ??
     (name === "TodoWrite" ? `${input.todos?.length ?? 0} 项待办` : "")
   );
 }
@@ -192,6 +248,13 @@ function addAssistant(items: Item[], messageId: string, blocks: Block[]): Item[]
   return [...items, { kind: "assistant", key: key(), messageId, blocks }];
 }
 
+/** CLI 命令记录里单个标签的内容：不含任何命令类标签的开头或结尾 */
+const TAG_BODY = String.raw`(?:(?!</?(?:command-|local-command-))[\s\S])*`;
+/** 整条只由命令标签组成（斜杠命令记录） */
+const CMD_RECORD = new RegExp(String.raw`^(?:<(command-message|command-name|command-args)>${TAG_BODY}</\1>\s*)+$`);
+/** 整条就是单个提示类标签（丢弃） */
+const CMD_NOTE = new RegExp(String.raw`^<(command-message|local-command-caveat)>${TAG_BODY}</\1>$`);
+
 /** 用户消息里可能混着 tool_result（工具回传）和真正的用户输入 */
 function addUser(s: ChatState, content: any, at?: number, compactSummary?: boolean): ChatState {
   // CLI 塞进对话的本地记录：压缩摘要不显示（压缩点另有提示），本地命令的回显丢掉、输出转成系统提示
@@ -213,12 +276,23 @@ function addUser(s: ChatState, content: any, at?: number, compactSummary?: boole
       const msg = out[2].trim();
       return !msg || msg === "Compacted" || msg === "(no content)" ? s : system(s, msg, out[1] === "stderr" ? "error" : "info");
     }
-    if (/^<(command-name|command-message|local-command-caveat)>/.test(t)) return s;
+    // 斜杠命令存成 <command-name>/x</command-name><command-args>…：还原成用户当时打的「/x 参数」。
+    // 整条只由这几个命令标签组成才算命令记录；普通消息里引用到这种标签（贴日志、XML）原样显示，不截掉前后的正文
+    // 标签内容不许再出现命令标签（TAG_BODY），免得两个同名标签之间夹着的正文被当成一个标签的内容吞掉
+    const isCmd = CMD_RECORD.test(t);
+    const cmd = isCmd ? /<command-name>\/?([^<\s]+)<\/command-name>/.exec(t) : null;
+    if (cmd) {
+      const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(t)?.[1].trim();
+      return addUser(s, `/${cmd[1]}${args ? ` ${args}` : ""}`, at);
+    }
+    if (CMD_NOTE.test(t)) return s;
   }
   const results = { ...s.results };
   if (Array.isArray(content)) {
     for (const b of content) {
-      if (b.type === "tool_result") results[b.tool_use_id] = { text: resultText(b.content), isError: !!b.is_error };
+      // 已挂上的技能说明保留（说明先到、结果后到时不被结果盖掉）
+      if (b.type === "tool_result")
+        results[b.tool_use_id] = { text: resultText(b.content), isError: !!b.is_error, skill: results[b.tool_use_id]?.skill };
     }
   }
   const blocks = toBlocks(Array.isArray(content) ? content.filter((b: any) => b.type !== "tool_result") : content);
@@ -289,6 +363,7 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
           sessionId: e.session_id ?? s.sessionId,
           model: e.model ?? s.model,
           slashCommands: mergeCommands(s.slashCommands, e.slash_commands ?? []),
+          skills: Array.isArray(e.skills) ? e.skills : s.skills,
           mcpServers: e.mcp_servers ? mergeServers(s.mcpServers, e.mcp_servers) : s.mcpServers,
           tools: e.tools ?? s.tools,
         };
@@ -313,8 +388,12 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
         { ...s, streaming: "", items: addAssistant(s.items, e.message?.id ?? key(), toBlocks(e.message?.content)) },
         e.message?.usage,
       );
-    case "user":
+    case "user": {
+      // 只有 CLI 合成的消息（isSynthetic）才可能是技能说明；普通用户消息开头碰巧是这行字也照常显示
+      const doc = e.isSynthetic === true ? skillDoc(e.message?.content) : null;
+      if (doc) return attachSkill(s, e.sourceToolUseID ?? null, doc, true);
       return addUser(s, e.message?.content, undefined, e.isCompactSummary);
+    }
     case "rate_limit_event": {
       const list = rateLimitsOf(e.rate_limit_info ?? {});
       if (!list.length) return s;
@@ -360,7 +439,15 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
       if (Array.isArray(r.mcpServers)) next.mcpServers = r.mcpServers.map(parseServer);
       if (Array.isArray(r.commands)) {
         next.slashCommands = r.commands.map((c: any) =>
-          typeof c === "string" ? { name: c } : { name: c.name, description: c.description, argumentHint: c.argumentHint },
+          typeof c === "string"
+            ? { name: c }
+            : {
+                name: c.name,
+                // 说明末尾的「 (user)」「 (project)」是来源标记，技能选择器另按来源分组
+                description: c.descriptionEnding && c.description?.endsWith(c.descriptionEnding) ? c.description.slice(0, -c.descriptionEnding.length) : c.description,
+                argumentHint: c.argumentHint,
+                aliases: Array.isArray(c.aliases) ? c.aliases : undefined,
+              },
         );
       }
       if (Array.isArray(r.models)) {
@@ -462,7 +549,13 @@ export function fromHistory(lines: Record<string, any>[]): ChatState {
   for (const l of lines) {
     const t = Date.parse(l.timestamp);
     if (t > (s.lastActive ?? 0)) s = { ...s, lastActive: t };
-    if (l.isMeta || l.isSidechain) continue;
+    if (l.isSidechain) continue;
+    if (l.type === "user" && l.isMeta) {
+      const doc = skillDoc(l.message?.content);
+      if (doc) s = attachSkill(s, l.sourceToolUseID ?? null, doc, false);
+      continue;
+    }
+    if (l.isMeta) continue;
     if (l.type === "user") {
       const before = s.items;
       s = addUser(s, l.message?.content, t || undefined, l.isCompactSummary);

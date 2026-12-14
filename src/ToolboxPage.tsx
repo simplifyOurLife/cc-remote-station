@@ -3,20 +3,71 @@ import { createPortal } from "react-dom";
 import { api, BUILTIN_CLOUD_NAME, BUILTIN_NAME, defaultCloudName, errorText, KeyValue, ToolboxItem, ToolboxTest, ToolBrief } from "./api";
 import { ask } from "./modal";
 import { NumberInput } from "./NumberInput";
-import { ToolboxImport } from "./ToolboxImport";
+import { freePort, ToolboxImport } from "./ToolboxImport";
 
-/** 测试结果只留在内存里：切换页面不丢，重启后重新测 */
+/** 测试结果只留在内存里：切换页面不丢，重启后重新测。按来源配置（命令、地址、请求头等）记：
+ *  表单里测的草稿配置取消后不会显示到已保存的同名工具上，改了来源再保存也不沿用旧结果 */
 const testCache = new Map<string, ToolboxTest>();
+function sourceKey(item: ToolboxItem) {
+  return JSON.stringify(
+    item.kind === "stdio" ? [item.kind, item.command, item.args, item.env, item.cwd] : [item.kind, item.url, item.headers, item.legacySse],
+  );
+}
 
 const KIND_LABEL = { stdio: "本机命令", http: "HTTP 服务" };
 
-/** 按空格拆命令行，双引号里的空格保留 */
+/**
+ * 按空格拆命令行，规则同 Windows（CommandLineToArgvW）：双引号里的空格保留，引号可以出现在参数中间（a"b c" 是一个参数）；
+ * 反斜杠只在双引号前才是转义（2n 个加引号 → n 个、引号起止；2n+1 个加引号 → n 个加一个字面引号），其余反斜杠原样，
+ * Windows 路径不用改写。和 joinCommand 往返无损（含空参数、带引号的 JSON 参数）
+ */
 export function splitCommand(line: string): string[] {
-  return [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+  const out: string[] = [];
+  let cur = "";
+  let started = false;
+  let quoted = false;
+  for (let i = 0; i < line.length; ) {
+    const c = line[i];
+    if (c === "\\") {
+      let n = 0;
+      while (line[i] === "\\") n++, i++;
+      if (line[i] === '"') {
+        cur += "\\".repeat(n >> 1);
+        if (n % 2) (cur += '"'), i++;
+      } else cur += "\\".repeat(n);
+      started = true;
+    } else if (c === '"') {
+      // 引号里连着两个引号算一个字面引号（同 Windows）
+      if (quoted && line[i + 1] === '"') (cur += '"'), (i += 2);
+      else (quoted = !quoted), i++;
+      started = true;
+    } else if (/\s/.test(c) && !quoted) {
+      if (started) out.push(cur);
+      cur = "";
+      started = false;
+      i++;
+    } else (cur += c), (started = true), i++;
+  }
+  if (started) out.push(cur);
+  return out;
 }
 
+/** splitCommand 的逆：含空白、引号或为空的参数加引号，引号前的反斜杠加倍再转义引号，结尾的反斜杠加倍 */
 function joinCommand(parts: string[]) {
-  return parts.map((p) => (/\s/.test(p) || p === "" ? `"${p}"` : p)).join(" ");
+  return parts
+    .map((p) => {
+      if (p && !/[\s"]/.test(p)) return p;
+      let s = '"';
+      for (let i = 0; i < p.length; ) {
+        let n = 0;
+        while (p[i] === "\\") n++, i++;
+        if (i === p.length) s += "\\".repeat(n * 2);
+        else if (p[i] === '"') (s += "\\".repeat(n * 2 + 1) + '"'), i++;
+        else (s += "\\".repeat(n) + p[i]), i++;
+      }
+      return s + '"';
+    })
+    .join(" ");
 }
 
 function parseKV(text: string, sep: string): KeyValue[] {
@@ -49,9 +100,10 @@ function localTarget(url: string) {
   }
 }
 
-/** 云端 Claude Code 用的地址：本机地址的 host:port 换成云端 127.0.0.1:云端端口 */
+/** 云端 Claude Code 用的地址，和后端注册（toolbox.rs 的 cloud_url）同一规则：本机命令和标准 HTTP 都经内置服务的
+ *  /mcp/<名字>（过隐私网关）；只有旧版 SSE 直接转发，本机地址的 host:port 换成云端 127.0.0.1:云端端口、协议和路径不变 */
 function cloudUrl(item: ToolboxItem) {
-  if (item.kind === "stdio") return `http://127.0.0.1:${item.remotePort}/mcp/${item.name}`;
+  if (item.kind === "stdio" || !item.legacySse) return `http://127.0.0.1:${item.remotePort}/mcp/${item.name}`;
   try {
     const u = new URL(item.url);
     u.hostname = "127.0.0.1";
@@ -92,7 +144,9 @@ export function ToolboxPage({
   const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState<ToolboxItem | "new" | null>(null);
   const [importing, setImporting] = useState(false);
-  const [testing, setTesting] = useState<string | null>(null);
+  /** 正在测试的来源（sourceKey） */
+  const [testing, setTesting] = useState<Set<string>>(new Set());
+  /** 列表里测试失败的提示，按来源（sourceKey）记 */
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [, rerender] = useState(0);
@@ -125,17 +179,37 @@ export function ToolboxPage({
     return job;
   };
 
+  /** 每个来源最后一次测试的序号：同一来源又测了一次，先发的迟到回执（成功或失败）都丢掉 */
+  const testSeq = useRef(new Map<string, number>());
+  /**
+   * 失败提示和成功结果一样按来源记：测试中改了同名工具的来源，旧来源的失败不显示到新来源上。
+   * 在测的也按来源记（可同时测几个），各自的按钮各自禁用
+   */
   const test = async (item: ToolboxItem) => {
-    setTesting(item.name);
-    setRowError((r) => ({ ...r, [item.name]: "" }));
+    const key = sourceKey(item);
+    const my = (testSeq.current.get(key) ?? 0) + 1;
+    testSeq.current.set(key, my);
+    const latestOne = () => testSeq.current.get(key) === my;
+    setTesting((t) => new Set(t).add(key));
+    setRowError((r) => ({ ...r, [key]: "" }));
     try {
-      testCache.set(item.name, await api.toolboxTest(item));
-      setOpen(item.name);
+      const r = await api.toolboxTest(item);
+      if (latestOne()) {
+        testCache.set(key, r);
+        setOpen(item.name);
+      }
     } catch (e) {
-      testCache.delete(item.name);
-      setRowError((r) => ({ ...r, [item.name]: errorText(e) }));
+      if (latestOne()) {
+        testCache.delete(key);
+        setRowError((r) => ({ ...r, [key]: errorText(e) }));
+      }
     } finally {
-      setTesting(null);
+      if (latestOne())
+        setTesting((t) => {
+          const next = new Set(t);
+          next.delete(key);
+          return next;
+        });
       rerender((n) => n + 1);
     }
   };
@@ -151,7 +225,6 @@ export function ToolboxPage({
 
   const submit = async (item: ToolboxItem, original: string | null) => {
     await save((cur) => (original === null ? [...cur, item] : cur.map((i) => (i.name === original ? item : i))));
-    if (original !== null && original !== item.name) testCache.delete(original);
     setEditing(null);
   };
 
@@ -174,12 +247,13 @@ export function ToolboxPage({
 
       <div className="tool-list">
         {items.map((item) => {
-          const result = testCache.get(item.name);
+          const result = testCache.get(sourceKey(item));
+          const failed = rowError[sourceKey(item)];
           const isOpen = open === item.name;
           return (
             <div key={item.name} className={`tool-row ${item.enabled ? "" : "off"}`}>
               <div className="tool-row-main">
-                <span className={`mcp-state ${rowError[item.name] ? "error" : item.enabled ? "ok" : "idle"}`} />
+                <span className={`mcp-state ${failed ? "error" : item.enabled ? "ok" : "idle"}`} />
                 <span className="tool-name">{item.name}</span>
                 <span className="toolbox-kind">
                   {KIND_LABEL[item.kind]}
@@ -188,8 +262,8 @@ export function ToolboxPage({
                 {!item.enabled && <span className="muted small">已停用</span>}
                 <div className="grow" />
                 <div className="tool-actions">
-                  <button disabled={testing === item.name} onClick={() => test(item)}>
-                    {testing === item.name ? "测试中…" : "测试"}
+                  <button disabled={testing.has(sourceKey(item))} onClick={() => test(item)}>
+                    {testing.has(sourceKey(item)) ? "测试中…" : "测试"}
                   </button>
                   <button onClick={() => setEditing(item)}>编辑</button>
                   <label className="checkbox toolbox-switch" title="停用后云端暂时用不了它，不用重新配置主机">
@@ -223,7 +297,7 @@ export function ToolboxPage({
                   <span className="muted">未测试</span>
                 )}
               </div>
-              {rowError[item.name] && <div className="form-error mcp-error">{rowError[item.name]}</div>}
+              {failed && <div className="form-error mcp-error">{failed}</div>}
               {isOpen && result && (
                 <>
                   {result.server && <div className="muted tool-server">{result.server}</div>}
@@ -288,11 +362,12 @@ function ToolboxForm({
   onSubmit: (item: ToolboxItem) => Promise<void>;
   onCancel: () => void;
 }) {
-  const usedPorts = [builtinPort, ...others.map((i) => i.remotePort)];
   const [name, setName] = useState(initial?.name ?? "");
   const [alias, setAlias] = useState(initial?.alias ?? "");
-  // 新条目默认取已用端口里最大的下一个
-  const [remotePort, setRemotePort] = useState(initial?.remotePort || Math.max(...usedPorts, 47823) + 1);
+  // 新条目默认取已用端口里最大的下一个（到顶了从低处找空的；全满就留空让用户填，保存时会报占用）
+  const [remotePort, setRemotePort] = useState(
+    () => initial?.remotePort || freePort(new Set([builtinPort, ...others.map((i) => i.remotePort)])) || 0,
+  );
   const [kind, setKind] = useState<ToolboxItem["kind"]>(initial?.kind ?? "stdio");
   const [commandLine, setCommandLine] = useState(initial?.kind === "stdio" ? joinCommand([initial.command, ...initial.args]) : "");
   const [cwd, setCwd] = useState(initial?.kind === "stdio" ? initial.cwd ?? "" : "");
@@ -301,7 +376,8 @@ function ToolboxForm({
   const [headersText, setHeadersText] = useState(initial?.kind === "http" ? formatKV(initial.headers, ": ") : "");
   const [legacySse, setLegacySse] = useState(initial?.kind === "http" && initial.legacySse);
   const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<ToolboxTest | null>(null);
+  /** 最近一次测试的回执（成功结果 r 或失败原因 error）和它测的来源（sourceKey） */
+  const [result, setResult] = useState<{ key: string; r?: ToolboxTest; error?: string } | null>(null);
   const [error, setError] = useState("");
 
   /** 把表单变成条目；不合法时抛出提示文字 */
@@ -317,15 +393,32 @@ function ToolboxForm({
     const a = alias.trim();
     if (a && !/^[A-Za-z0-9_-]{1,48}$/.test(a)) throw "默认映射名称只能用英文字母、数字、- 和 _";
     const enabled = initial?.enabled ?? true;
-    const base = { name: n, enabled, remotePort, alias: a };
+    return { name: n, enabled, remotePort, alias: a, ...source() } as ToolboxItem;
+  };
+  /** 表单里的来源配置（决定连到哪、怎么连的那部分）；不合法时抛出提示文字 */
+  const source = () => {
     if (kind === "stdio") {
-      const [command, ...args] = splitCommand(commandLine.trim());
+      // 启动命令没改过就原样用保存的参数，不经过一次拆分
+      const [command, ...args] =
+        initial?.kind === "stdio" && commandLine === joinCommand([initial.command, ...initial.args])
+          ? [initial.command, ...initial.args]
+          : splitCommand(commandLine.trim());
       if (!command) throw "请填启动命令";
-      return { ...base, kind, command, args, env: parseKV(envText, "="), cwd: cwd.trim() || null };
+      return { kind, command, args, env: parseKV(envText, "="), cwd: cwd.trim() || null };
     }
     if (!/^https?:\/\/\S+$/.test(url.trim()) || !localTarget(url.trim())) throw "本机地址要以 http:// 或 https:// 开头，如 http://127.0.0.1:17823/mcp";
-    return { ...base, kind, url: url.trim(), headers: parseKV(headersText, ":"), legacySse };
+    return { kind, url: url.trim(), headers: parseKV(headersText, ":"), legacySse };
   };
+  /** 当前来源的键：测试结果只在它和发起测试时一致时显示，改了命令、地址、请求头等旧结果就不算数 */
+  let currentKey: string | null = null;
+  try {
+    currentKey = sourceKey(source() as ToolboxItem);
+  } catch {
+    // 来源还没填完整
+  }
+  const tested = result && result.key === currentKey ? result : null;
+  const shownResult = tested?.r ?? null;
+  const testError = tested?.error ?? "";
 
   const run = async (action: (item: ToolboxItem) => Promise<void>) => {
     let item: ToolboxItem;
@@ -343,16 +436,23 @@ function ToolboxForm({
     }
   };
 
+  /** 只认最后一次测试的回执：测试中改了来源又测一次，先发的迟到也不会盖掉 */
+  const testSeq = useRef(0);
   const test = () =>
     run(async (item) => {
+      const my = ++testSeq.current;
+      const key = sourceKey(item);
       setTesting(true);
       setResult(null);
       try {
         const r = await api.toolboxTest(item);
-        testCache.set(item.name, r);
-        setResult(r);
+        testCache.set(key, r);
+        if (my === testSeq.current) setResult({ key, r });
+      } catch (e) {
+        // 失败也连同来源记下：只在来源与测试时一致时显示，改了来源（之后又改回来也一样按键比）不显示到别的来源上
+        if (my === testSeq.current) setResult({ key, error: errorText(e) });
       } finally {
-        setTesting(false);
+        if (my === testSeq.current) setTesting(false);
       }
     });
 
@@ -475,15 +575,15 @@ function ToolboxForm({
             </div>
           </section>
 
-          {result && (
+          {shownResult && (
             <div className="toolbox-result">
-              <span className="ok">●</span> 连接成功{result.server && `：${result.server}`}，共 {result.tools.length} 个工具
-              <ToolList tools={result.tools} />
+              <span className="ok">●</span> 连接成功{shownResult.server && `：${shownResult.server}`}，共 {shownResult.tools.length} 个工具
+              <ToolList tools={shownResult.tools} />
             </div>
           )}
         </div>
 
-        {error && <p className="form-error">{error}</p>}
+        {(error || testError) && <p className="form-error">{error || testError}</p>}
         <div className="dialog-actions">
           <button type="button" disabled={testing} onClick={test}>
             {testing ? "测试中…" : "测试连接"}

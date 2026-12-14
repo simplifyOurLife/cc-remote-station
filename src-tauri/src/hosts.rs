@@ -134,6 +134,12 @@ impl HostStore {
         Ok(serde_json::from_str(&text).with_context(|| format!("主机配置 {} 格式有误", self.path.display()))?)
     }
 
+    /// 持着列表锁读出当前列表并执行 f：期间保存、导入、删除都排在外面，f 里的判断到它返回都成立
+    pub fn with_locked<R>(&self, f: impl FnOnce(&[Host]) -> Result<R>) -> Result<R> {
+        let _lock = self.lock.lock().unwrap();
+        f(&self.list()?)
+    }
+
     pub fn get(&self, id: &str) -> Result<Host> {
         self.list()?
             .into_iter()

@@ -27,6 +27,15 @@ use crate::settings::{BUILTIN_CLOUD_NAME, BUILTIN_NAME, KeyValue, Settings, Sour
 const CALL_TIMEOUT: Duration = Duration::from_secs(600);
 /// 首次 npx/uvx 可能要先下载包
 const START_TIMEOUT: Duration = Duration::from_secs(120);
+/// 转给进程的通知写不进去最多等这么久
+const NOTIFY_TIMEOUT: Duration = Duration::from_secs(30);
+/// 连接测试的整体期限；标准 HTTP 测试结束后另给关闭测试会话的时间
+const TEST_TIMEOUT: Duration = Duration::from_secs(START_TIMEOUT.as_secs() + 10);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn test_late() -> anyhow::Error {
+    anyhow!("超过 {} 秒没有完成", TEST_TIMEOUT.as_secs())
+}
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<StdioProc>>>>;
@@ -119,6 +128,10 @@ impl Toolbox {
 
     /// 用当前（可能未保存的）配置直接连一次服务，列出工具
     pub async fn test(&self, item: &ToolboxItem) -> Result<TestResult> {
+        // 标准 HTTP 自己管期限：测试本身到点也要留出时间关掉已建立的会话
+        if let Source::Http { url, headers, legacy_sse: false } = &item.source {
+            return self.test_http(url, headers).await;
+        }
         let run = async {
             match &item.source {
                 Source::Stdio { .. } => {
@@ -127,13 +140,10 @@ impl Toolbox {
                     let list = p.request("tools/list", Some(json!({})), Duration::from_secs(60)).await;
                     summarize(p.init.get().unwrap_or(&Value::Null), &rpc_result(list?)?)
                 }
-                Source::Http { url, headers, legacy_sse: false } => self.test_http(url, headers).await,
-                Source::Http { url, headers, legacy_sse: true } => self.test_sse(url, headers).await,
+                Source::Http { url, headers, .. } => self.test_sse(url, headers).await,
             }
         };
-        tokio::time::timeout(START_TIMEOUT + Duration::from_secs(10), run)
-            .await
-            .map_err(|_| anyhow!("超过 {} 秒没有完成", START_TIMEOUT.as_secs() + 10))?
+        tokio::time::timeout(TEST_TIMEOUT, run).await.unwrap_or_else(|_| Err(test_late()))
     }
 
     fn post(&self, url: &str, headers: &[KeyValue], msg: &Value, session: Option<&str>) -> reqwest::RequestBuilder {
@@ -153,18 +163,44 @@ impl Toolbox {
         req
     }
 
+    /// 测试步骤共用 TEST_TIMEOUT 的截止时间；拿到会话 id 后另给关闭会话 CLOSE_TIMEOUT，测试超时也照样关
     async fn test_http(&self, url: &str, headers: &[KeyValue]) -> Result<TestResult> {
-        let resp = ok_status(self.post(url, headers, &rpc(1, "initialize", init_params()), None).send().await?).await?;
+        let deadline = tokio::time::Instant::now() + TEST_TIMEOUT;
+        let init = async { ok_status(self.post(url, headers, &rpc(1, "initialize", init_params()), None).send().await?).await };
+        let resp = tokio::time::timeout_at(deadline, init).await.unwrap_or_else(|_| Err(test_late()))?;
         let session = resp.headers().get("mcp-session-id").and_then(|v| v.to_str().ok()).map(str::to_string);
-        let init = rpc_result(read_rpc(resp, 1).await?)?;
-        let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
-        self.post(url, headers, &initialized, session.as_deref()).send().await?;
-        let resp = self.post(url, headers, &rpc(2, "tools/list", json!({})), session.as_deref()).send().await?;
-        let list = rpc_result(read_rpc(ok_status(resp).await?, 2).await?)?;
-        if let Some(s) = &session {
-            let _ = self.http.delete(url).header("mcp-session-id", s).send().await;
+        let steps = async {
+            let init = rpc_result(read_rpc(resp, 1).await?)?;
+            let initialized = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+            self.post(url, headers, &initialized, session.as_deref()).send().await?;
+            let resp = self.post(url, headers, &rpc(2, "tools/list", json!({})), session.as_deref()).send().await?;
+            let list = rpc_result(read_rpc(ok_status(resp).await?, 2).await?)?;
+            summarize(&init, &list)
+        };
+        let result = tokio::time::timeout_at(deadline, steps).await.unwrap_or_else(|_| Err(test_late()));
+        // 拿到会话 id 后无论成败（含超时）都关掉测试会话（带上配置的鉴权头）；服务支持关闭却关失败要报出来
+        let Some(s) = &session else { return result };
+        let close = tokio::time::timeout(CLOSE_TIMEOUT, self.close_session(url, headers, s))
+            .await
+            .unwrap_or_else(|_| Err(anyhow!("{} 秒内没有响应", CLOSE_TIMEOUT.as_secs())));
+        match (result, close) {
+            (r, Ok(())) => r,
+            (Ok(t), Err(e)) => Err(e.context(format!("连接成功、列出 {} 个工具，但关闭测试会话失败", t.tools.len()))),
+            (Err(e), Err(c)) => Err(anyhow!("{e:#}；关闭测试会话也失败：{c:#}")),
         }
-        summarize(&init, &list)
+    }
+
+    /// 结束 Streamable HTTP 会话；405 表示服务不支持主动关闭，按规范不算失败
+    async fn close_session(&self, url: &str, headers: &[KeyValue], session: &str) -> Result<()> {
+        let mut req = self.http.delete(url).header("mcp-protocol-version", PROTOCOL_VERSION).header("mcp-session-id", session);
+        for kv in headers {
+            req = req.header(&kv.key, &kv.value);
+        }
+        let resp = req.send().await?;
+        if resp.status().as_u16() == 405 {
+            return Ok(());
+        }
+        ok_status(resp).await.map(drop)
     }
 
     async fn test_sse(&self, url: &str, headers: &[KeyValue]) -> Result<TestResult> {
@@ -263,7 +299,10 @@ pub async fn stdio(st: &McpState, item: &ToolboxItem, host: Option<&str>, method
         // 通知：initialized 在启动握手时已经发过，其余原样转给进程
         if rpc_method != "notifications/initialized" {
             if let Ok(p) = st.toolbox.proc(item).await {
-                let _ = p.write(&req).await;
+                // 进程不读输入时别让这个请求一直挂着（也就一直占着 stdin 锁）
+                if tokio::time::timeout(NOTIFY_TIMEOUT, p.write(&req)).await.is_err() {
+                    p.kill();
+                }
             }
         }
         return StatusCode::ACCEPTED.into_response();
@@ -331,7 +370,20 @@ pub async fn http(st: Arc<McpState>, item: &ToolboxItem, host: Option<String>, m
     let call = msg.filter(|m| m["method"] == "tools/call");
     let is_stream = resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/event-stream"));
     if !is_stream {
-        let bytes = resp.bytes().await.unwrap_or_default();
+        // 正文中途读失败（上游断开等）：不能沿用上游的成功状态回空正文，报网关错误并记进审计
+        let bytes = match resp.bytes().await {
+            Ok(b) => b,
+            Err(e) => {
+                let mut msg = Value::String(format!("{}：读取上游响应失败：{e}", item.name));
+                relay.outbound(&mut msg);
+                let msg = msg.as_str().unwrap_or_default().to_string();
+                if let Some(c) = &call {
+                    let err = json!({ "jsonrpc": "2.0", "id": c["id"], "error": { "code": -32000, "message": msg } });
+                    audit_call(&st, &item.name, host.as_deref(), c, &err, &relay.stats, started);
+                }
+                return (StatusCode::BAD_GATEWAY, msg).into_response();
+            }
+        };
         let body = match serde_json::from_slice::<Value>(&bytes) {
             Ok(mut v) => {
                 relay.outbound(&mut v);
@@ -340,18 +392,40 @@ pub async fn http(st: Arc<McpState>, item: &ToolboxItem, host: Option<String>, m
                 }
                 Bytes::from(v.to_string())
             }
-            Err(_) => bytes,
+            Err(_) if bytes.is_empty() => bytes,
+            // 纯文本错误等非 JSON 正文也当文字过网关，不原样带出本机路径、身份
+            Err(_) => {
+                let mut v = Value::String(String::from_utf8_lossy(&bytes).into_owned());
+                relay.outbound(&mut v);
+                Bytes::from(v.as_str().unwrap_or_default().to_string())
+            }
         };
         return out.body(Body::from(body)).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
     }
     let server = item.name.clone();
-    let state = (resp, SseBuf::default(), relay, call);
-    let stream = futures_util::stream::unfold(state, move |(mut resp, mut buf, mut relay, mut call)| {
+    let state = (resp, SseBuf::default(), relay, call, false);
+    let stream = futures_util::stream::unfold(state, move |(mut resp, mut buf, mut relay, mut call, ended)| {
         let (st, server, host) = (st.clone(), server.clone(), host.clone());
         async move {
+            if ended {
+                return None;
+            }
             loop {
                 // 按完整事件处理（空行结束）：一个事件可以有多条 data，拼起来才是完整的 JSON
-                let Some(block) = buf.take_event() else {
+                let event = match buf.take_event() {
+                    Ok(e) => e,
+                    // 单个事件超过上限（收完的或还在收的）：回一条 JSON-RPC 错误后结束流，不交出、不无限缓冲
+                    Err(e) => {
+                        let id = call.as_ref().map_or(Value::Null, |c| c["id"].clone());
+                        let err = json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32000, "message": format!("{server}：上游{e}，已中断") } });
+                        if let Some(c) = call.take() {
+                            audit_call(&st, &server, host.as_deref(), &c, &err, &relay.stats, started);
+                        }
+                        let out = Bytes::from(format!("data: {err}\n\n"));
+                        return Some((Ok::<_, std::convert::Infallible>(out), (resp, buf, relay, call, true)));
+                    }
+                };
+                let Some(block) = event else {
                     match resp.chunk().await {
                         Ok(Some(c)) => {
                             buf.push(&c);
@@ -365,12 +439,15 @@ pub async fn http(st: Arc<McpState>, item: &ToolboxItem, host: Option<String>, m
                 if let Some(v) = msg.filter(|v| call.as_ref().is_some_and(|c| c["id"] == v["id"] && v.get("method").is_none())) {
                     audit_call(&st, &server, host.as_deref(), &call.take().unwrap(), &v, &relay.stats, started);
                 }
-                return Some((Ok::<_, std::convert::Infallible>(Bytes::from(out)), (resp, buf, relay, call)));
+                return Some((Ok::<_, std::convert::Infallible>(Bytes::from(out)), (resp, buf, relay, call, false)));
             }
         }
     });
     out.body(Body::from_stream(stream)).unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
+
+/// 单个 SSE 事件最多缓冲这么多，超过就报错，不无限累积
+const SSE_EVENT_LIMIT: usize = 16 << 20;
 
 /// SSE 字节缓冲：CRLF、LF、单独的 CR 三种换行（规范都允许）统一成 LF，跨数据块的 CRLF 也只算一个
 #[derive(Default)]
@@ -378,6 +455,8 @@ struct SseBuf {
     buf: Vec<u8>,
     /// 上一块以 CR 结尾：下一块开头的 LF 是同一个换行
     cr: bool,
+    /// buf 里这个位置之前已确认没有事件分隔（空行），下次从这里接着找，不从头重扫
+    scanned: usize,
 }
 
 impl SseBuf {
@@ -395,10 +474,20 @@ impl SseBuf {
         }
     }
 
-    /// 取出下一个完整事件（含结尾空行）；还没收完返回 None
-    fn take_event(&mut self) -> Option<Vec<u8>> {
-        let pos = self.buf.windows(2).position(|w| w == b"\n\n")?;
-        Some(self.buf.drain(..pos + 2).collect())
+    /// 取出下一个完整事件（含结尾空行）；还没收完返回 Ok(None)。
+    /// 单个事件（收完的或还在收的）超过上限都报错，调用方据此中断，不交出也不继续缓冲
+    fn take_event(&mut self) -> Result<Option<Vec<u8>>> {
+        let from = self.scanned;
+        let Some(pos) = self.buf[from..].windows(2).position(|w| w == b"\n\n") else {
+            ensure!(self.buf.len() <= SSE_EVENT_LIMIT, "单个 SSE 事件超过 {} MB", SSE_EVENT_LIMIT >> 20);
+            // 最后一个字节可能是分隔的前半个换行，留着下次一起看
+            self.scanned = self.buf.len().saturating_sub(1);
+            return Ok(None);
+        };
+        let end = from + pos + 2;
+        ensure!(end <= SSE_EVENT_LIMIT, "单个 SSE 事件超过 {} MB", SSE_EVENT_LIMIT >> 20);
+        self.scanned = 0;
+        Ok(Some(self.buf.drain(..end).collect()))
     }
 }
 
@@ -587,8 +676,10 @@ impl StdioProc {
         Ok(())
     }
 
-    /// 发请求并等响应，返回完整的 JSON-RPC 响应消息
+    /// 发请求并等响应，返回完整的 JSON-RPC 响应消息。期限从排队等 stdin 起算，覆盖写入和等响应：
+    /// 进程不读输入、写不进去时也会到点返回，并结束这个进程（可能只写了半条，后续请求要换新进程，下次调用自动重启）
     async fn request(&self, method: &str, params: Option<Value>, timeout: Duration) -> Result<Value> {
+        let deadline = tokio::time::Instant::now() + timeout;
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
@@ -596,11 +687,20 @@ impl StdioProc {
         if let Some(p) = params {
             msg["params"] = p;
         }
-        if !self.alive() || self.write(&msg).await.is_err() {
-            self.pending.lock().unwrap().remove(&id);
-            bail!("{}", self.exited());
+        let written = if self.alive() { tokio::time::timeout_at(deadline, self.write(&msg)).await } else { Ok(Err(anyhow!("进程已退出"))) };
+        match written {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => {
+                self.pending.lock().unwrap().remove(&id);
+                bail!("{}", self.exited());
+            }
+            Err(_) => {
+                self.pending.lock().unwrap().remove(&id);
+                self.kill();
+                bail!("{} 秒内没能把请求写给进程（进程不读输入），已结束它，下次调用会重新启动", timeout.as_secs());
+            }
         }
-        match tokio::time::timeout(timeout, rx).await {
+        match tokio::time::timeout_at(deadline, rx).await {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(_)) => bail!("{}", self.exited()),
             Err(_) => {
@@ -719,7 +819,7 @@ impl SseReader {
     /// 下一个事件 (event, data)；流结束返回 None
     async fn next(&mut self) -> Result<Option<(String, String)>> {
         loop {
-            if let Some(block) = self.buf.take_event() {
+            if let Some(block) = self.buf.take_event()? {
                 let block = String::from_utf8_lossy(&block);
                 let (mut event, mut data) = (String::new(), Vec::new());
                 for line in block.lines() {
@@ -763,9 +863,32 @@ mod tests {
         // CRLF 跨块、单独的 CR 也算换行；没收完的事件不交出
         b.push(b"data: a\r");
         b.push(b"\ndata: b\r\rdata: c\n");
-        assert_eq!(b.take_event().as_deref(), Some(&b"data: a\ndata: b\n\n"[..]));
-        assert_eq!(b.take_event(), None);
+        assert_eq!(b.take_event().unwrap().as_deref(), Some(&b"data: a\ndata: b\n\n"[..]));
+        assert_eq!(b.take_event().unwrap(), None);
         b.push(b"\n");
-        assert_eq!(b.take_event().as_deref(), Some(&b"data: c\n\n"[..]));
+        assert_eq!(b.take_event().unwrap().as_deref(), Some(&b"data: c\n\n"[..]));
+    }
+
+    #[test]
+    fn sse_event_limit() {
+        let big = vec![b'x'; super::SSE_EVENT_LIMIT];
+        // 还没收完就超过上限
+        let mut b = SseBuf::default();
+        b.push(b"data: ");
+        b.push(&big);
+        assert!(b.take_event().is_err());
+        // 收完的大事件同样拒绝，不交出
+        let mut b = SseBuf::default();
+        b.push(b"data: ");
+        b.push(&big);
+        b.push(b"\n\n");
+        assert!(b.take_event().is_err());
+        // 分隔符跨块、增量扫描仍能找到
+        let mut b = SseBuf::default();
+        b.push(b"data: a\n");
+        assert_eq!(b.take_event().unwrap(), None);
+        b.push(b"\ndata: b\n\n");
+        assert_eq!(b.take_event().unwrap().as_deref(), Some(&b"data: a\n\n"[..]));
+        assert_eq!(b.take_event().unwrap().as_deref(), Some(&b"data: b\n\n"[..]));
     }
 }

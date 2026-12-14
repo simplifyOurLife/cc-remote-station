@@ -29,8 +29,10 @@ pub struct FilePreview {
     truncated: bool,
 }
 
-/// 脚本开头：x 展开开头的 ~，先 cd 到 $1（对话的工作目录），相对路径按它解析
-const PRELUDE: &str = r#"x() { case $1 in '~') printf %s "$HOME";; '~/'*) printf %s "$HOME/${1#'~/'}";; *) printf %s "$1";; esac; }; cd "$(x "$1")" 2>/dev/null; "#;
+/// 脚本开头：x 展开开头的 ~，先 cd 到 $1（对话的工作目录），相对路径按它解析。
+/// 进不去时记下 b=1：绝对路径和 ~ 开头的照常用；相对路径 x 返回失败（读、下载按码 6 报错，查存在当不存在），
+/// 不在登录目录里按相对路径找到碰巧同名的文件
+const PRELUDE: &str = r#"x() { case $1 in '~') printf %s "$HOME";; '~/'*) printf %s "$HOME/${1#'~/'}";; /*) printf %s "$1";; *) [ -z "$b" ] || return 1; printf %s "$1";; esac; }; b=; [ -z "$1" ] || cd "$(x "$1")" 2>/dev/null || b=1; "#;
 
 /// 路径等都作为位置参数传进去，不拼进脚本
 fn script(body: &str, args: &[&str]) -> String {
@@ -61,6 +63,7 @@ fn fail(code: u32, path: &str, stderr: &[u8]) -> anyhow::Error {
     match code {
         3 => anyhow::anyhow!("文件不存在：{path}"),
         4 => anyhow::anyhow!("{path} 是目录"),
+        6 => anyhow::anyhow!("对话的工作目录不存在或无法进入，无法按它解析 {path}"),
         _ => anyhow::anyhow!("读取失败：{}", String::from_utf8_lossy(stderr).trim()),
     }
 }
@@ -69,7 +72,7 @@ pub async fn read(conn: &Arc<Conn>, cwd: &str, path: &str) -> Result<FilePreview
     let mime = image_mime(path);
     let limit = if mime.is_some() { IMAGE_LIMIT } else { TEXT_LIMIT };
     let cmd = script(
-        r#"p=$(x "$2"); [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; readlink -f -- "$p"; stat -c '%s %Y' -- "$p"; head -c "$3" -- "$p""#,
+        r#"p=$(x "$2") || exit 6; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; readlink -f -- "$p"; stat -c '%s %Y' -- "$p"; head -c "$3" -- "$p""#,
         &[cwd, path, &limit.to_string()],
     );
     let out = conn.exec(&cmd, None).await?;
@@ -100,22 +103,21 @@ pub async fn read(conn: &Arc<Conn>, cwd: &str, path: &str) -> Result<FilePreview
     Ok(p)
 }
 
-/// 这些路径是不是存在的普通文件（正文里像路径的行内代码，确认存在才可点）
+/// 这些路径是不是存在的普通文件（正文里像路径的行内代码，确认存在才可点）。
+/// 一次最多查 200 个（前端按这个分批）；只返回实际查过的，超出或没拿到输出的不补 false，前端当作没查到、下次再查
 pub async fn exists(conn: &Arc<Conn>, cwd: &str, paths: &[String]) -> Result<Vec<bool>> {
     if paths.is_empty() {
         return Ok(vec![]);
     }
     let mut args = vec![cwd];
     args.extend(paths.iter().take(200).map(String::as_str));
-    let out = conn.exec(&script(r#"shift; for p in "$@"; do [ -f "$(x "$p")" ] && echo 1 || echo 0; done"#, &args), None).await?;
-    let mut v: Vec<bool> = String::from_utf8_lossy(&out.stdout).lines().map(|l| l == "1").collect();
-    v.resize(paths.len(), false);
-    Ok(v)
+    let out = conn.exec(&script(r#"shift; for p in "$@"; do q=$(x "$p") && [ -f "$q" ] && echo 1 || echo 0; done"#, &args), None).await?;
+    Ok(String::from_utf8_lossy(&out.stdout).lines().map(|l| l == "1").collect())
 }
 
 pub async fn download(conn: &Arc<Conn>, cwd: &str, path: &str, dest: &Path) -> Result<()> {
     let cmd = script(
-        r#"p=$(x "$2"); [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; s=$(stat -c %s -- "$p"); [ "$s" -le "$3" ] || { echo "$s"; exit 5; }; cat -- "$p""#,
+        r#"p=$(x "$2") || exit 6; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; s=$(stat -c %s -- "$p"); [ "$s" -le "$3" ] || { echo "$s"; exit 5; }; cat -- "$p""#,
         &[cwd, path, &DOWNLOAD_LIMIT.to_string()],
     );
     let out = conn.exec(&cmd, None).await?;

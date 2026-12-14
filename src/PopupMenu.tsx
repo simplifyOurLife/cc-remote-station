@@ -24,21 +24,45 @@ export function PopupMenu({
   const [style, setStyle] = useState<CSSProperties>({ visibility: "hidden", left: 0, top: 0 });
 
   useLayoutEffect(() => {
+    /** 翻到上方后（底边贴着按钮）只要上方还放得下就留在上方：搜索过滤让菜单变矮时不跳回下方 */
+    let up = false;
     const place = () => {
+      const el = ref.current;
       const a = anchor.current?.getBoundingClientRect();
-      const m = ref.current?.getBoundingClientRect();
-      if (!a || !m) return;
+      if (!a || !el) return;
+      // 先去掉上次按剩余空间加的高度上限，量出菜单本来的高度（已含 CSS 自己的上限）
+      el.style.removeProperty("--popup-room");
+      const m = el.getBoundingClientRect();
       const { innerWidth: w, innerHeight: h } = window;
       let left = a.left;
       if (left + m.width > w - EDGE) left = a.right - m.width;
       left = Math.max(EDGE, Math.min(left, w - m.width - EDGE));
-      let top = a.bottom + GAP;
-      if (top + m.height > h - EDGE && a.top - GAP - m.height >= EDGE) top = a.top - GAP - m.height;
-      setStyle({ left, top });
+      const below = h - EDGE - a.bottom - GAP;
+      const above = a.top - GAP - EDGE;
+      // 下方放不下：上方放得下、或上下都放不下但上方空间更大，就翻上去。
+      // 已在上方时只要还放得下就不动（搜索过滤变矮不跳回）；窗口缩放、布局变化让上方放不下且下方更宽时翻回下方
+      if (up) up = m.height <= above || above >= below;
+      else up = m.height > below && (m.height <= above || above > below);
+      // 高度限制在所在一侧的剩余空间内，放不下就在菜单里滚动
+      el.style.setProperty("--popup-room", `${Math.max(0, up ? above : below)}px`);
+      // 上方用 bottom 定位：底边贴着按钮，菜单高度怎么变都不用重算
+      setStyle(up ? { left, bottom: h - a.top + GAP } : { left, top: a.bottom + GAP });
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    // 内容是异步加载的（先显示加载中、再出列表）时菜单会变高：尺寸一变就重新定位。
+    // 已顶到剩余空间时外框不再变高，ResizeObserver 收不到，再靠内容变动触发
+    const ro = new ResizeObserver(place);
+    const mo = new MutationObserver(place);
+    if (ref.current) {
+      ro.observe(ref.current);
+      mo.observe(ref.current, { childList: true, subtree: true, characterData: true });
+    }
+    return () => {
+      window.removeEventListener("resize", place);
+      ro.disconnect();
+      mo.disconnect();
+    };
   }, [anchor]);
 
   useEffect(() => {

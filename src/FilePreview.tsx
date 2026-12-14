@@ -4,6 +4,8 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { api, errorText, FilePreviewData } from "./api";
 import { copyText, hud } from "./copy";
 import type { PreviewTarget } from "./fileLinks";
+import { Loading } from "./Loading";
+import { RefreshButton, STALE } from "./RefreshButton";
 import { Markdown } from "./Markdown";
 import { Diff } from "./ToolCard";
 
@@ -82,22 +84,39 @@ export function FilePreview({
 
   /** 请求序号：只认最新一次的结果和结束状态，切换文件后先发出的请求迟到也不会盖掉当前文件 */
   const seq = useRef(0);
+  // 抽屉关掉（卸载）时作废在途的请求：关掉再打开是新的组件，旧组件的刷新回执迟到也不再提示
+  useEffect(
+    () => () => {
+      seq.current++;
+    },
+    [],
+  );
+  /** 读取文件。给刷新按钮的结果是个函数，到它真正提示时再判断：那时已被更新的请求取代（如转圈期间切到别的文件）
+   *  就是 STALE（不提示、不闪），否则失败为 false（「刷新失败」）、成功为「已刷新」 */
   const load = () => {
     const my = ++seq.current;
     setLoading(true);
     setError(null);
-    api
+    return api
       .filePreview(hostId, cwd, target.path)
       .then(
-        (d) => my === seq.current && setData(d),
+        (d) => {
+          if (my === seq.current) setData(d);
+          return true;
+        },
         (e) => {
-          if (my !== seq.current) return;
+          if (my !== seq.current) return false;
           setData(null);
           setError(errorText(e));
+          return false;
         },
       )
+      .then((ok) => () => (my !== seq.current ? STALE : ok ? undefined : (false as const)))
       .finally(() => my === seq.current && setLoading(false));
   };
+  /** 刷新完内容闪入一下（换 key 重新播 .refreshed）：内容没变时也看得出确实重读了 */
+  const [flash, setFlash] = useState(0);
+  const [downloading, setDownloading] = useState(false);
   useEffect(() => {
     setData(null);
     load();
@@ -127,15 +146,21 @@ export function FilePreview({
     if (mode === "code" && ranges.length) codeRef.current?.querySelector(`[data-line="${ranges[0][0]}"]`)?.scrollIntoView({ block: "center" });
   }, [codeHtml, mode]);
 
+  /** 一点就进入忙碌：系统「另存为」对话框首次弹出要好几秒，下载大文件也要时间，期间按钮转圈 */
   const download = async () => {
     // 加载中（切换文件、刷新）不下载：手里的 data 可能还是上一个文件的
-    if (!data || loading) return;
-    const dest = await save({ defaultPath: basename(data.path) });
-    if (!dest) return;
-    api.fileDownload(hostId, cwd, data.path, dest).then(
-      () => hud(`> SAVED · ${dest}`),
-      (e) => hud(`> 下载失败：${errorText(e)}`, false),
-    );
+    if (!data || loading || downloading) return;
+    setDownloading(true);
+    try {
+      const dest = await save({ defaultPath: basename(data.path) });
+      if (!dest) return;
+      await api.fileDownload(hostId, cwd, data.path, dest).then(
+        () => hud(`> SAVED · ${dest}`),
+        (e) => hud(`> 下载失败：${errorText(e)}`, false),
+      );
+    } finally {
+      setDownloading(false);
+    }
   };
 
   const startResize = (e: React.PointerEvent) => {
@@ -165,7 +190,7 @@ export function FilePreview({
   let body: React.ReactNode;
   if (mode === "diff" && target.edits) body = target.edits.map((e, i) => <Diff key={i} oldText={e.oldText} newText={e.newText} />);
   else if (error) body = <div className="form-error pad">{error}</div>;
-  else if (!data) body = <div className="muted pad">读取中…</div>;
+  else if (!data) body = <Loading text={`正在读取 ${basename(target.path)}`} className="pad" />;
   else if (data.kind === "image") body = <img className="file-preview-image" src={data.image!} />;
   else if (data.kind === "binary")
     body = <div className="muted pad">{data.truncated && /\.(png|jpe?g|gif|webp|bmp|ico|svg)$/i.test(data.path) ? "图片超过 10MB" : "二进制文件"}，不能预览，可以下载到本机查看</div>;
@@ -207,11 +232,14 @@ export function FilePreview({
         <button className="icon" title="复制路径" onClick={() => copyText(fullPath, "路径")}>
           ⧉
         </button>
-        <button className="icon" title="刷新" disabled={loading} onClick={load}>
-          ⟳
-        </button>
-        <button className="icon" title="下载到本机" disabled={!data} onClick={download}>
-          ⤓
+        <RefreshButton icon title="刷新" onClick={load} onDone={(ok) => ok && setFlash((n) => n + 1)} />
+        <button
+          className={`icon${downloading ? " busy" : ""}`}
+          title={downloading ? "正在下载…" : "下载到本机"}
+          disabled={!data || downloading}
+          onClick={download}
+        >
+          {downloading ? <span className="spinner" /> : "⤓"}
         </button>
         <button className="icon" title="在新终端标签打开所在目录" disabled={!data} onClick={() => data && onOpenTerminal(dirname(data.path))}>
           ❯_
@@ -235,7 +263,11 @@ export function FilePreview({
           {data.truncated && data.kind === "text" && " · 文件较大，只显示前 1MB"}
         </div>
       )}
-      <div className="file-preview-body">{body}</div>
+      <div className="file-preview-body">
+        <div key={flash} className={flash ? "refreshed" : undefined}>
+          {body}
+        </div>
+      </div>
     </aside>
   );
 }

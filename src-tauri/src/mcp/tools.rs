@@ -14,6 +14,7 @@ use super::gateway::{self, Gateway};
 use super::guard::describe;
 use super::tasks::Task;
 use crate::hosts::Host;
+use crate::settings::Settings;
 
 const MAX_FILE_BYTES: u64 = 10 * 1024 * 1024;
 const DEFAULT_READ_LINES: usize = 2000;
@@ -730,10 +731,21 @@ async fn run_command(st: &McpState, gw: &Gateway<'_>, args: &Value, host: Option
     let mode = host.and_then(|h| h.command_mode).unwrap_or(global);
     let who = host.map_or("本机程序", |h| h.name.as_str());
     let cwd_text = cwd.to_string_lossy();
-    if let Some(rule) = st.approvals.check(&st.app, mode, &allowlist, who, command, &cwd_text, sensitive.as_deref()).await? {
-        add_rule(st, &rule)?;
-    }
-    let task = st.tasks.spawn(command, &cwd, gw.english_output(), owner(host))?;
+    let rule = st.approvals.check(&st.app, mode, &allowlist, who, command, &cwd_text, sensitive.as_deref()).await?;
+    // 等确认期间用户可能关了权限：确认回来后按当前设置再查一次，关掉了就不存规则、不启动。
+    // 复查、写规则、启动进程在设置写锁和主机列表锁里一起做（顺序同 host_save：先设置后主机），
+    // 撤权的保存（设置、主机修改或删除）只能整个排在前面或后面：排在前面的这里能看到，排在后面的进程已起、属于撤权前
+    let english = gw.english_output();
+    let task = {
+        let mut s = st.guard.settings.write().unwrap();
+        st.hosts.with_locked(|hosts| {
+            still_allowed(&s, hosts, host)?;
+            if let Some(rule) = &rule {
+                add_rule(st, &mut s, rule)?;
+            }
+            st.tasks.spawn(command, &cwd, english, owner(host))
+        })?
+    };
     if args["background"].as_bool().unwrap_or(false) {
         return Ok(format!(
             "已在后台启动，任务 id：{}。用 command_output（task_id={}）取输出，stop_command 停止。",
@@ -774,11 +786,28 @@ async fn run_command(st: &McpState, gw: &Gateway<'_>, args: &Value, host: Option
     Ok(format!("退出码：{code}\n{}", filter.apply(&chunk.text)))
 }
 
-/// 确认弹窗里选了「总是允许」：规则加进白名单并保存。先写副本、写盘成功才换进内存：
+/// 按当前设置（不是请求进来时的快照）确认还能执行命令：run_command 没被关、命令管控不是「不允许」，
+/// 经转发来的主机仍在列表里、登录身份没换、仍共享内置工具
+/// 经转发来的主机仍在列表里、登录身份没换、仍共享内置工具。s、hosts 由调用方在锁里读出
+fn still_allowed(s: &Settings, hosts: &[Host], host: Option<&Host>) -> Result<()> {
+    ensure!(!s.disabled_tools.iter().any(|n| n == "run_command"), "等待确认期间 run_command 已被关闭，命令未执行");
+    let mode = match host {
+        None => s.command_mode,
+        Some(h) => {
+            let now = hosts.iter().find(|n| n.id == h.id && n.principal() == h.principal());
+            let now = now.context("等待确认期间主机已删除或登录身份已更改，命令未执行")?;
+            ensure!(crate::host_uses(now, crate::settings::BUILTIN_NAME), "等待确认期间主机「{}」已不再共享内置工具，命令未执行", now.name);
+            now.command_mode.unwrap_or(s.command_mode)
+        }
+    };
+    ensure!(mode != crate::settings::CommandMode::Off, "等待确认期间命令执行已被关闭，命令未执行");
+    Ok(())
+}
+
+/// 确认弹窗里选了「总是允许」：规则加进白名单并保存（s 是调用方持有的设置写锁）。先写副本、写盘成功才换进内存：
 /// 写失败时报错（本次命令不执行），白名单照旧，下一次请求仍按原规则确认
-fn add_rule(st: &McpState, rule: &str) -> Result<()> {
+fn add_rule(st: &McpState, s: &mut Settings, rule: &str) -> Result<()> {
     let rule = rule.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut s = st.guard.settings.write().unwrap();
     if !rule.is_empty() && !s.command_allowlist.contains(&rule) {
         let mut next = s.clone();
         next.command_allowlist.push(rule);

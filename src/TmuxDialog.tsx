@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loading } from "./Loading";
 import { RefreshButton } from "./RefreshButton";
 import { hostDateTime, tzLabel, useHostTz } from "./hostTime";
@@ -22,18 +22,26 @@ export function TmuxDialog({
   /** 每次刷新完 +1，作列表 key 让条目重播闪入动画 */
   const [round, setRound] = useState(0);
 
-  const load = () =>
-    api
+  /** 结束会话失败的原因：和读列表的错误分开记，读列表成功不会把它擦掉 */
+  const [killError, setKillError] = useState("");
+  /** 只认最后发起的那次读列表：先发的刷新迟到，不会让刚结束的会话重新出现 */
+  const loadSeq = useRef(0);
+
+  const load = () => {
+    const my = ++loadSeq.current;
+    return api
       .tmuxSessions(host.id)
       .then((list) => {
+        if (my !== loadSeq.current) return null;
         setSessions(list);
         setError("");
         return list;
       })
       .catch((e) => {
-        setError(errorText(e));
+        if (my === loadSeq.current) setError(errorText(e));
         return null;
       });
+  };
   useEffect(() => {
     load();
   }, []);
@@ -41,7 +49,14 @@ export function TmuxDialog({
   const refresh = () => load().then((list) => (list ? `> 已刷新 · ${list.length} 个会话` : false));
 
   const kill = async (name: string) => {
-    await api.tmuxKill(host.id, name).catch((e) => setError(errorText(e)));
+    try {
+      await api.tmuxKill(host.id, name);
+    } catch (e) {
+      // 没结束掉就不刷新，免得读列表成功看起来像结束成功了
+      setKillError(`结束 ${name} 失败：${errorText(e)}`);
+      return;
+    }
+    setKillError("");
     load();
   };
 
@@ -50,6 +65,7 @@ export function TmuxDialog({
       <div className="dialog settings">
         <h3>{host.name} 上的保持会话</h3>
         <p className="muted">关掉应用或断网后仍在云主机上运行的会话，可以接回继续用。</p>
+        {killError && <p className="form-error">{killError}</p>}
         {error && <p className="form-error">{error}</p>}
         {sessions === null && !error && <Loading text="正在读取保持的会话" />}
         {sessions?.length === 0 && (

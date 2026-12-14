@@ -4,6 +4,15 @@ import { Loading } from "./Loading";
 
 const NAME_RE = /^[A-Za-z0-9_-]{1,32}$/;
 
+/** 下一个空闲的云端端口：接着已用的最大端口（至少 47824）往后找，到 65535 还没有就回到 47824 起找空档，
+ *  再没有才从 1024 往上找；全占满返回 null */
+export function freePort(used: Set<number>): number | null {
+  const start = Math.min(Math.max(...used, 47823) + 1, 65536);
+  for (const [from, to] of [[start, 65535], [47824, start - 1], [1024, 47823]])
+    for (let p = from; p <= to; p++) if (!used.has(p)) return p;
+  return null;
+}
+
 /** 来源的指纹：同一个 MCP 在多个配置里出现只列一次，工具箱里已有的不再导入 */
 function sourceKey(s: ToolSource) {
   return JSON.stringify(s.kind === "stdio" ? [s.kind, s.command, s.args, s.env, s.cwd ?? null] : [s.kind, s.url, s.headers, s.legacySse]);
@@ -103,14 +112,15 @@ export function ToolboxImport({
       if (names.has(n)) return setError(`名字「${n}」重复了，请改一个`);
       names.add(n);
     }
-    // 云端端口接着已用的最大端口往后排
+    // 云端端口接着已用的最大端口往后排，到顶了从低处找空的
     const used = new Set([builtinPort, ...items.map((i) => i.remotePort)]);
-    let port = Math.max(...used, 47823);
-    const added: ToolboxItem[] = chosen.map((r) => {
-      do port++;
-      while (used.has(port));
-      return { ...r.source, name: r.name.trim(), enabled: true, remotePort: port, alias: "" };
-    });
+    const added: ToolboxItem[] = [];
+    for (const r of chosen) {
+      const port = freePort(used);
+      if (port === null) return setError("1024–65535 之间已没有空闲端口，请先删掉一些工具");
+      used.add(port);
+      added.push({ ...r.source, name: r.name.trim(), enabled: true, remotePort: port, alias: "" });
+    }
     setBusy(true);
     setError("");
     try {

@@ -97,11 +97,16 @@ function OptionList<T extends string>(p: {
   );
 }
 
-/** 列表里用上下键移动、回车选中、Esc 关闭；返回 true 表示已处理 */
-function navKey(e: KeyboardEvent, n: number, active: number, setActive: (i: number) => void, choose: () => void, close: () => void) {
-  if (e.key === "ArrowDown") setActive(n ? (active + 1) % n : -1);
-  else if (e.key === "ArrowUp") setActive(n ? (active - 1 + n) % n : -1);
-  else if (e.key === "Enter" && active >= 0) choose();
+/** 选项刷新后变少（甚至清空）时，高亮钳到最后一项，不指向已不存在的项 */
+const clampActive = (active: number, n: number) => Math.min(active, n - 1);
+
+/** 列表里用上下键移动、回车选中、Esc 关闭；返回 true 表示已处理。输入法组词中的按键交给输入法 */
+function navKey(e: KeyboardEvent, n: number, active: number, setActive: (i: number) => void, choose: (i: number) => void, close: () => void) {
+  if (e.nativeEvent.isComposing || e.keyCode === 229) return false;
+  const cur = clampActive(active, n);
+  if (e.key === "ArrowDown") setActive(n ? (cur + 1) % n : -1);
+  else if (e.key === "ArrowUp") setActive(n ? (cur - 1 + n) % n : -1);
+  else if (e.key === "Enter" && cur >= 0) choose(cur);
   else if (e.key === "Escape") close();
   else return false;
   e.preventDefault();
@@ -156,14 +161,22 @@ export function Select<T extends string>(p: {
             toggle();
             return;
           }
-          if (open) navKey(e, p.options.length, active, setActive, () => pick(p.options[active].value), close);
+          if (open) navKey(e, p.options.length, active, setActive, (i) => pick(p.options[i].value), close);
         }}
       >
         <span className="select-value">{current?.label ?? current?.value ?? p.value}</span>
         <span className="select-chevron" aria-hidden="true" />
       </button>
       {open && (
-        <OptionList listRef={list} style={style} options={p.options} selected={p.value} active={active} setActive={setActive} pick={pick} />
+        <OptionList
+          listRef={list}
+          style={style}
+          options={p.options}
+          selected={p.value}
+          active={clampActive(active, p.options.length)}
+          setActive={setActive}
+          pick={pick}
+        />
       )}
     </>
   );
@@ -225,7 +238,7 @@ export function Combo(p: {
         }}
         onKeyDown={(e) => {
           if (!open && e.key === "ArrowDown") return show();
-          if (open) navKey(e, shown.length, active, setActive, () => pick(shown[active].value), close);
+          if (open) navKey(e, shown.length, active, setActive, (i) => pick(shown[i].value), close);
         }}
       />
       {p.loading && (
@@ -258,7 +271,7 @@ export function Combo(p: {
           style={style}
           options={shown}
           selected={p.value}
-          active={active}
+          active={clampActive(active, shown.length)}
           setActive={setActive}
           pick={pick}
           loading={p.loading}

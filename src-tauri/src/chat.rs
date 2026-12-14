@@ -73,6 +73,8 @@ pub struct StartOptions {
     pub resume: Option<String>,
     /// 与 resume 同时使用：在新会话里接着聊，原会话保持不变
     pub fork: bool,
+    /// 与 resume 同时使用：原地截断到这条 assistant 消息（撤回），之后的分支留在文件里但不再接续
+    pub resume_at: Option<String>,
     pub model: Option<String>,
     pub permission_mode: String,
     /// 每轮结束后发 prompt_suggestion（预测下一句）
@@ -97,6 +99,10 @@ pub async fn start(app: AppHandle, id: String, host_id: String, conn: Arc<Conn>,
         if opts.fork {
             args.push_str(" --fork-session");
         }
+        if let Some(at) = &opts.resume_at {
+            ensure!(at.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'), "非法的消息 id");
+            args.push_str(&format!(" --resume-session-at {at}"));
+        }
     }
     // 预测下一句：实测（2.1.330）参数和环境变量要同时给才会发 prompt_suggestion
     let suggest_env = if opts.prompt_suggestions {
@@ -105,7 +111,11 @@ pub async fn start(app: AppHandle, id: String, host_id: String, conn: Arc<Conn>,
     } else {
         ""
     };
-    let script = format!("{CLAUDE_PATH_SETUP}{suggest_env}cd {} || exit 1; exec {args}", cd_target(&opts.cwd));
+    // 文件检查点：撤回时 rewind_files 要用（只记录 Write/Edit 工具的改动）
+    let script = format!(
+        "{CLAUDE_PATH_SETUP}export CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1; {suggest_env}cd {} || exit 1; exec {args}",
+        cd_target(&opts.cwd)
+    );
     let mut channel = conn.open_channel().await?;
     channel.exec(true, format!("bash -lc {}", shell_quote(&script))).await?;
 
@@ -356,14 +366,22 @@ pub const HISTORY_QUICK_TAIL: u64 = 1_000_000;
 /// 下次据此确认文件前面没变、只增量拉新增的部分。会话文件只追加（继续聊、改标题、压缩都是追加新行）
 #[derive(Serialize, serde::Deserialize)]
 struct Cached {
+    /// 缓存格式版本，对不上就当没缓存重读（行里加了 uuid 等字段）
+    #[serde(default)]
+    v: u32,
     offset: u64,
     check: String,
     lines: Vec<Value>,
 }
 
+const CACHE_V: u32 = 1;
+
 fn read_cache(path: &Path) -> Option<Cached> {
     let file = std::fs::File::open(path).ok()?;
     let c: Cached = serde_json::from_reader(flate2::read::GzDecoder::new(std::io::BufReader::new(file))).ok()?;
+    if c.v != CACHE_V {
+        return None;
+    }
     // 记一下最近用过，超出容量时按它淘汰
     let _ = std::fs::File::options().write(true).open(path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
     Some(c)
@@ -371,7 +389,82 @@ fn read_cache(path: &Path) -> Option<Cached> {
 
 /// 只读本机缓存（不连云端），打开会话时先拿它显示
 pub fn cached_history(path: &Path) -> Option<Vec<Value>> {
-    read_cache(path).map(|c| c.lines)
+    read_cache(path).map(|c| prune_branches(c.lines))
+}
+
+/// 真正由用户发出的消息（不是工具回传、附带消息、压缩摘要）
+fn is_prompt(v: &Value) -> bool {
+    if v["type"] != "user" || v["isMeta"] == true || v["isCompactSummary"] == true {
+        return false;
+    }
+    let c = &v["message"]["content"];
+    c.is_string() || c.as_array().is_some_and(|a| a.iter().any(|b| b["type"] != "tool_result"))
+}
+
+/// 会话文件是一棵树：撤回（--resume-session-at）后新消息从更早的节点长出来，旧的那段还留在文件里。
+/// 从最后一行往上走出当前这条主干；从主干岔出去、又含有用户消息的那段就是撤回丢掉的，连同后代一起去掉。
+/// 并行工具调用也会分叉，但那些岔里没有用户消息，保留。读的是文件末尾一段时主干在窗口开头断开：
+/// 分叉点在窗口外、但在主干上的照常裁剪；父节点既不在窗口也不在主干上的接不上，一律保留。
+/// 同时给每条用户消息标上 resumeAt（往上最近的 Claude 消息，不跨压缩边界），撤回时用。
+/// link 是被瘦身掉的行留下的占位（只为接上父子关系），这里一并去掉
+fn prune_branches(lines: Vec<Value>) -> Vec<Value> {
+    use std::collections::{HashMap, HashSet};
+    let parent_of: HashMap<&str, &str> =
+        lines.iter().filter_map(|l| Some((l["uuid"].as_str()?, l["parentUuid"].as_str()?))).collect();
+    let mut spine = HashSet::new();
+    let mut cur = lines.iter().rev().find_map(|l| l["uuid"].as_str());
+    while let Some(u) = cur {
+        if !spine.insert(u) {
+            break;
+        }
+        cur = parent_of.get(u).copied();
+    }
+    // 0 主干 1 从主干岔出（还没遇到用户消息） 2 丢弃；不在表里的是接不上主干的
+    let mut state: HashMap<&str, u8> = HashMap::new();
+    let mut assistant_of: HashMap<&str, &str> = HashMap::new();
+    let mut keep = vec![true; lines.len()];
+    let mut resume_at: Vec<Option<String>> = vec![None; lines.len()];
+    for (i, l) in lines.iter().enumerate() {
+        let Some(u) = l["uuid"].as_str() else { continue };
+        let p = l["parentUuid"].as_str();
+        let above = p.and_then(|p| assistant_of.get(p)).copied();
+        if l["type"] == "assistant" {
+            assistant_of.insert(u, u);
+        } else if l["subtype"] == "compact_boundary" {
+            // 撤回点不跨压缩边界：压缩后到下一条 Claude 消息之前的用户消息没有可撤回的点
+            //（按压缩前的消息恢复，上下文会变回压缩前的完整记录，不是发这条消息时的样子）
+        } else if let Some(a) = above {
+            assistant_of.insert(u, a);
+        }
+        if is_prompt(l) {
+            resume_at[i] = above.map(str::to_string);
+        }
+        let s = if spine.contains(u) {
+            0
+        } else {
+            // 父节点是窗口外的主干节点（分叉点早于读取窗口）：没有对应的行，但在 spine 里，同样算挂在主干上
+            match p.and_then(|p| state.get(p).copied().or(spine.contains(p).then_some(0))) {
+                Some(2) => 2,
+                Some(_) if is_prompt(l) => 2,
+                Some(_) => 1,
+                None => continue,
+            }
+        };
+        state.insert(u, s);
+        keep[i] = s != 2;
+    }
+    drop((state, assistant_of, spine, parent_of));
+    lines
+        .into_iter()
+        .zip(keep.into_iter().zip(resume_at))
+        .filter(|(l, (k, _))| *k && l["type"] != "link")
+        .map(|(mut l, (_, at))| {
+            if let Some(at) = at {
+                l["resumeAt"] = json!(at);
+            }
+            l
+        })
+        .collect()
 }
 
 fn write_cache(path: &Path, c: &Cached) -> Result<()> {
@@ -435,14 +528,14 @@ tail -c +$(( start + 1 )) -- "$f" | head -c $(( end - start )) \
         _ => fresh.collect(),
     };
     if let Some(path) = cache {
-        let c = Cached { offset: end, check: new_check.to_string(), lines };
+        let c = Cached { v: CACHE_V, offset: end, check: new_check.to_string(), lines };
         // 写缓存失败（磁盘满、目录没权限）不影响这次显示
         if let Err(e) = write_cache(path, &c) {
             log::warn!("写会话缓存失败 {}: {e:#}", path.display());
         }
-        return Ok(c.lines);
+        return Ok(prune_branches(c.lines));
     }
-    Ok(lines)
+    Ok(prune_branches(lines))
 }
 
 /// 会话缓存的容量上限，超出时按最久没打开的先删
@@ -524,17 +617,27 @@ pub fn cache_clear(root: &Path) {
     }
 }
 
-/// 只留前端 fromHistory 用到的字段；工具输入/输出截短，工具结果里的图片只留占位
+/// 只留前端 fromHistory 用到的字段；工具输入/输出截短，工具结果里的图片只留占位。
+/// CLI 塞进对话的附带消息只留技能说明（带 sourceToolUseID，界面挂到对应的 Skill 卡片上）
+/// 每行带上 uuid 和父节点（压缩点之后父节点为空，接 logicalParentUuid），去掉的行留一个 link 占位接上父子关系，
+/// 供 prune_branches 去掉撤回丢掉的分支
 fn slim_line(mut v: Value) -> Option<Value> {
-    if v["isMeta"] == true || v["isSidechain"] == true {
+    if v["isSidechain"] == true {
         return None;
+    }
+    let uuid = v["uuid"].take();
+    let parent = if v["parentUuid"].is_string() { v["parentUuid"].take() } else { v["logicalParentUuid"].take() };
+    let link = |uuid: Value, parent: Value| uuid.is_string().then(|| json!({ "type": "link", "uuid": uuid, "parentUuid": parent }));
+    let skill = v["isMeta"] == true && v["type"] == "user" && v["sourceToolUseID"].is_string();
+    if v["isMeta"] == true && !skill {
+        return link(uuid, parent);
     }
     // 压缩点：界面在这里插一条「上下文已压缩」
     if v["type"] == "system" && v["subtype"] == "compact_boundary" {
-        return Some(json!({ "type": "system", "subtype": "compact_boundary", "timestamp": v["timestamp"].take(), "preTokens": v["compactMetadata"]["preTokens"].take() }));
+        return Some(json!({ "type": "system", "subtype": "compact_boundary", "timestamp": v["timestamp"].take(), "preTokens": v["compactMetadata"]["preTokens"].take(), "uuid": uuid, "parentUuid": parent }));
     }
     if !matches!(v["type"].as_str(), Some("user" | "assistant")) {
-        return None;
+        return link(uuid, parent);
     }
     if let Some(content) = v.pointer_mut("/message/content").and_then(Value::as_array_mut) {
         for b in content {
@@ -557,6 +660,11 @@ fn slim_line(mut v: Value) -> Option<Value> {
                         input.values_mut().for_each(|x| if let Value::String(s) = x { clip(s) });
                     }
                 }
+                Some("text") if skill => {
+                    if let Some(Value::String(s)) = b.get_mut("text") {
+                        clip(s);
+                    }
+                }
                 _ => {}
             }
         }
@@ -566,6 +674,10 @@ fn slim_line(mut v: Value) -> Option<Value> {
         "timestamp": v["timestamp"].take(),
         "message": v["message"].take(),
         "isCompactSummary": v["isCompactSummary"].take(),
+        "isMeta": v["isMeta"].take(),
+        "sourceToolUseID": v["sourceToolUseID"].take(),
+        "uuid": uuid,
+        "parentUuid": parent,
     }))
 }
 
@@ -598,6 +710,45 @@ pub async fn list_files(conn: &Arc<Conn>, cwd: &str) -> Result<Vec<String>> {
     Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
 }
 
+/// 云端的一个技能文件：来源（user / synced / project / plugin）、名字（插件的带「插件名:」前缀）、SKILL.md 路径
+#[derive(Serialize)]
+pub struct SkillFile {
+    pub source: String,
+    pub name: String,
+    pub path: String,
+}
+
+/// 扫描技能目录：个人 ~/.claude/skills、云端同步的 skills/synced、工作目录及上级（到家目录为止）的 .claude/skills、
+/// 已安装插件的 skills。名字取 SKILL.md 头部的 name，没有就用目录名。说明不在这里取，用 CLI 解析好的。
+/// 头部只认第一行 `---` 到下一个 `---` 之间（不限行数，正文里的 name: 不算）；值去掉两端引号，不带引号的去掉行尾 ` #` 注释
+const SKILLS_SCRIPT: &str = r#"
+emit() { n=$(awk -v "sq='" '{ sub(/\r$/, "") } NR == 1 { if ($0 != "---") exit; next } $0 == "---" { exit } /^name:/ { v = $0; sub(/^name:[[:space:]]*/, "", v); q = substr(v, 1, 1); if (q == "\"" || q == sq) { v = substr(v, 2); i = index(v, q); if (i) v = substr(v, 1, i - 1) } else { sub(/[[:space:]]+#.*$/, "", v); sub(/[[:space:]]+$/, "", v) } print v; exit }' "$2"); [ -n "$n" ] || n=$(basename "$(dirname "$2")"); printf '%s\t%s%s\t%s\n' "$1" "$3" "$n" "$2"; }
+for f in ~/.claude/skills/*/SKILL.md; do [ -f "$f" ] && emit user "$f" ""; done
+for f in ~/.claude/skills/synced/*/*/SKILL.md; do [ -f "$f" ] && emit synced "$f" ""; done
+p=$(cd __CWD__ 2>/dev/null && pwd)
+while [ -n "$p" ] && [ "$p" != "$HOME" ] && [ "$p" != / ]; do
+  for f in "$p"/.claude/skills/*/SKILL.md; do [ -f "$f" ] && emit project "$f" ""; done
+  p=$(dirname "$p")
+done
+grep -o '"installPath": *"[^"]*"' ~/.claude/plugins/installed_plugins.json 2>/dev/null | sed 's/.*"\([^"]*\)"$/\1/' | while read -r d; do
+  pl=$(basename "$(dirname "$d")")
+  for f in "$d"/skills/*/SKILL.md; do [ -f "$f" ] && emit plugin "$f" "$pl:"; done
+done
+true
+"#;
+
+pub async fn list_skills(conn: &Arc<Conn>, cwd: &str) -> Result<Vec<SkillFile>> {
+    let script = SKILLS_SCRIPT.replace("__CWD__", &cd_target(cwd));
+    let out = conn.exec(&format!("bash -c {}", shell_quote(&script)), None).await?;
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.splitn(3, '\t');
+            Some(SkillFile { source: it.next()?.into(), name: it.next()?.into(), path: it.next()?.into() })
+        })
+        .collect())
+}
+
 /// cd 的目标：只展开开头的 ~，其余原样加引号。不用 eval——目录可能来自云端会话记录，不能当命令执行
 pub fn cd_target(cwd: &str) -> String {
     match cwd.strip_prefix('~') {
@@ -615,4 +766,95 @@ pub fn send(state: &AppState, id: &str, line: String) -> Result<()> {
     let chats = state.chats.lock().unwrap();
     let chat = chats.get(id).context("对话进程已结束")?;
     chat.tx.as_ref().context("对话进程已结束")?.send(line).ok().context("对话进程已结束")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(t: &str, uuid: &str, parent: Option<&str>, content: Value) -> Value {
+        json!({ "type": t, "uuid": uuid, "parentUuid": parent, "message": { "content": content } })
+    }
+
+    fn ids(lines: &[Value]) -> Vec<&str> {
+        lines.iter().map(|l| l["uuid"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn prune_drops_rewound_branch_keeps_parallel_tools() {
+        let tr = |id: &str| json!([{ "type": "tool_result", "tool_use_id": id, "content": "ok" }]);
+        let raw = vec![
+            line("user", "u1", None, json!("first")),
+            line("assistant", "a1", Some("u1"), json!([{ "type": "tool_use", "id": "t1" }])),
+            line("assistant", "a2", Some("a1"), json!([{ "type": "tool_use", "id": "t2" }])),
+            // 并行工具：两条结果是兄弟
+            line("user", "r1", Some("a1"), tr("t1")),
+            line("user", "r2", Some("a2"), tr("t2")),
+            line("assistant", "a3", Some("r2"), json!([{ "type": "text", "text": "done" }])),
+            json!({ "type": "link", "uuid": "s1", "parentUuid": "a3" }),
+            // 被撤回的一段：从 a3 下的系统行接出去
+            line("user", "u2", Some("s1"), json!("second")),
+            line("assistant", "a4", Some("u2"), json!([{ "type": "text", "text": "old" }])),
+            // 撤回后重发
+            line("user", "u3", Some("a3"), json!("second again")),
+            line("assistant", "a5", Some("u3"), json!([{ "type": "text", "text": "new" }])),
+        ];
+        let out = prune_branches(raw.into_iter().filter_map(|l| if l["type"] == "link" { Some(l) } else { slim_line(l) }).collect());
+        assert_eq!(ids(&out), ["u1", "a1", "a2", "r1", "r2", "a3", "u3", "a5"]);
+        assert_eq!(out[6]["resumeAt"], "a3");
+        assert!(out[0]["resumeAt"].is_null());
+    }
+
+    #[test]
+    fn prune_fork_before_window() {
+        // 分叉点 a0 在窗口之外：u2/a4 是撤回丢掉的分支，u3/a5 是撤回后重发
+        let raw = vec![
+            line("user", "u2", Some("a0"), json!("second")),
+            line("assistant", "a4", Some("u2"), json!([{ "type": "text", "text": "old" }])),
+            line("user", "u3", Some("a0"), json!("second again")),
+            line("assistant", "a5", Some("u3"), json!([{ "type": "text", "text": "new" }])),
+        ];
+        assert_eq!(ids(&prune_branches(raw)), ["u3", "a5"]);
+        // 窗口从旧分支中间开始（u2 不在窗口里）：a4 的父节点既不在窗口也不在主干上，接不上，保留
+        let raw = vec![
+            line("assistant", "a4", Some("u2"), json!([{ "type": "text", "text": "old" }])),
+            line("user", "u3", Some("a0"), json!("second again")),
+            line("assistant", "a5", Some("u3"), json!([{ "type": "text", "text": "new" }])),
+        ];
+        assert_eq!(ids(&prune_branches(raw)), ["a4", "u3", "a5"]);
+    }
+
+    #[test]
+    fn resume_at_not_across_compact() {
+        // 压缩：边界行 parentUuid 为空、logicalParentUuid 接压缩前最后一条 Claude 消息；摘要挂在边界下
+        let raw: Vec<Value> = vec![
+            line("user", "u1", None, json!("first")),
+            line("assistant", "a1", Some("u1"), json!([{ "type": "text", "text": "x" }])),
+            json!({ "type": "system", "subtype": "compact_boundary", "uuid": "b1", "parentUuid": null, "logicalParentUuid": "a1", "compactMetadata": { "preTokens": 1 } }),
+            json!({ "type": "user", "uuid": "s1", "parentUuid": "b1", "isCompactSummary": true, "message": { "content": "This session is being continued" } }),
+            line("user", "u2", Some("s1"), json!("after compact")),
+            line("assistant", "a2", Some("u2"), json!([{ "type": "text", "text": "y" }])),
+            line("user", "u3", Some("a2"), json!("second after compact")),
+        ];
+        let out = prune_branches(raw.into_iter().filter_map(slim_line).collect());
+        let at = |id: &str| out.iter().find(|l| l["uuid"] == id).unwrap()["resumeAt"].clone();
+        assert!(at("u1").is_null());
+        // 压缩后第一条：没有不跨边界的撤回点
+        assert!(at("u2").is_null());
+        // 压缩后第二条：撤回到压缩后的 a2
+        assert_eq!(at("u3"), "a2");
+        // 压缩前后都在主干上，一条不丢
+        assert_eq!(ids(&out), ["u1", "a1", "b1", "s1", "u2", "a2", "u3"]);
+    }
+
+    #[test]
+    fn prune_keeps_lines_before_window() {
+        // 从文件中间读：u0 的父节点不在窗口里，接不上主干的保留
+        let raw = vec![
+            line("user", "u0", Some("gone"), json!("old")),
+            line("assistant", "a0", Some("u0"), json!([])),
+            line("user", "u1", Some("a0"), json!("next")),
+        ];
+        assert_eq!(ids(&prune_branches(raw)), ["u0", "a0", "u1"]);
+    }
 }

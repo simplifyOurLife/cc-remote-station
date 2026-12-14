@@ -796,6 +796,18 @@
 .si-item:has(input:checked) .si-main b {
   text-shadow: 0 0 8px rgb(45 226 255 / 0.6);
 }
+/* 配置里没写 User 的主机：就地填用户名 */
+.si-user {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.si-user input {
+  width: 110px;
+  padding: 1px 6px;
+  font: 12px var(--font-mono);
+}
 .si-main code {
   font: 12px var(--font-mono);
   color: var(--cyan);

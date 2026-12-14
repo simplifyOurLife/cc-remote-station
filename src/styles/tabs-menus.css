@@ -125,7 +125,12 @@
 .menu.popup-menu {
   position: fixed;
   right: auto;
+  /* 由脚本给 top（在下方）或 bottom（翻到上方），不用 .menu 的 top */
+  top: auto;
   max-width: min(420px, calc(100vw - 16px));
+  /* --popup-room：按钮所在一侧的剩余高度，放不下就在菜单里滚动 */
+  max-height: var(--popup-room, none);
+  overflow-y: auto;
   z-index: 40;
 }
 .menu-item {
@@ -178,7 +183,7 @@
 .menu.commands-menu {
   width: min(460px, calc(100vw - 16px));
   max-width: none;
-  max-height: min(60vh, 520px);
+  max-height: min(60vh, 520px, var(--popup-room, 100vh));
   overflow-y: auto;
 }
 .commands-menu .menu-item {
@@ -191,6 +196,51 @@
 .commands-menu .menu-hint {
   flex: 1;
   text-align: left;
+}
+/* 技能选择器（Skills.tsx SkillPicker）：顶部搜索、按来源分组，右侧「说明」预览 SKILL.md */
+.menu.skill-menu {
+  width: min(520px, calc(100vw - 16px));
+  max-width: none;
+  max-height: min(60vh, 520px, var(--popup-room, 100vh));
+  overflow-y: auto;
+  /* 顶部不留内边距：吸顶的搜索框贴住菜单上沿，滚上去的分组标题不会从缝里露出来 */
+  padding-top: 0;
+}
+.skill-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px;
+  background: var(--deck);
+  border-bottom: 1px solid var(--wire);
+}
+.skill-search input {
+  width: 100%;
+}
+.skill-group {
+  padding: 8px 10px 2px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--dim);
+}
+.skill-menu .skill-item {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 12px;
+}
+.skill-item > code {
+  flex-shrink: 0;
+}
+.skill-item .menu-hint {
+  flex: 1;
+  text-align: left;
+}
+.skill-item .link {
+  flex-shrink: 0;
+}
+.skill-loading {
+  padding: 12px 10px;
 }
 /* 菜单项右侧的说明：太长就截断 */
 .menu-hint {

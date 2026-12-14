@@ -36,7 +36,8 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { ask, choose } from "./modal";
 import { PlanCard, QuestionCard } from "./InteractiveCards";
-import { api, BUILTIN_NAME, ChatSession, commandModeLabel, ConnState, errorText, Host, PermissionMode } from "./api";
+import { api, BUILTIN_NAME, ChatSession, commandModeLabel, ConnState, errorText, Host, PermissionMode, SkillFile } from "./api";
+import { buildCatalog, cachedSkillNames, cacheSkillNames, SKILL_ICON, SkillChip, SkillContext, SkillLinks, SkillPicker } from "./Skills";
 import {
   addLocalUser,
   ChatState,
@@ -119,6 +120,15 @@ export interface ChatFork {
   mode: PermissionMode;
   model: string;
 }
+
+/** 还没扫到技能文件时用的空列表（固定引用，技能目录不必每次渲染都重算） */
+const NO_SKILL_FILES: SkillFile[] = [];
+/** 两份会话记录逐行内容相同（先比长度和 uuid，都对上再比全文） */
+function sameLines(a: Record<string, any>[], b: Record<string, any>[]) {
+  return a.length === b.length && a.every((l, i) => l.uuid === b[i].uuid) && a.every((l, i) => JSON.stringify(l) === JSON.stringify(b[i]));
+}
+/** 一次查路径是否存在最多带几个（和后端 preview::exists 的上限一致） */
+const EXISTS_BATCH = 200;
 
 /** 本地实现的斜杠命令：CLI 的 -p 模式不提供这些（它们依赖交互界面），发送前在本地拦截执行 */
 const LOCAL_COMMANDS: SlashCommand[] = [
@@ -298,6 +308,14 @@ export function ChatView(props: Props) {
   const [images, setImages] = useState<string[]>([]);
   /** 粘贴的大段文字，显示成卡片，发送时拼进消息 */
   const [pastes, setPastes] = useState<string[]>([]);
+  /** 技能选择器里选中的技能：输入框上方显示标签，发送时变成「/技能名 内容」 */
+  const [skill, setSkill] = useState<string | null>(null);
+  const [showSkills, setShowSkills] = useState(false);
+  const skillsBtn = useRef<HTMLButtonElement>(null);
+  /** 扫到的 SKILL.md（来源分组和说明预览用），按工作目录缓存 */
+  const [skillFiles, setSkillFiles] = useState<{ cwd: string; files: SkillFile[]; error?: string } | null>(null);
+  /** 技能扫描序号：只有最后发起的一次能写 skillFiles */
+  const skillScan = useRef(0);
   /** 回答进行中发的消息先候补，不插进正在进行的这一轮；中断后暂停，编辑时也先不发 */
   const [queue, setQueue] = useState<Queued[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
@@ -878,9 +896,11 @@ export function ChatView(props: Props) {
   /** text 缺省为输入框内容；输入框为空时按 Enter 发预测，就传预测文字 */
   const send = async (typed = input) => {
     const imgs = images;
-    const text = withPastes(typed, pastes);
+    const body = withPastes(typed, pastes);
+    // 选了技能：按「/技能名 内容」发，CLI 直接加载这个技能，不用 Claude 再去找
+    const text = skill ? `/${skill}${body.trim() ? ` ${body}` : ""}` : body;
     if (!text.trim() && !imgs.length) return;
-    if (!imgs.length && !pastes.length && runLocalCommand(text)) {
+    if (!skill && !imgs.length && !pastes.length && runLocalCommand(text)) {
       setInput("");
       setCompletion(null);
       return;
@@ -896,6 +916,7 @@ export function ChatView(props: Props) {
     setInput("");
     setImages([]);
     setPastes([]);
+    setSkill(null);
     setCompletion(null);
     if (state.running || queue.length) {
       setQueue((q) => [...q, queued(text, imgs)]);
@@ -940,6 +961,15 @@ export function ChatView(props: Props) {
   // 一轮结束就发下一条候补；等额度恢复期间先不发（发了也是立刻被拒）；正在为别的会话预热时也不发
   useEffect(() => {
     if (state.running || queuePaused || queueEditing !== null || !queue.length || autoWait || early.current) return;
+    // 这一轮刚因额度用完被拒、重置时间还没到：先不出队（这个 effect 先于下面的额度等待执行，不能抢先清掉 lastResult）。
+    // 开了自动继续就交给下面的 effect 进入等待，到点再放行；没开就暂停候补，等用户手动恢复
+    if (lastResult.current && limitResetAt(lastResult.current, state.rateLimits)) {
+      if (!autoContinueOn()) {
+        setQueuePaused(true);
+        setState((s) => system(s, "额度已用完，候补消息先暂停，额度恢复后点「继续发送」"));
+      }
+      return;
+    }
     const [next, ...rest] = queue;
     setQueue(rest);
     dispatch(next.text, next.images);
@@ -1029,10 +1059,11 @@ export function ChatView(props: Props) {
     setShownFrom(0);
     setColdArmed(false);
     setSuggestion(null);
-    // 输入框换成新会话的草稿；附带的图片、粘贴卡片不跟过去
+    // 输入框换成新会话的草稿；附带的图片、粘贴卡片和选中的技能不跟过去
     setInput(loadDraft(next.sessionId, nextCwd));
     setImages([]);
     setPastes([]);
+    setSkill(null);
     setQueue([]);
     setQueuePaused(false);
     setQueueEditing(null);
@@ -1110,9 +1141,9 @@ export function ChatView(props: Props) {
     quietTimer.current = window.setTimeout(() => setSuggestQuiet(false), SUGGEST_QUIET_MS);
   };
   useEffect(() => () => clearTimeout(quietTimer.current), []);
-  /** 只在输入框空着、没在回复、没弹补全时显示 */
+  /** 只在输入框空着、没在回复、没弹补全、没选技能时显示（预测不是给选中的技能写的，Tab、Enter 都不接） */
   const shownSuggestion = () =>
-    suggestion && !suggestQuiet && !input && !images.length && !pastes.length && !state.running && !completion ? suggestion : null;
+    suggestion && !suggestQuiet && !skill && !input && !images.length && !pastes.length && !state.running && !completion ? suggestion : null;
   /** 估价用的模型：云端实际在用的，进程还没起来就用本窗格选的 */
   const priceModel = state.model ?? (model || null);
   /** 用户确认按冷启动发出：开始实测这一轮。进程已在跑就先查一次额度当「发送前」（新进程启动时本来就会查） */
@@ -1148,10 +1179,11 @@ export function ChatView(props: Props) {
    * 先显示了本机缓存：云端结果回来后有新增就补上。期间用户已经发了消息、或又切走了，就不动界面
    * （缓存在后端已经更新，下次打开就是新的）。云端失败只提示一句，缓存内容照常可看
    */
-  const refreshFromCloud = (seq: number, remote: Promise<Record<string, any>[]>, shown: ChatState, shownLines: number, partial: boolean) =>
+  const refreshFromCloud = (seq: number, remote: Promise<Record<string, any>[]>, shown: ChatState, shownLines: Record<string, any>[], partial: boolean) =>
     remote.then(
       (lines) => {
-        if (seq !== resumeSeq.current || lines.length === shownLines) return;
+        // 和先显示的完全一样才跳过：只比行数的话，别处换掉一段历史（行数没变）会一直停在旧内容
+        if (seq !== resumeSeq.current || sameLines(lines, shownLines)) return;
         const h = fromHistory(lines);
         // 先显示的只是最后 1MB：更早的补在前面，渲染起点跟着后移，画面不跳
         if (partial && itemsRef.current === shown.items) setShownFrom((f) => Math.max(0, f + h.items.length - shown.items.length));
@@ -1221,7 +1253,7 @@ export function ChatView(props: Props) {
       );
       propsRef.current.onTitle((loadTitles()[s.sessionId] ?? s.title).slice(0, 30));
       setLoadingSession(null);
-      refreshFromCloud(seq, remote, hist, lines.length, !cached);
+      refreshFromCloud(seq, remote, hist, lines, !cached);
     } catch (e) {
       if (seq === resumeSeq.current) {
         // 已为它提前启动了进程：照样切过去（claude 那边有完整上下文，能接着聊），只是界面上没有历史
@@ -1444,33 +1476,49 @@ export function ChatView(props: Props) {
   const [viewImage, setViewImage] = useState<{ src: string; list: string[] } | null>(null);
   const closeImage = useCallback(() => setViewImage(null), []);
   /** 右侧预览抽屉里的文件 */
-  const [preview, setPreview] = useState<PreviewTarget | null>(null);
-  // 正文里像路径的行内代码要远端确认存在：结果按「目录+路径」缓存，同一时刻的查询攒成一次 SSH 调用
+  const [preview, setPreviewState] = useState<PreviewTarget | null>(null);
+  /** 预览的操作序号：每次打开、换文件、关闭都加一。要先异步查找再打开的（技能说明）发起时记下，
+   *  查完序号变了（期间又点了别的技能、文件或关了抽屉）就作废，不覆盖后来的选择 */
+  const previewReq = useRef(0);
+  const setPreview = useCallback((t: PreviewTarget | null) => {
+    previewReq.current++;
+    setPreviewState(t);
+  }, []);
+  // 正文里像路径的行内代码要远端确认存在：结果按「主机+目录+路径」缓存，同一时刻的查询攒起来，
+  // 按主机和目录分组（相对路径要按各自的目录解析）、每组按后端上限分批，一批一次 SSH 调用
   const existCache = useRef(new Map<string, Promise<boolean>>());
-  const existQueue = useRef<{ key: string; path: string; resolve: (ok: boolean) => void }[]>([]);
+  const existQueue = useRef<{ key: string; hostId: string; dir: string; path: string; resolve: (ok: boolean) => void }[]>([]);
   const fileLinks = useMemo<FileLinks>(() => {
     const flush = () => {
-      const q = existQueue.current;
+      const groups = new Map<string, typeof existQueue.current>();
+      for (const x of existQueue.current) {
+        const g = `${x.hostId}\0${x.dir}`;
+        groups.set(g, [...(groups.get(g) ?? []), x]);
+      }
       existQueue.current = [];
-      api.filesExist(host.id, cwd, q.map((x) => x.path)).then(
-        (r) => q.forEach((x, i) => x.resolve(r[i])),
-        () =>
-          q.forEach((x) => {
-            // 没连上不算「不存在」，下次再查
-            existCache.current.delete(x.key);
-            x.resolve(false);
-          }),
-      );
+      /** 没查到结果的（没连上、后端没返回这一项）不算「不存在」，不留缓存，下次再查 */
+      const unknown = (x: { key: string; resolve: (ok: boolean) => void }) => {
+        existCache.current.delete(x.key);
+        x.resolve(false);
+      };
+      for (const list of groups.values())
+        for (let i = 0; i < list.length; i += EXISTS_BATCH) {
+          const q = list.slice(i, i + EXISTS_BATCH);
+          api.filesExist(q[0].hostId, q[0].dir, q.map((x) => x.path)).then(
+            (r) => q.forEach((x, j) => (j < r.length ? x.resolve(r[j]) : unknown(x))),
+            () => q.forEach(unknown),
+          );
+        }
     };
     return {
       open: setPreview,
       exists: (path) => {
-        const key = `${cwd}\0${path}`;
+        const key = `${host.id}\0${cwd}\0${path}`;
         let p = existCache.current.get(key);
         if (!p) {
           p = new Promise((resolve) => {
             if (!existQueue.current.length) setTimeout(flush, 80);
-            existQueue.current.push({ key, path, resolve });
+            existQueue.current.push({ key, hostId: host.id, dir: cwd, path, resolve });
           });
           existCache.current.set(key, p);
         }
@@ -1478,6 +1526,57 @@ export function ChatView(props: Props) {
       },
     };
   }, [host.id, cwd]);
+
+  // ---- 技能：CLI 报的名单记到本机，新会话第一轮前也能认出技能 ----
+  // 只跟 skills 变化走：切会话时目录先变、名单后到，不把上个会话的名单记到新目录下
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => cacheSkillNames(host.id, cwd, state.skills), [host.id, state.skills]);
+  /**
+   * 扫一遍工作目录对应的 SKILL.md；返回 null 表示失败。同一目录扫成功过就复用（看说明时），
+   * fresh（打开选择器时）则照样重扫：技能文件可能增删、移动过；新结果回来前先显示上一份，扫描失败也保留上一份并显示原因。
+   * 扫描失败的不当缓存，下次重扫
+   */
+  const loadSkillFiles = async (fresh = false): Promise<SkillFile[] | null> => {
+    if (!fresh && skillFiles?.cwd === cwd && !skillFiles.error) return skillFiles.files;
+    const dir = cwd;
+    // 只认最后发起的那次扫描写缓存：并发的两次里先发的迟到（尤其是迟到的失败），不会盖掉后发的结果
+    const my = ++skillScan.current;
+    // 只有上一份是失败的才清掉（显示加载中、重试）；成功的上一份留着，等新结果
+    if (skillFiles?.cwd === dir && skillFiles.error) setSkillFiles(null);
+    try {
+      const files = await api.chatSkills(host.id, dir);
+      if (my === skillScan.current) setSkillFiles({ cwd: dir, files });
+      return files;
+    } catch (e) {
+      if (my === skillScan.current)
+        setSkillFiles((prev) => ({ cwd: dir, files: prev?.cwd === dir ? prev.files : [], error: errorText(e) }));
+      return null;
+    }
+  };
+  const shownFiles = skillFiles?.cwd === cwd ? skillFiles.files : NO_SKILL_FILES;
+  const catalog = useMemo(
+    () => buildCatalog(state.skills, cachedSkillNames(host.id, cwd), state.slashCommands, shownFiles),
+    [host.id, cwd, state.skills, state.slashCommands, shownFiles],
+  );
+  const openSkill = async (name: string) => {
+    // 查找期间换了会话（或工作目录）：结果属于上一个会话，不在新会话里打开预览。
+    // 同一会话里先后点了两个技能：只认最后一次，先点的迟到（成功或失败）都不再打开预览或提示
+    const gen = viewGen.current;
+    const my = ++previewReq.current;
+    const files = await loadSkillFiles();
+    if (gen !== viewGen.current || my !== previewReq.current) return;
+    if (!files) return setState((s) => system(s, `读取云端技能失败，暂时打不开「${name}」的说明，可稍后再试`, "error"));
+    const path = buildCatalog([name], [], state.slashCommands, files)[0].path;
+    if (path) setPreview({ path });
+    else setState((s) => system(s, `「${name}」是内置技能，没有可预览的 SKILL.md`));
+  };
+  const openSkillRef = useRef(openSkill);
+  openSkillRef.current = openSkill;
+  const skillLinks = useMemo<SkillLinks>(
+    () => ({ names: new Set(catalog.flatMap((s) => [s.name, ...s.aliases])), open: (n) => openSkillRef.current(n) }),
+    [catalog],
+  );
+
   /** 会话列表里就地重命名：value 为空恢复原标题 */
   const renameSession = (id: string, value: string) => {
     const title = value.trim();
@@ -1768,7 +1867,14 @@ export function ChatView(props: Props) {
       const cmds = all.filter((c) => c.name.toLowerCase().startsWith(q)).slice(0, 14);
       return setCompletion(
         cmds.length
-          ? { items: cmds.map((c) => c.name), hints: cmds.map((c) => c.description), index: 0, start: 0, prefix: "/", typed: before }
+          ? {
+              items: cmds.map((c) => c.name),
+              hints: cmds.map((c) => (skillLinks.names.has(c.name) ? `${SKILL_ICON} 技能 · ${c.description ?? ""}` : c.description)),
+              index: 0,
+              start: 0,
+              prefix: "/",
+              typed: before,
+            }
           : null,
       );
     }
@@ -1885,6 +1991,7 @@ export function ChatView(props: Props) {
 
   return (
     <FileLinkContext.Provider value={fileLinks}>
+    <SkillContext.Provider value={skillLinks}>
     <div ref={paneRef} className={`chat-pane terminal-pane ${focused ? "focused" : ""}`} onMouseDown={props.onFocus} onKeyDown={onPaneKeyDown}>
       {dropHover && <div className="chat-drop">松开上传到云主机，路径插入输入框</div>}
       {firstLoad ? (
@@ -2098,8 +2205,23 @@ export function ChatView(props: Props) {
                     <code className="muted">/{name}</code>
                   </div>
                 ))}
+                {catalog.length > 0 && (
+                  <div
+                    className="menu-item"
+                    onClick={() => {
+                      setShowCommands(false);
+                      setShowSkills(true);
+                      loadSkillFiles(true);
+                    }}
+                  >
+                    <span>
+                      {SKILL_ICON} 选择技能…
+                    </span>
+                    <span className="muted menu-hint">共 {catalog.length} 个，技能不在下面的命令里重复列出</span>
+                  </div>
+                )}
                 {state.slashCommands
-                  .filter((c) => c.name !== "compact" && c.name !== "clear" && !LOCAL_COMMANDS.some((l) => l.name === c.name))
+                  .filter((c) => c.name !== "compact" && c.name !== "clear" && !LOCAL_COMMANDS.some((l) => l.name === c.name) && !skillLinks.names.has(c.name))
                   .map((c) => (
                     <div
                       key={c.name}
@@ -2316,8 +2438,9 @@ export function ChatView(props: Props) {
         </div>
 
         <div className="chat-input">
-          {(images.length > 0 || pastes.length > 0) && (
+          {(images.length > 0 || pastes.length > 0 || skill) && (
             <div className="chat-attachments">
+              {skill && <SkillChip name={skill} onRemove={() => setSkill(null)} />}
               {pastes.map((p, i) => (
                 <div key={`p${i}`} className="paste-chip">
                   <span
@@ -2397,7 +2520,11 @@ export function ChatView(props: Props) {
               onChange={setQueue}
               onEditing={setQueueEditing}
               onSendNow={sendNow}
-              onResume={() => setQueuePaused(false)}
+              onResume={() => {
+                // 用户手动恢复：不再按上一轮的额度用完拦（自己判断额度已恢复）
+                lastResult.current = null;
+                setQueuePaused(false);
+              }}
             />
           )}
           <ChatStatus
@@ -2439,10 +2566,36 @@ export function ChatView(props: Props) {
             onPaste={onPaste}
           />
           <div className="chat-input-actions">
+            <button
+              ref={skillsBtn}
+              className={showSkills ? "on" : undefined}
+              title="选一个技能，发送时让 Claude 直接按这个技能来做"
+              onClick={() => {
+                setShowSkills(!showSkills);
+                if (!showSkills) loadSkillFiles(true);
+              }}
+            >
+              {SKILL_ICON} 技能
+            </button>
+            {showSkills && (
+              <SkillPicker
+                anchor={skillsBtn}
+                catalog={catalog}
+                loading={skillFiles?.cwd !== cwd}
+                error={skillFiles?.cwd === cwd ? skillFiles.error : undefined}
+                onRetry={() => loadSkillFiles(true)}
+                onPick={(n) => {
+                  setSkill(n);
+                  inputRef.current?.focus();
+                }}
+                onDetail={(s) => s.path && setPreview({ path: s.path })}
+                onClose={() => setShowSkills(false)}
+              />
+            )}
             <button title="从本机选择文件，上传到云主机后把路径插入输入框" disabled={uploading} onClick={attachFiles}>
               {uploading ? "上传中…" : "⊕ 附件"}
             </button>
-            <button className="primary" disabled={!input.trim() && !images.length && !pastes.length} onClick={() => send()}>
+            <button className="primary" disabled={!input.trim() && !images.length && !pastes.length && !skill} onClick={() => send()}>
               发送
             </button>
           </div>
@@ -2459,6 +2612,7 @@ export function ChatView(props: Props) {
       )}
       {viewImage && <ImageViewer src={viewImage.src} list={viewImage.list} onClose={closeImage} />}
     </div>
+    </SkillContext.Provider>
     </FileLinkContext.Provider>
   );
 }

@@ -40,7 +40,13 @@ export const kindOf = (tool: string): Kind => (tool.includes("/") ? "ext" : (KIN
 export const kindLabel = (k: Kind) => KINDS.find((x) => x.id === k)!.label;
 
 /** 时间范围：数字是「近 N 天」，YYYY-MM-DD 是某一天（昨天、月历里选的） */
-const yesterday = () => localDay(new Date(Date.now() - 86400_000));
+/** n 天前的本地日期：按日历减天数，不按固定 24 小时（夏令时切换那天一天不是 24 小时） */
+const daysAgo = (n: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  return localDay(d);
+};
+const yesterday = () => daysAgo(1);
 const RANGES: { value: string | (() => string); label: string }[] = [
   { value: "1", label: "今天" },
   { value: yesterday, label: "昨天" },
@@ -137,27 +143,37 @@ function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups:
   const newest = useRef("");
   const [freshAfter, setFreshAfter] = useState("");
 
+  /** 本次读取失败的原因：还没有结果时显示错误和重试，已有旧结果时保留并标明没更新 */
+  const [loadError, setLoadError] = useState("");
+  const [retry, setRetry] = useState(0);
+
   // 按范围取那几天的文件；refreshKey 变化（云端又调用了一次）就重新加载
   useEffect(() => {
     let stale = false;
-    api.auditDays().then(async (days) => {
-      // 取值是日期（YYYY-MM-DD）时只看那一天
-      const from = range === "all" ? "" : localDay(new Date(Date.now() - (Number(range) - 1) * 86400_000));
-      const pick = days.map(([d]) => d).filter((d) => (range.includes("-") ? d === range : d >= from));
-      const lists = await Promise.all(pick.map((d) => api.auditEntries(d)));
-      if (stale) return;
-      setDays(days);
-      const list = lists.flat() as Entry[];
-      // 比上次最新的还新的记录闪入一下；第一次加载不闪
-      const top = list.reduce((m, e) => (e.ts > m ? e.ts : m), "");
-      if (newest.current && top > newest.current) setFreshAfter(newest.current);
-      newest.current = top > newest.current ? top : newest.current;
-      setEntries(list);
-    });
+    api
+      .auditDays()
+      .then(async (days) => {
+        // 取值是日期（YYYY-MM-DD）时只看那一天
+        const from = range === "all" ? "" : daysAgo(Number(range) - 1);
+        const pick = days.map(([d]) => d).filter((d) => (range.includes("-") ? d === range : d >= from));
+        const lists = await Promise.all(pick.map((d) => api.auditEntries(d)));
+        if (stale) return;
+        setDays(days);
+        const list = lists.flat() as Entry[];
+        // 比上次最新的还新的记录闪入一下；第一次加载不闪
+        const top = list.reduce((m, e) => (e.ts > m ? e.ts : m), "");
+        if (newest.current && top > newest.current) setFreshAfter(newest.current);
+        newest.current = top > newest.current ? top : newest.current;
+        setEntries(list);
+        setLoadError("");
+      })
+      .catch((e) => !stale && setLoadError(errorText(e)));
     return () => {
       stale = true;
     };
-  }, [range, refreshKey]);
+  }, [range, refreshKey, retry]);
+  // 换了范围：旧范围的结果不能当成新范围的「未更新」结果
+  useEffect(() => setEntries(null), [range]);
 
   useEffect(() => setLimit(PAGE), [range, query, kinds, host, status]);
 
@@ -209,7 +225,7 @@ function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups:
         ))}
         <div className="grow" />
         <span className="muted small">
-          {entries === null ? "加载中…" : `${shown.length} 条${failed ? ` · ${failed} 条失败` : ""}`}
+          {entries === null ? (loadError ? "读取失败" : "加载中…") : `${shown.length} 条${failed ? ` · ${failed} 条失败` : ""}`}
         </span>
         {filtered && (
           <button
@@ -226,6 +242,14 @@ function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups:
         )}
       </div>
 
+      {loadError && (
+        <p className="form-error">
+          {entries === null ? "读取操作记录失败" : "刷新操作记录失败，下面是上次读到的内容"}：{loadError}{" "}
+          <button className="link" onClick={() => setRetry((n) => n + 1)}>
+            重试
+          </button>
+        </p>
+      )}
       <div className="audit-table">
         <div className="audit-row audit-th">
           <span>时间</span>
@@ -313,8 +337,17 @@ function BackupView({ refreshKey, query, onQuery }: { refreshKey?: unknown; quer
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
 
+  /** 只认最后发起的那次读取：先发的迟到不会盖掉后读到的新列表 */
+  const loadSeq = useRef(0);
+  const load = () => {
+    const my = ++loadSeq.current;
+    return api.backupsList().then(
+      (list) => my === loadSeq.current && setBackups(list),
+      (e) => my === loadSeq.current && setError(`读取备份列表失败：${errorText(e)}`),
+    );
+  };
   useEffect(() => {
-    api.backupsList().then(setBackups);
+    load();
   }, [refreshKey]);
 
   const restore = async (b: BackupEntry) => {
@@ -323,10 +356,11 @@ function BackupView({ refreshKey, query, onQuery }: { refreshKey?: unknown; quer
     try {
       const path = await api.backupRestore(b.id);
       await message(`已恢复 ${path}`, { title: "恢复成功", kind: "info" });
-      setBackups(await api.backupsList());
     } catch (e) {
-      setError(errorText(e));
+      return setError(errorText(e));
     }
+    setError("");
+    load();
   };
 
   const reasons = [...new Set((backups ?? []).map((b) => b.reason))];
@@ -387,13 +421,16 @@ export function fileChangeAlert(e: Entry) {
   alertTimer = window.setTimeout(() => {
     const list = alertBuf;
     alertBuf = [];
-    const host = list[0].host ? `（${list[0].host}）` : "";
+    // 来源主机都列出来（同一台只写一次）；多台时正文每项也带上主机，分得清哪台改了哪个
+    const hosts = [...new Set(list.map((x) => x.host).filter(Boolean))];
+    const host = hosts.length ? `（${hosts.join("、")}）` : "";
+    const many = hosts.length > 1;
     const body =
       list.length === 1
         ? `${list[0].verb} ${list[0].target}`
         : `${list.length} 处改动：${list
             .slice(0, 3)
-            .map((x) => `${x.verb} ${x.target.split(/[\\/]/).pop()}`)
+            .map((x) => `${many && x.host ? `${x.host}：` : ""}${x.verb} ${x.target.split(/[\\/]/).pop()}`)
             .join("、")}${list.length > 3 ? " 等" : ""}`;
     api.notify(`云端 Claude 改动了本机文件${host}`, `${body}\n可在「MCP 工具箱 → 操作记录 → 文件备份」恢复`).catch(() => {});
   }, 2000);
