@@ -757,10 +757,17 @@ pub async fn connect(
     };
 
     let (result, jump) = match &host.jump {
-        None => {
-            let addr = (host.host.as_str(), host.port);
-            (client::connect(config(), addr, handler).await, None)
-        }
+        None => match crate::proxy::parse(host.proxy.as_deref().unwrap_or(""))? {
+            None => {
+                let addr = (host.host.as_str(), host.port);
+                (client::connect(config(), addr, handler).await, None)
+            }
+            // 经代理：云主机看到的来源是代理出口，不是本机公网 IP
+            Some(proxy) => {
+                let stream = proxy.dial(&host.host, host.port).await?;
+                (client::connect_stream(config(), stream, handler).await, None)
+            }
+        },
         Some(jump_id) => {
             // 早先保存的配置里可能有环：先查清整条链，免得无限递归
             crate::hosts::check_jump_chain(&store.list()?, host)?;

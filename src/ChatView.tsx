@@ -5,8 +5,8 @@ import { FileLinkContext, FileLinks, PreviewTarget } from "./fileLinks";
 import { Loading } from "./Loading";
 import { ConnectScreen } from "./ConnectScreen";
 import { LinkAlert, LinkFailure } from "./LinkAlert";
-import { useHostTz } from "./hostTime";
-import { AutoWaitNotice, ChatMessage, ClaudeRole, ColdNotice, Elapsed, ReadyScreen } from "./ChatParts";
+import { hostShortTime, useHostTz } from "./hostTime";
+import { AutoWaitNotice, ChatMessage, ClaudeRole, ColdNotice, Elapsed, isToolOnly, LimitAskCard, LimitChoice, ReadyScreen, ToolGroup } from "./ChatParts";
 import { SessionPicker, SessionSidebar } from "./SessionSidebar";
 import {
   basename,
@@ -17,6 +17,8 @@ import {
   CHAT_WIDTH_MIN,
   draftKey,
   limitResetAt,
+  rejectedWindows,
+  switchTarget,
   loadTitles,
   loadUsage,
   rememberSessionPrefs,
@@ -39,7 +41,11 @@ import { PlanCard, QuestionCard } from "./InteractiveCards";
 import { api, BUILTIN_NAME, ChatSession, commandModeLabel, ConnState, errorText, Host, PermissionMode, SkillFile } from "./api";
 import { buildCatalog, cachedSkillNames, cacheSkillNames, SKILL_ICON, SkillChip, SkillContext, SkillLinks, SkillPicker } from "./Skills";
 import {
+  addAutoResume,
   addLocalUser,
+  AUTO_RESUME_NOTE,
+  AUTO_RESUME_PROMPT,
+  MODEL_SWITCH_PROMPT,
   ChatState,
   collapsePastes,
   contextRequest,
@@ -87,7 +93,7 @@ import { ChatStatus, nextMode } from "./ChatStatus";
 import { PermissionCard } from "./ToolCard";
 import { kbd, modKey } from "./platform";
 import { coldEstimate, observeQuota, startCold } from "./quota";
-import { autoContinueOn, promptSuggestionsOn } from "./prefs";
+import { isSendKey, limitAction, promptSuggestionsOn, sendKeyLabels, setLimitAction } from "./prefs";
 
 /**
  * 缓存有效期：超过就按完整上下文重新计费。订阅账号下 CLI 和 stream-json 模式写的都是 1 小时缓存
@@ -126,6 +132,16 @@ const NO_SKILL_FILES: SkillFile[] = [];
 /** 两份会话记录逐行内容相同（先比长度和 uuid，都对上再比全文） */
 function sameLines(a: Record<string, any>[], b: Record<string, any>[]) {
   return a.length === b.length && a.every((l, i) => l.uuid === b[i].uuid) && a.every((l, i) => JSON.stringify(l) === JSON.stringify(b[i]));
+}
+/** 把要显示的消息切成段：连续两条及以上只含工具调用的回复成一段（折叠显示），其余每条一段 */
+function groupToolRuns(items: Item[], from: number) {
+  const runs: { item: Item; idx: number }[][] = [];
+  for (let i = from; i < items.length; i++) {
+    const last = runs[runs.length - 1];
+    if (isToolOnly(items[i]) && last && isToolOnly(last[last.length - 1].item)) last.push({ item: items[i], idx: i });
+    else runs.push([{ item: items[i], idx: i }]);
+  }
+  return runs;
 }
 /** 一次查路径是否存在最多带几个（和后端 preview::exists 的上限一致） */
 const EXISTS_BATCH = 200;
@@ -890,6 +906,8 @@ export function ChatView(props: Props) {
 
   /** 额度用完、等重置后自动继续：reset 为额度重置时间，at 为实际发送时间（Unix 秒） */
   const [autoWait, setAutoWait] = useState<{ reset: number; at: number } | null>(null);
+  /** 额度用完、设置为「每次询问」：弹选项卡等用户选。windows 是被拒的额度窗口，决定能不能换模型继续 */
+  const [limitAsk, setLimitAsk] = useState<{ reset: number; windows: string[] } | null>(null);
   /** 最近一轮的 result：额度事件可能晚于它到，到了再判断一次；发下一条时清掉 */
   const lastResult = useRef<Record<string, any> | null>(null);
 
@@ -905,8 +923,9 @@ export function ChatView(props: Props) {
       setCompletion(null);
       return;
     }
-    // 等额度期间手动发消息：取消自动继续，按用户的来
+    // 等额度期间手动发消息：取消自动继续、收起选项卡，按用户的来
     setAutoWait(null);
+    setLimitAsk(null);
     // 缓存冷了：第一次按发送只拦下提醒（消息留在输入框），再按一次才真发
     if (coldTokens() !== null) {
       if (!coldArmed) return setColdArmed(true);
@@ -958,42 +977,71 @@ export function ChatView(props: Props) {
     }
   };
 
-  // 一轮结束就发下一条候补；等额度恢复期间先不发（发了也是立刻被拒）；正在为别的会话预热时也不发
+  // 一轮结束就发下一条候补；等额度恢复、等用户选怎么办期间先不发（发了也是立刻被拒）；正在为别的会话预热时也不发
   useEffect(() => {
-    if (state.running || queuePaused || queueEditing !== null || !queue.length || autoWait || early.current) return;
-    // 这一轮刚因额度用完被拒、重置时间还没到：先不出队（这个 effect 先于下面的额度等待执行，不能抢先清掉 lastResult）。
-    // 开了自动继续就交给下面的 effect 进入等待，到点再放行；没开就暂停候补，等用户手动恢复
-    if (lastResult.current && limitResetAt(lastResult.current, state.rateLimits)) {
-      if (!autoContinueOn()) {
-        setQueuePaused(true);
-        setState((s) => system(s, "额度已用完，候补消息先暂停，额度恢复后点「继续发送」"));
-      }
-      return;
-    }
+    if (state.running || queuePaused || queueEditing !== null || !queue.length || autoWait || limitAsk || early.current) return;
+    // 这一轮刚因额度用完被拒、重置时间还没到：先不出队，交给下面的 effect 按设置等待 / 停下 / 弹选项
+    // （这个 effect 先于下面的执行，不能抢先清掉 lastResult）
+    if (lastResult.current && limitResetAt(lastResult.current, state.rateLimits)) return;
     const [next, ...rest] = queue;
     setQueue(rest);
     dispatch(next.text, next.images);
-  }, [state.running, queuePaused, queueEditing, queue, autoWait]);
+  }, [state.running, queuePaused, queueEditing, queue, autoWait, limitAsk]);
 
   useEffect(() => {
     const e = lastResult.current;
-    if (state.running || !e || autoWait || !autoContinueOn()) return;
+    if (state.running || !e || autoWait || limitAsk) return;
     const reset = limitResetAt(e, state.rateLimits);
     if (!reset) return;
     lastResult.current = null;
-    // 重置后多等 1 分钟，再随机错开几秒：多个标签同时用完时不会一起发
-    setAutoWait({ reset, at: reset + 60 + Math.floor(Math.random() * 20) });
+    const action = limitAction();
+    if (action === "wait") return startAutoWait(reset);
+    if (action === "stop") return stopAtLimit(reset);
+    setLimitAsk({ reset, windows: rejectedWindows(state.rateLimits) });
   }, [state.running, state.rateLimits]);
-  /** 到点（或点「立即重试」）：有排队的消息就放行队列，否则发「继续」。直接发算用户事先同意冷启动 */
+
+  /** 重置后多等 1 分钟，再随机错开几秒：多个标签同时用完时不会一起发 */
+  const startAutoWait = (reset: number) => setAutoWait({ reset, at: reset + 60 + Math.floor(Math.random() * 20) });
+  const stopAtLimit = (reset: number) => {
+    if (queue.length) setQueuePaused(true);
+    setState((s) => system(s, `额度已用完，${hostShortTime(reset, tz)} 重置${queue.length ? "；候补消息先暂停，恢复后点「继续发送」" : "，到时发消息即可继续"}`));
+  };
+  /** 额度用完时的选项卡上选了一项；remember：以后都这样（改设置，换模型不记） */
+  const chooseAtLimit = (choice: LimitChoice, remember: boolean) => {
+    const ask = limitAsk;
+    setLimitAsk(null);
+    if (!ask) return;
+    if (remember && choice !== "switch") setLimitAction(choice);
+    if (choice === "wait") return startAutoWait(ask.reset);
+    if (choice === "stop") return stopAtLimit(ask.reset);
+    const to = switchTarget(ask.windows);
+    if (!to) return;
+    changeModel(to);
+    resumeNow(MODEL_SWITCH_PROMPT, `已换成 ${to}，从中断处继续`);
+  };
+  /**
+   * 到点（或点「立即重试」）：有排队的消息就放行队列，否则像 CLI 一样发续跑指令（不显示成用户消息），
+   * 让 Claude 从中断处接着做。直接发算用户事先同意冷启动
+   */
   const autoGo = () => {
     setAutoWait(null);
     if (state.running || early.current) return;
+    if (coldTokens() !== null) ackCold();
     if (queue.length) {
-      if (coldTokens() !== null) ackCold();
       setQueuePaused(false);
       return;
     }
-    sendText("继续");
+    resumeNow(AUTO_RESUME_PROMPT, AUTO_RESUME_NOTE);
+  };
+  /** 发续跑指令：发给 Claude，界面上只显示一行提示 */
+  const resumeNow = (prompt: string, note: string) => {
+    if (coldTokens() !== null) ackCold();
+    lastResult.current = null;
+    setColdArmed(false);
+    setSuggestion(null);
+    nearBottom.current = true;
+    setState((s) => addAutoResume(s, note));
+    post(prompt, []);
   };
   const autoGoRef = useRef(autoGo);
   autoGoRef.current = autoGo;
@@ -1068,6 +1116,7 @@ export function ChatView(props: Props) {
     setQueuePaused(false);
     setQueueEditing(null);
     setAutoWait(null);
+    setLimitAsk(null);
     lastResult.current = null;
     // 额度是账号级的、窗口大小跟模型走，换会话都不清空
     setState((s) => withSavedUsage(next, { rateLimits: s.rateLimits, contextWindow: s.usage.contextWindow }));
@@ -1084,6 +1133,7 @@ export function ChatView(props: Props) {
   const startEarly = (s: ChatSession, prefs: { mode: PermissionMode; model: string }) => {
     // 要离开当前会话了：它的自动继续取消、候补暂停，免得发给正在为新会话预热的进程
     setAutoWait(null);
+    setLimitAsk(null);
     setQueuePaused(true);
     stopChat();
     early.current = { sessionId: s.sessionId, cwd: s.cwd, mode: prefs.mode, model: prefs.model, events: [] };
@@ -1380,6 +1430,7 @@ export function ChatView(props: Props) {
   const sendText = async (text: string) => {
     setShowCommands(false);
     setAutoWait(null);
+    setLimitAsk(null);
     lastResult.current = null;
     // 直接点的命令（如提醒卡上的 /compact）算用户已知情
     if (coldTokens() !== null) ackCold();
@@ -1931,7 +1982,8 @@ export function ChatView(props: Props) {
       setInput(hint);
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // 发送键按设置：Enter 发送（Shift+Enter 换行，Ctrl+Enter 也发），或只有 Ctrl+Enter 发送（Enter 换行）
+    if (isSendKey(e)) {
       e.preventDefault();
       send(hint ?? input);
     }
@@ -1987,6 +2039,37 @@ export function ChatView(props: Props) {
     setPicker(null);
     openSession(s, false, false);
     inputRef.current?.focus();
+  };
+
+  const keys = sendKeyLabels();
+
+  /** 一条消息：系统提示行，或你的消息 / Claude 的回复 */
+  const renderItem = (item: Item, showRole: boolean) => {
+    const hit = matches.includes(item.key) ? (item.key === currentMatch ? " search-current" : " search-hit") : "";
+    if (item.kind === "system") {
+      return (
+        <div key={item.key} data-key={item.key} className={`chat-system ${item.tone}${hit}`}>
+          {item.text}
+        </div>
+      );
+    }
+    return (
+      <ChatMessage
+        key={item.key}
+        item={item}
+        showRole={showRole}
+        hit={hit}
+        tz={tz}
+        results={state.results}
+        subs={state.subs}
+        onMenu={(e) => msgMenu(e, item)}
+        onCopy={() => copyText(itemText(item))}
+        onImage={(src) =>
+          // 左右切换范围：整段对话里的图
+          setViewImage({ src, list: state.items.flatMap((it) => (it.kind === "system" ? [] : it.blocks.flatMap((b) => (b.type === "image" ? [b.src] : [])))) })
+        }
+      />
+    );
   };
 
   return (
@@ -2348,34 +2431,24 @@ export function ChatView(props: Props) {
               }}
             />
           )}
-          {state.items.slice(shownFrom).map((item, i) => {
-            const idx = shownFrom + i;
-            const hit = matches.includes(item.key) ? (item.key === currentMatch ? " search-current" : " search-hit") : "";
-            if (item.kind === "system") {
+          {groupToolRuns(state.items, shownFrom).map((run) => {
+            if (run.length > 1) {
+              const first = run[0].item;
               return (
-                <div key={item.key} data-key={item.key} className={`chat-system ${item.tone}${hit}`}>
-                  {item.text}
-                </div>
+                <ToolGroup
+                  key={first.key}
+                  items={run.map((r) => r.item as Extract<Item, { kind: "assistant" }>)}
+                  showRole={state.items[run[0].idx - 1]?.kind !== "assistant"}
+                  results={state.results}
+                  forceOpen={run.some((r) => r.item.key === currentMatch)}
+                >
+                  {run.map((r) => renderItem(r.item, false))}
+                </ToolGroup>
               );
             }
-            return (
-              <ChatMessage
-                key={item.key}
-                item={item}
-                // 连续的多条回复（文字、工具调用…）只在第一条上显示角色标
-                showRole={state.items[idx - 1]?.kind !== item.kind}
-                hit={hit}
-                tz={tz}
-                results={state.results}
-                subs={state.subs}
-                onMenu={(e) => msgMenu(e, item)}
-                onCopy={() => copyText(itemText(item))}
-                onImage={(src) =>
-                  // 左右切换范围：整段对话里的图
-                  setViewImage({ src, list: state.items.flatMap((it) => (it.kind === "system" ? [] : it.blocks.flatMap((b) => (b.type === "image" ? [b.src] : [])))) })
-                }
-              />
-            );
+            const { item, idx } = run[0];
+            // 连续的多条回复（文字、工具调用…）只在第一条上显示角色标
+            return renderItem(item, state.items[idx - 1]?.kind !== item.kind);
           })}
           {linkErr && (
             <LinkAlert
@@ -2488,6 +2561,16 @@ export function ChatView(props: Props) {
               ))}
             </div>
           )}
+          {limitAsk && !state.running && (
+            <LimitAskCard
+              reset={limitAsk.reset}
+              windows={limitAsk.windows}
+              switchTo={switchTarget(limitAsk.windows)}
+              queued={queue.length}
+              tz={tz}
+              onChoose={chooseAtLimit}
+            />
+          )}
           {autoWait && (
             <AutoWaitNotice
               reset={autoWait.reset}
@@ -2553,9 +2636,9 @@ export function ChatView(props: Props) {
             placeholder={
               state.running
                 ? "Claude 正在工作，继续发送的消息会进入候补，本轮结束后依次发出"
-                : (shownSuggestion() ?? "给 Claude 发消息（Enter 发送，Shift+Enter 换行，/ 命令，@ 文件）")
+                : (shownSuggestion() ?? `给 Claude 发消息（${keys.send} 发送，${keys.newline} 换行，/ 命令，@ 文件）`)
             }
-            title={shownSuggestion() ? "预测的下一步：Tab 填入后可修改，Enter 直接发送；打字时隐藏，删空后会再出现" : undefined}
+            title={shownSuggestion() ? `预测的下一步：Tab 填入后可修改，${keys.send} 直接发送；打字时隐藏，删空后会再出现` : undefined}
             onChange={(e) => {
               // 打字时预测只是隐藏（shownSuggestion 要求输入框为空）；删空后静默一会儿再出现
               if (!e.target.value && input) quietSuggestion();

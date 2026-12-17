@@ -10,6 +10,8 @@ export interface Host {
   user: string;
   auth: Auth;
   jump: string | null;
+  /** 经代理连接：socks5://… 或 http://…；有跳板机时这一项不用，第一跳按跳板机自己的代理设置 */
+  proxy?: string | null;
   /** 远端 tmux 托底：断线后会话不死，重连自动接回 */
   tmux: boolean;
   /** 主机上装了 Claude Code；false 时只当 SSH 主机用：不提供对话，也不转发 MCP */
@@ -62,6 +64,10 @@ export interface Privacy {
   maskPaths: boolean;
   /** 用户名、计算机名、域名、git 姓名/邮箱显示为 [@user] 这类记号 */
   maskIdentity: boolean;
+  /** 本机 IP、MAC、网关、DNS、网络域名、时区名显示为记号 */
+  maskMachine: boolean;
+  /** 云端执行的命令拿不到机器信息和密钥类环境变量 */
+  maskEnv: boolean;
   /** list_directory 不带文件大小 */
   hideSizes: boolean;
   /** 命令输出里的时间换算到云主机时区 */
@@ -99,6 +105,7 @@ export type SettingsPatch = Partial<Omit<Pick<Settings, SettingsField>, "privacy
 export interface PrivacyStats {
   paths?: number;
   ids?: number;
+  machine?: number;
   times?: number;
   confirmed?: "once" | "always";
   image?: boolean;
@@ -110,6 +117,7 @@ export function privacySummary(p?: PrivacyStats | null): string {
   return [
     p.paths && `路径 ${p.paths} 处`,
     p.ids && `身份 ${p.ids} 处`,
+    p.machine && `机器信息 ${p.machine} 处`,
     p.times && `时间 ${p.times} 处`,
     p.image && "图片去元数据",
     p.confirmed && (p.confirmed === "always" ? "已确认（总是允许）" : "已确认"),
@@ -125,6 +133,8 @@ export interface PrivacyPreview {
   zone: string | null;
   /** 识别到的身份 [真实值, 记号]；身份替换关了为空 */
   identities: [string, string][];
+  /** 识别到的机器信息 [真实值, 记号]；机器信息替换关了为空 */
+  machine: [string, string][];
 }
 
 export interface Settings {
@@ -310,6 +320,8 @@ export interface HostCheck {
   claude: string | null;
   loggedIn: boolean;
   tmux: boolean;
+  /** 云主机看到的来源地址：直连时是本机公网 IP，走代理时是代理出口 */
+  seenFrom: string | null;
 }
 
 export interface ChatSession {

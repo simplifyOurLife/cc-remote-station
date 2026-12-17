@@ -120,6 +120,8 @@ pub async fn serve(
     approvals: Arc<Approvals>,
     settings_path: PathBuf,
 ) -> Result<(u16, u16)> {
+    // 网卡、时区要起 PowerShell 取，约 1 秒，先在后台取好
+    gateway::warm_up_machine();
     let state = Arc::new(McpState { guard, tasks: Tasks::default(), toolbox, app, hosts, approvals, settings_path });
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", PREFERRED_PORT)).await {
         Ok(l) => l,

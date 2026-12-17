@@ -18,7 +18,7 @@ export function nextMode(m: PermissionMode): PermissionMode {
   return cycle[(cycle.indexOf(m) + 1) % cycle.length];
 }
 
-const WINDOWS: Record<string, string> = {
+export const WINDOWS: Record<string, string> = {
   five_hour: "5 小时窗口",
   seven_day: "7 天窗口",
   seven_day_opus: "7 天 Opus",

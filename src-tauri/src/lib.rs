@@ -3,6 +3,7 @@ mod forward;
 mod hosts;
 mod mcp;
 mod preview;
+mod proxy;
 mod settings;
 mod ssh;
 mod ssh_config;
@@ -1070,6 +1071,8 @@ struct HostCheck {
     /// 找到登录信息（OAuth 凭据、API Key 或 settings.json 里的 ANTHROPIC_* 环境变量）
     logged_in: bool,
     tmux: bool,
+    /// 云主机 sshd 看到的来源地址（$SSH_CLIENT 第一段）：直连时是本机公网 IP，走代理时是代理出口
+    seen_from: Option<String>,
 }
 
 /// 上手清单的「检查云主机环境」：claude 是否安装、是否登录过、有没有 tmux。没连接会自动连上
@@ -1081,7 +1084,8 @@ async fn host_check(state: State<'_, AppState>, host_id: String) -> CmdResult<Ho
          if [ -n \"$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN\" ] || [ -s ~/.claude/.credentials.json ] \
             || grep -q '\"oauthAccount\"' ~/.claude.json 2>/dev/null || grep -q 'ANTHROPIC_' ~/.claude/settings.json 2>/dev/null; \
          then echo login=1; else echo login=0; fi; \
-         command -v tmux >/dev/null 2>&1 && echo tmux=1 || echo tmux=0",
+         command -v tmux >/dev/null 2>&1 && echo tmux=1 || echo tmux=0; \
+         echo \"from=${{SSH_CLIENT%% *}}\"",
         chat::CLAUDE_PATH
     );
     let out = run_remote(&conn, &script).await?;
@@ -1091,6 +1095,7 @@ async fn host_check(state: State<'_, AppState>, host_id: String) -> CmdResult<Ho
         claude: (!claude.is_empty()).then(|| claude.to_string()),
         logged_in: get("login=") == "1",
         tmux: get("tmux=") == "1",
+        seen_from: Some(get("from=")).filter(|s| !s.is_empty()).map(str::to_string),
     })
 }
 

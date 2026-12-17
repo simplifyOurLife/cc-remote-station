@@ -47,6 +47,16 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
             Windows 用户名、计算机名、域名、git 姓名和邮箱（含授权目录下各仓库自己配的）显示为 [@user] [@pc] [@domain] [@git-user] [@git-email]，whoami、git log 这类输出里也不外露；云端传回的记号在本机换回真实值。admin 这类常见名字、不到 3 个字母的英文名、单字不换。
           </Item>
           <Item
+            on={pv.maskMachine}
+            onChange={(maskMachine) => set({ maskMachine })}
+            tag="MACHINE"
+            title="网络与机器信息"
+            example={["IPv4 192.168.1.23 · Asia/Shanghai", "IPv4 [@ip] · [@timezone]"]}
+            note="识别到哪些见下方「试一试」；换了网络 5 分钟内自动更新"
+          >
+            本机各网卡的 IP、MAC、网关、DNS 服务器、网络域名后缀和时区名（Asia/...、China Standard Time、中文名）显示为 [@ip] [@mac] [@gateway] [@dns] [@dns-domain] [@timezone]，读文件和命令输出（ipconfig、Get-NetIPAddress、java 属性等）里都不外露；云端传回的记号在本机换回真实值。只换本机自己的值，项目配置里写的服务器地址不动。
+          </Item>
+          <Item
             on={pv.shiftTime}
             onChange={(shiftTime) => set({ shiftTime })}
             tag="TIME"
@@ -64,7 +74,17 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
             example={["D:\\project 的目录 · 3 个文件", "Directory of [project] · 3 File(s)"]}
             note="只管 Windows cmd 自己的提示；日期里的「周二」由时间换算去掉"
           >
-            执行前切到 UTF-8 代码页，dir、报错等提示变成英文，不暗示本机是中文系统；systeminfo 里的系统名去掉「家庭版 中文版」这类中文，区域设置显示为 en-us；中文文件名照常显示。
+            执行前切到 UTF-8 代码页，dir、报错等提示变成英文，不暗示本机是中文系统；git、python 也按英文和 UTF-8 运行（LANG、LC_ALL、PYTHONUTF8）。systeminfo 里的系统名去掉「家庭版 中文版」这类中文，区域设置显示为 en-us；mvn -v、java 属性、python locale 里的 zh_CN、GBK、936 换成英文环境的值；中文文件名照常显示。
+          </Item>
+          <Item
+            on={pv.maskEnv}
+            onChange={(maskEnv) => set({ maskEnv })}
+            tag="ENV"
+            title="命令环境变量过滤"
+            example={["set → USERDNSDOMAIN=CORP.LOCAL · GITHUB_TOKEN=ghp_…", "set → （这两项不存在）"]}
+            note="项目脚本要用环境变量里的令牌时关掉，或把令牌放进项目自己的 .env"
+          >
+            云端执行的命令拿不到公司域名、登录服务器、处理器型号、OneDrive 路径，以及名字里带 TOKEN、SECRET、PASSWORD、API_KEY、CREDENTIAL 的环境变量，set、echo %X%、node -p process.env 都看不到。本机程序和工具箱里的 MCP 不受影响。
           </Item>
           <Item on={pv.stripImageMeta} onChange={(stripImageMeta) => set({ stripImageMeta })} tag="IMAGE" title="图片去元数据" note="关掉后原图原样发出，上限 5MB">
             看图前重新编码：去掉 EXIF（拍摄时间、设备型号、GPS 定位），按拍摄方向转正，长边缩到 1568 像素。
@@ -73,7 +93,7 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
             列目录时只给文件名，不给字节数。命令（如 dir）输出里的大小不受影响。
           </Item>
           <Item on={pv.protect} onChange={(protect) => set({ protect })} tag="PROTECT" title="受保护文件确认" note="规则见下方">
-            读 .env、私钥这类文件前在本机弹窗确认，按内容搜索时跳过它们；systeminfo、ipconfig /all 这类查时区、网卡的命令白名单不自动放行。本机程序自己读不受影响：让 Claude 跑项目照样能用里面的密码。
+            读 .env、私钥这类文件前在本机弹窗确认，按内容搜索时跳过它们；systeminfo、ipconfig、netstat、wmic 这类查时区、网卡、硬件的命令和 curl、Invoke-WebRequest 这类从本机联网的命令白名单不自动放行。本机程序自己读不受影响：让 Claude 跑项目照样能用里面的密码。
           </Item>
         </ul>
       </section>
@@ -193,7 +213,7 @@ function TryIt({ pv, roots }: { pv: Privacy; roots: string[] }) {
   useEffect(() => {
     const t = setTimeout(() => api.privacyPreview(text).then(setRes).catch(() => setRes(null)), 200);
     return () => clearTimeout(t);
-  }, [text, pv.maskPaths, pv.maskIdentity, pv.shiftTime, roots.join("|")]);
+  }, [text, pv.maskPaths, pv.maskIdentity, pv.maskMachine, pv.shiftTime, pv.englishOutput, roots.join("|")]);
   const summary = privacySummary(res?.stats);
   const zone = !pv.shiftTime ? "时间换算已关闭" : res?.zone ? `云主机时区 UTC${res.zone}` : "还不知道云主机时区：有主机建立端口映射后才能换算时间";
   return (
@@ -213,6 +233,7 @@ function TryIt({ pv, roots }: { pv: Privacy; roots: string[] }) {
       <p className="muted small pv-try-foot">
         {summary || "没有需要处理的内容"} · {zone}
         {res?.identities.length ? ` · 识别到的身份：${res.identities.map(([v, t]) => `${v} → ${t}`).join("，")}` : ""}
+        {res?.machine.length ? ` · 识别到的机器信息：${res.machine.map(([v, t]) => `${v} → ${t}`).join("，")}` : ""}
       </p>
     </section>
   );

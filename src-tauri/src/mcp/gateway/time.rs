@@ -40,6 +40,8 @@ static GIT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static CLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^([ \t]*)(\d{1,2}):(\d{2})(?::(\d{2})([.,]\d+)?)?([ \t\r]*)$").unwrap());
 static ZONE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(UTC(?:[+-]\d{2}:\d{2})?\)[^\r\n]*").unwrap());
+static NAMED_OFFSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b((?:UTC|GMT) ?)([+-]\d{1,2}(?::?\d{2})?)\b").unwrap());
+static BARE_OFFSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)(^|[\s(=,'"])([+-]\d{2}:\d{2})($|[\s),'"])"#).unwrap());
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 pub struct TimeShift {
@@ -69,7 +71,31 @@ impl TimeShift {
         let t = GIT.replace_all(&t, |c: &Captures| hit(self.git(c), c));
         let t = CLOCK.replace_all(&t, |c: &Captures| hit(self.clock(c), c));
         let zone = format!("(UTC{})", fmt_offset(self.remote, true));
-        ZONE_NAME.replace_all(&t, |c: &Captures| hit(Some(zone.clone()), c)).into_owned()
+        let t = ZONE_NAME.replace_all(&t, |c: &Captures| hit(Some(zone.clone()), c));
+        // 单独出现的偏移（GMT+08:00、UTC+8、Get-Date -Format K 的 +08:00）：只换等于本机偏移的，别的时区原样留着
+        let t = NAMED_OFFSET.replace_all(&t, |c: &Captures| hit(self.offset(&c[2]).map(|o| format!("{}{o}", &c[1])), c));
+        BARE_OFFSET
+            .replace_all(&t, |c: &Captures| hit(self.offset(&c[2]).map(|o| format!("{}{o}{}", &c[1], &c[3])), c))
+            .into_owned()
+    }
+
+    /// 偏移等于本机的，按原来的写法换成云主机的
+    fn offset(&self, z: &str) -> Option<String> {
+        let digits: String = z.chars().filter(char::is_ascii_digit).collect();
+        let (h, m) = match digits.len() {
+            1 | 2 => (digits.parse::<i32>().ok()?, 0),
+            4 => (digits[..2].parse::<i32>().ok()?, digits[2..].parse::<i32>().ok()?),
+            _ => return None,
+        };
+        let min = if z.starts_with('-') { -(h * 60 + m) } else { h * 60 + m };
+        if min != self.local {
+            return None;
+        }
+        if digits.len() <= 2 {
+            let (sign, a) = if self.remote < 0 { ('-', -self.remote) } else { ('+', self.remote) };
+            return Some(if a % 60 == 0 { format!("{sign}{}", a / 60) } else { format!("{sign}{}:{:02}", a / 60, a % 60) });
+        }
+        Some(fmt_offset(self.remote, z.contains(':')))
     }
 
     /// 整行只有时间：按 24 小时取模
@@ -179,5 +205,12 @@ mod tests {
         assert_eq!(s("时区:           (UTC+08:00) 北京，重庆\n下一行"), "时区:           (UTC+00:00)\n下一行");
         assert_eq!(n, 10);
         assert_eq!(fmt_offset(-300, true), "-05:00");
+        let mut n = 0;
+        let mut s = |text: &str| t.apply(text, &mut n);
+        assert_eq!(s("user.timezone = GMT+08:00"), "user.timezone = GMT+00:00");
+        assert_eq!(s("UTC+8 和 GMT+0800 和 UTC-05:00"), "UTC+0 和 GMT+0000 和 UTC-05:00");
+        assert_eq!(s("+08:00\r\n"), "+00:00\r\n");
+        assert_eq!(s("offset: '+08:00', 10+08:00"), "offset: '+00:00', 10+08:00");
+        assert_eq!(n, 5);
     }
 }

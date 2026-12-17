@@ -28,6 +28,9 @@ pub const CLAUDE_PATH_SETUP: &str = concat!(
     claude_path!(),
     "command -v claude >/dev/null 2>&1 || { echo '未找到 claude 命令，云主机可能没装 Claude Code。可在工作区启动台的「检查云主机环境」里查看安装方法' >&2; exit 127; }; "
 );
+/// sshd 给每个会话带上的客户端地址（本机公网 IP）：Claude 和它跑的命令不继承，echo $SSH_CONNECTION 看不到。
+/// 只挡环境变量，who、ss、登录日志照样查得到，要藏 IP 得让 SSH 走代理
+pub const SSH_CLIENT_VARS: [&str; 3] = ["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY"];
 
 const PERMISSION_MODES: [&str; 4] = ["default", "acceptEdits", "plan", "bypassPermissions"];
 
@@ -113,7 +116,8 @@ pub async fn start(app: AppHandle, id: String, host_id: String, conn: Arc<Conn>,
     };
     // 文件检查点：撤回时 rewind_files 要用（只记录 Write/Edit 工具的改动）
     let script = format!(
-        "{CLAUDE_PATH_SETUP}export CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1; {suggest_env}cd {} || exit 1; exec {args}",
+        "unset {}; {CLAUDE_PATH_SETUP}export CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1; {suggest_env}cd {} || exit 1; exec {args}",
+        SSH_CLIENT_VARS.join(" "),
         cd_target(&opts.cwd)
     );
     let mut channel = conn.open_channel().await?;

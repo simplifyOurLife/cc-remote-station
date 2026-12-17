@@ -24,7 +24,7 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
       ["F3 / Shift+F3", "下一个 / 上一个搜索结果"],
       ["Ctrl+Alt+↑ / ↓", "上一个 / 下一个提问"],
       ["Ctrl+Home / Ctrl+End", "跳到对话开头 / 末尾（输入框外）"],
-      ["Enter / Shift+Enter", "发送 / 换行"],
+      ["Enter / Shift+Enter", "发送 / 换行（设置里可改成 Ctrl+Enter 发送、Enter 换行）"],
       ["Shift+Tab", "轮换权限模式"],
       ["Esc", "中断 Claude"],
       ["点「新对话」/ Shift+点击", "已有对话时新开对话标签 / 在本窗格开始"],

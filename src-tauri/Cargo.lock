@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "cc-workstation"
-version = "0.9.8"
+version = "0.9.9"
 dependencies = [
  "anyhow",
  "axum",
@@ -715,6 +715,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "globset",
+ "iana-time-zone",
  "ignore",
  "image",
  "keyring",

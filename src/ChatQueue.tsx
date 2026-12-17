@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { collapsePastes } from "./chatModel";
+import { isSendKey } from "./prefs";
 
 export type Queued = { id: number; text: string; images: string[] };
 
@@ -92,7 +93,7 @@ export function ChatQueue(p: {
                 onChange={(e) => setEditing({ ...editing, text: e.target.value })}
                 onBlur={save}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  if (isSendKey(e)) {
                     e.preventDefault();
                     save();
                   } else if (e.key === "Escape") {

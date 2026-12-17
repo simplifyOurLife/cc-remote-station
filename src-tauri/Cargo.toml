@@ -1,6 +1,6 @@
 [package]
 name = "cc-workstation"
-version = "0.9.8"
+version = "0.9.9"
 description = "SSH workstation tuned for remote Claude Code"
 authors = ["qiyifeng"]
 license = "MIT"
@@ -45,6 +45,8 @@ globset = "0.4.21"
 regex = "1.13.1"
 tauri-plugin-dialog = "2"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+# chrono 已间接依赖；隐私网关要本机的 IANA 时区名（Asia/...）
+iana-time-zone = "0.1.65"
 base64 = "0.23.1"
 # 历史会话在云端 gzip 后传输，这里解压（russh 的 flate2 特性已经引入它，不增加体积）
 flate2 = "1"

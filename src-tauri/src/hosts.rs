@@ -16,6 +16,9 @@ pub struct Host {
     pub auth: Auth,
     /// 跳板机：引用另一台已保存主机的 id
     pub jump: Option<String>,
+    /// 经代理连接：socks5://… 或 http://…（可带 user:pass@）；有跳板机时由跳板机自己的代理设置决定第一跳怎么连
+    #[serde(default)]
+    pub proxy: Option<String>,
     /// 用远端 tmux 托底：断线后会话不死，重连自动接回
     #[serde(default)]
     pub tmux: bool,
@@ -53,9 +56,9 @@ impl Host {
         (&self.host, self.port, &self.user, &self.auth) == (&o.host, o.port, &o.user, &o.auth)
     }
 
-    /// 连接相关的配置相同（登录身份和跳板机）：只改了名字、分组、工具等，已建的连接照常可用
+    /// 连接相关的配置相同（登录身份、跳板机和代理）：只改了名字、分组、工具等，已建的连接照常可用
     pub fn same_conn(&self, o: &Host) -> bool {
-        self.same_login(o) && self.jump == o.jump
+        self.same_login(o) && self.jump == o.jump && self.proxy == o.proxy
     }
 
     /// 登录身份（与 same_login 比较的字段一致）
@@ -175,6 +178,10 @@ impl HostStore {
             anyhow::bail!("主机「{}」已被删除，不能再按原记录保存；需要的话请重新新建", host.name);
         }
         check_jump_chain(&hosts, &host)?;
+        // 代理地址写错了保存时就说，别等连接失败；空的存成 None
+        if crate::proxy::parse(host.proxy.as_deref().unwrap_or(""))?.is_none() {
+            host.proxy = None;
+        }
         before_commit(old.as_ref(), &host)?;
         let relogin = old.as_ref().is_some_and(|o| !o.same_login(&host));
         // 这次会动凭据（写新的、清空、换身份删旧的）：先作废在途认证的写回，不管后面成没成，

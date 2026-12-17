@@ -1,9 +1,9 @@
 /** 对话窗格里的展示组件：角色标、单条消息、就绪屏、冷启动/等额度提示卡 */
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { ChatSession, Host, PermissionMode } from "./api";
 import { ChatState, Item, lineCount, splitPastes } from "./chatModel";
 import { duration, idleText } from "./chatShared";
-import { MODES } from "./ChatStatus";
+import { MODES, WINDOWS } from "./ChatStatus";
 import { hostDateTime, hostShortTime, HostTz, tzLabel } from "./hostTime";
 import { Logo } from "./Logo";
 import { Markdown } from "./Markdown";
@@ -112,6 +112,55 @@ export function ChatMessage(p: {
           ✻ {hostShortTime(item.done.at / 1000, tz, true)} · 耗时 {duration(item.done.ms)}
         </div>
       )}
+    </div>
+  );
+}
+
+type AssistantItem = Extract<Item, { kind: "assistant" }>;
+
+/** 只含工具调用（和思考过程）的回复：连续几条会被收成一组折叠显示。待办清单用户要看，不收 */
+export function isToolOnly(item: Item): item is AssistantItem {
+  return (
+    item.kind === "assistant" &&
+    !item.done &&
+    item.blocks.some((b) => b.type === "tool_use") &&
+    item.blocks.every((b) => b.type === "thinking" || (b.type === "tool_use" && b.name !== "TodoWrite"))
+  );
+}
+
+/** mcp__服务器__工具 只留工具名，组标题里短一些 */
+const shortName = (name: string) => (name.startsWith("mcp__") ? name.slice(name.lastIndexOf("__") + 2) : name);
+
+/** 连续的工具调用折叠成一行（像 CLI）：「6 次工具调用 · edit_file ×5、search_files」，点开看每张卡片 */
+export function ToolGroup(p: {
+  items: AssistantItem[];
+  showRole: boolean;
+  results: ChatState["results"];
+  /** 搜索当前命中在组内时强制展开，好滚过去 */
+  forceOpen: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const calls = p.items.flatMap((it) => it.blocks.flatMap((b) => (b.type === "tool_use" ? [b] : [])));
+  const counts = new Map<string, number>();
+  for (const c of calls) counts.set(shortName(c.name), (counts.get(shortName(c.name)) ?? 0) + 1);
+  const names = [...counts].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join("、");
+  const pending = calls.filter((c) => !p.results[c.id]).length;
+  const failed = calls.filter((c) => p.results[c.id]?.isError).length;
+  const shown = open || p.forceOpen;
+  return (
+    <div className={`chat-msg assistant tool-group${p.showRole ? " first" : ""}`}>
+      {p.showRole && <ClaudeRole />}
+      <div className={`tool-card tool-group-card ${pending ? "pending" : failed ? "error" : "ok"}`}>
+        <div className="tool-head" onClick={() => setOpen(!shown)} title={shown ? "收起" : "展开每次调用"}>
+          <span className="tool-icon">{shown ? "▾" : "▸"}</span>
+          <b>{calls.length} 次工具调用</b>
+          <span className="tool-summary">{names}</span>
+          {failed > 0 && <span className="tool-group-err">{failed} 次失败</span>}
+          <span className="tool-status">{pending ? "RUN" : failed ? "ERR" : "OK"}</span>
+        </div>
+      </div>
+      {shown && <div className="tool-group-body">{p.children}</div>}
     </div>
   );
 }
@@ -228,13 +277,82 @@ export function ReadyScreen(p: {
   );
 }
 
+export type LimitChoice = "wait" | "stop" | "switch";
+
+/** 额度用完时当场选怎么办（同 CLI 的选项菜单）：↑↓ 选、Enter 确定、Esc 等于停下 */
+export function LimitAskCard(p: {
+  reset: number;
+  windows: string[];
+  /** 能换哪个模型马上继续；null 不显示这一项 */
+  switchTo: string | null;
+  queued: number;
+  tz: HostTz | null;
+  onChoose: (c: LimitChoice, remember: boolean) => void;
+}) {
+  const options: { key: LimitChoice; label: string; hint: string }[] = [
+    {
+      key: "wait",
+      label: "等重置后自动继续",
+      hint: p.queued ? `重置后先发排队的 ${p.queued} 条` : "重置后让 Claude 从中断处接着做；需要这个对话标签一直开着",
+    },
+    { key: "stop", label: "停下，我自己来", hint: p.queued ? "排队的消息先暂停" : "额度恢复后发消息即可继续" },
+    ...(p.switchTo
+      ? [{ key: "switch" as const, label: `换 ${p.switchTo} 立即继续`, hint: "用完的只是这个模型单独的周额度，换模型不用等" }]
+      : []),
+  ];
+  const [index, setIndex] = useState(0);
+  const [remember, setRemember] = useState(false);
+  const choose = (i: number) => p.onChoose(options[i].key, remember);
+  const which = p.windows.map((w) => WINDOWS[w] ?? w).join("、");
+  // 出现时拿一次焦点，直接按键就能选；输入框里正在打字时不抢
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement?.tagName !== "TEXTAREA") box.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div
+      className="cold-notice limit-ask"
+      tabIndex={0}
+      ref={box}
+      onKeyDown={(e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          setIndex((i) => (i + (e.key === "ArrowDown" ? 1 : options.length - 1)) % options.length);
+        } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          choose(index);
+        } else if (e.key === "Escape") choose(1);
+      }}
+    >
+      <div className="cold-text">
+        额度已用完{which && `（${which}）`}，<b title={tzLabel(p.tz)}>{hostShortTime(p.reset, p.tz)}</b> 重置。接下来：
+      </div>
+      <ul className="limit-options">
+        {options.map((o, i) => (
+          <li key={o.key} className={i === index ? "active" : ""} onMouseEnter={() => setIndex(i)} onClick={() => choose(i)}>
+            <span className="limit-caret">{i === index ? "▸" : " "}</span>
+            <b>{o.label}</b>
+            <span className="muted">{o.hint}</span>
+          </li>
+        ))}
+      </ul>
+      {options[index].key !== "switch" && (
+        <label className="checkbox limit-remember">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          以后都这样，不再询问（可在设置 → 对话里改回）
+        </label>
+      )}
+    </div>
+  );
+}
+
 /** 额度用完、等重置后自动继续的提示卡 */
 export function AutoWaitNotice(p: { reset: number; at: number; queued: number; tz: HostTz | null; onRetry: () => void; onCancel: () => void }) {
   return (
     <div className="cold-notice auto-wait">
       <div className="cold-text">
         额度已用完，将在 <b title={tzLabel(p.tz)}>{hostShortTime(p.reset, p.tz)}</b> 重置后自动继续
-        {p.queued ? `（先发排队的 ${p.queued} 条）` : "（发送「继续」）"}，约 {idleText(Math.max(60_000, p.at * 1000 - Date.now()))}后。
+        {p.queued ? `（先发排队的 ${p.queued} 条）` : "，从中断处接着做"}，约 {idleText(Math.max(60_000, p.at * 1000 - Date.now()))}后。
         期间手动发消息会取消自动继续；那时缓存已过期，这一轮会按完整上下文重新计费。
       </div>
       <div className="cold-actions">

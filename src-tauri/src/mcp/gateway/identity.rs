@@ -21,7 +21,8 @@ impl Identity {
         ID.get_or_init(|| Identity::new(detect(roots)))
     }
 
-    fn new(found: Vec<(&'static str, String)>) -> Self {
+    /// 机器信息（machine.rs）也用这一套
+    pub(super) fn new(found: Vec<(&'static str, String)>) -> Self {
         let mut pairs = Vec::<(&'static str, String, Regex)>::new();
         let mut kinds = std::collections::HashMap::<&'static str, usize>::new();
         for (t, v) in found {
@@ -37,7 +38,7 @@ impl Identity {
             let n = kinds.entry(t).or_insert(0);
             *n += 1;
             let token: &'static str = if *n == 1 { t } else { Box::leak(format!("{}-{n}]", &t[..t.len() - 1]).into_boxed_str()) };
-            let re = value_regex(&v);
+            let re = if t == "[@mac]" { mac_regex(&v) } else { value_regex(&v) };
             pairs.push((token, v, re));
         }
         pairs.sort_by_key(|(_, v, _)| std::cmp::Reverse(v.len()));
@@ -81,6 +82,12 @@ impl Identity {
 fn value_regex(v: &str) -> Regex {
     let edge = |c: Option<char>| if c.is_some_and(|c| c.is_ascii_alphanumeric()) { r"\b" } else { "" };
     Regex::new(&format!("(?i){}{}{}", edge(v.chars().next()), regex::escape(v), edge(v.chars().last()))).expect("转义过的正则")
+}
+
+/// MAC 地址不管写成 AA:BB:..、aa-bb-.. 还是连写都认
+fn mac_regex(v: &str) -> Regex {
+    let hex: Vec<String> = v.split([':', '-']).map(regex::escape).collect();
+    Regex::new(&format!(r"(?i)\b{}\b", hex.join("[-:]?"))).expect("转义过的正则")
 }
 
 fn detect(roots: &[PathBuf]) -> Vec<(&'static str, String)> {

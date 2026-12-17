@@ -52,10 +52,20 @@ impl Gateway<'_> {
             return None;
         }
         static MACHINE: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)\b(systeminfo|tzutil|w32tm|get-timezone|getmac|ipconfig\s+/all|get-netadapter|timezoneinformation)\b").unwrap()
+            Regex::new(
+                r"(?i)\b(systeminfo|tzutil|w32tm|get-timezone|timezoneinformation|getmac|ipconfig|route\s+print|arp\s+-a|netstat|nslookup|nbtstat|netsh|tracert|pathping|resolve-dnsname|get-net\w+|get-dnsclient\w*|get-computerinfo|get-ciminstance|get-wmiobject|wmic|whoami\s+/all|networkinterfaces|getnode)\b",
+            )
+            .unwrap()
+        });
+        // 直接下载 / 发请求的命令：对方服务器能看到本机公网 IP
+        static FETCH: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?i)\b(curl|wget|invoke-webrequest|invoke-restmethod|iwr|irm|start-bitstransfer|bitsadmin|certutil\s+-urlcache|test-netconnection)\b").unwrap()
         });
         if let Some(m) = MACHINE.find(command) {
             return Some(format!("命令（{}）会查看本机时区、网卡等机器信息", m.as_str()));
+        }
+        if let Some(m) = FETCH.find(command) {
+            return Some(format!("命令（{}）会从本机访问网络，对方服务器能看到本机的公网 IP", m.as_str()));
         }
         command
             .split(|c: char| c.is_whitespace() || "\"'=".contains(c))

@@ -183,7 +183,7 @@ pub fn list() -> Value {
         },
         {
             "name": "open",
-            "description": "用本机默认程序打开文件（须在允许的目录内）或 http(s) 网址。",
+            "description": "用本机默认程序打开文件（须在允许的目录内）或 http(s) 网址。网址和网页文件要用户在本机确认（最多等 60 秒）；程序、脚本、快捷方式不能用它打开。",
             "inputSchema": { "type": "object", "required": ["target"], "properties": { "target": { "type": "string" } } }
         }
     ])
@@ -322,10 +322,21 @@ pub async fn call(st: &McpState, gw: &mut Gateway<'_>, name: &str, args: &Value,
         }
         "open" => {
             let target = str_arg(args, "target")?;
+            let who = host.map_or("本机程序", |h| h.name.as_str());
+            let web_reason = "打开后对方服务器能看到本机的公网 IP，网页还能读到浏览器的时区和语言".to_string();
             if target.starts_with("http://") || target.starts_with("https://") {
+                st.approvals.confirm_open(&st.app, who, target, web_reason).await?;
                 st.app.opener().open_url(target, None::<&str>)?;
             } else {
                 let path = st.guard.check(target)?;
+                match open_kind(&path) {
+                    OpenKind::Runnable => bail!(
+                        "出于安全不用 open 打开可执行文件、脚本或快捷方式（{}）：打开就等于运行，会绕过命令执行管控。要运行请用 run_command。",
+                        path.extension().map(|e| e.to_string_lossy()).unwrap_or_default()
+                    ),
+                    OpenKind::Web => st.approvals.confirm_open(&st.app, who, target, web_reason).await?,
+                    OpenKind::Plain => {}
+                }
                 st.app.opener().open_path(path.to_string_lossy(), None::<&str>)?;
             }
             format!("已打开 {target}")
@@ -333,6 +344,35 @@ pub async fn call(st: &McpState, gw: &mut Gateway<'_>, name: &str, args: &Value,
         _ => bail!("未知工具：{name}"),
     };
     Ok(ToolOut::Text(text))
+}
+
+enum OpenKind {
+    /// 打开就是运行：程序、脚本、安装包、快捷方式、注册表文件这类
+    Runnable,
+    /// 用浏览器打开的网页，里面的脚本能连外网
+    Web,
+    Plain,
+}
+
+/// 按扩展名判断 open 会发生什么（Windows 按扩展名关联程序，扩展名不区分大小写）
+fn open_kind(path: &Path) -> OpenKind {
+    const RUNNABLE: &[&str] = &[
+        "exe", "com", "bat", "cmd", "ps1", "psm1", "psd1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "ws", "hta", "msi", "msp", "mst", "msc",
+        "lnk", "url", "scf", "scr", "pif", "cpl", "reg", "inf", "jar", "py", "pyw", "pyc", "sh", "appref-ms", "application", "gadget",
+        "settingcontent-ms", "library-ms", "search-ms", "appx", "msix", "appinstaller", "diagcab", "xll", "chm", "iso", "img", "vhd", "vhdx",
+    ];
+    const WEB: &[&str] = &["html", "htm", "xhtml", "mht", "mhtml", "svg", "shtml", "xht"];
+    if path.is_dir() {
+        return OpenKind::Plain;
+    }
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if RUNNABLE.contains(&ext.as_str()) {
+        OpenKind::Runnable
+    } else if WEB.contains(&ext.as_str()) {
+        OpenKind::Web
+    } else {
+        OpenKind::Plain
+    }
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
@@ -735,7 +775,7 @@ async fn run_command(st: &McpState, gw: &Gateway<'_>, args: &Value, host: Option
     // 等确认期间用户可能关了权限：确认回来后按当前设置再查一次，关掉了就不存规则、不启动。
     // 复查、写规则、启动进程在设置写锁和主机列表锁里一起做（顺序同 host_save：先设置后主机），
     // 撤权的保存（设置、主机修改或删除）只能整个排在前面或后面：排在前面的这里能看到，排在后面的进程已起、属于撤权前
-    let english = gw.english_output();
+    let (english, mask_env) = (gw.english_output(), gw.mask_env());
     let task = {
         let mut s = st.guard.settings.write().unwrap();
         st.hosts.with_locked(|hosts| {
@@ -743,7 +783,7 @@ async fn run_command(st: &McpState, gw: &Gateway<'_>, args: &Value, host: Option
             if let Some(rule) = &rule {
                 add_rule(st, &mut s, rule)?;
             }
-            st.tasks.spawn(command, &cwd, english, owner(host))
+            st.tasks.spawn(command, &cwd, english, mask_env, owner(host))
         })?
     };
     if args["background"].as_bool().unwrap_or(false) {

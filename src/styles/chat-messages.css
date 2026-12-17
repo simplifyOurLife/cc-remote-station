@@ -396,6 +396,24 @@
 .chat-msg.assistant:not(.first)::after {
   top: -14px;
 }
+/* 连续工具调用折叠成的一组：展开后里面的回复不再各自画光轨和缩进 */
+.tool-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tool-group-body > .chat-msg {
+  max-width: none;
+  padding-left: 0;
+}
+.tool-group-body > .chat-msg::after {
+  display: none;
+}
+.tool-group-err {
+  flex-shrink: 0;
+  color: var(--red);
+  font-size: 11px;
+}
 /* 正在输出时：光轨上一束光向下流 */
 .chat-msg.assistant.streaming::after {
   background:

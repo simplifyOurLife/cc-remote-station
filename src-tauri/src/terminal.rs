@@ -50,6 +50,9 @@ pub async fn open(
     let mut channel = conn.open_channel().await?;
     channel.request_pty(false, "xterm-256color", cols, rows, 0, 0, &[]).await?;
     let cd = dir.map(|d| format!("cd {} 2>/dev/null; ", crate::chat::cd_target(d))).unwrap_or_default();
+    // 终端里起的 shell（和在里面跑的 claude）不带客户端地址；用 env -u 而不是 unset，登录 shell 是 fish 等也能用
+    let hide: String = crate::chat::SSH_CLIENT_VARS.iter().map(|v| format!("-u {v} ")).collect();
+    let hide = format!("env {hide}");
     match session {
         Some(name) => {
             // 只对本会话关掉状态栏（标签栏已有同样信息），并放行 OSC 透传和剪贴板，
@@ -57,17 +60,16 @@ pub async fn open(
             // mouse on：滚轮由 tmux 翻看自己的历史（tmux 里本地滚动缓冲没有内容），按住 Shift 仍可本地选中
             // -q：老版本 tmux 没有 allow-passthrough 时静默忽略
             let cmd = format!(
-                "{cd}command -v tmux >/dev/null 2>&1 && exec tmux new-session -A -s {name} \
+                "{cd}command -v tmux >/dev/null 2>&1 && exec {hide}tmux new-session -A -s {name} \
                  \\; set-option -q status off \
                  \\; set-option -q mouse on \
                  \\; set-option -qw allow-passthrough on \
                  \\; set-option -qs set-clipboard on \
-                 || exec \"$SHELL\" -l"
+                 || exec {hide}\"$SHELL\" -l"
             );
             channel.exec(false, cmd).await?;
         }
-        None if dir.is_some() => channel.exec(false, format!("{cd}exec \"${{SHELL:-bash}}\" -l")).await?,
-        None => channel.request_shell(false).await?,
+        None => channel.exec(false, format!("{cd}exec {hide}\"${{SHELL:-bash}}\" -l")).await?,
     }
 
     let (tx, mut rx) = mpsc::unbounded_channel();

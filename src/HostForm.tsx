@@ -171,6 +171,17 @@ export function HostForm({
                   ]}
                 />
               </label>
+              {!host.jump && (
+                <label title="云主机上 who、ss、登录日志都能看到连接的来源地址。经代理连接时看到的是代理出口，不是本机公网 IP。用 Clash 这类按规则分流的代理时，要让这台主机的地址走代理（或用全局模式），否则仍是直连">
+                  代理
+                  <input
+                    value={host.proxy ?? ""}
+                    spellCheck={false}
+                    placeholder="留空直连；如 socks5://127.0.0.1:7890 或 http://127.0.0.1:7890"
+                    onChange={(e) => set({ proxy: e.target.value || null })}
+                  />
+                </label>
+              )}
             </div>
           </section>
 

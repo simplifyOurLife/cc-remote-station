@@ -5,8 +5,8 @@ import { api } from "./api";
 
 interface ConfirmRequest {
   id: string;
-  /** command 执行命令 / file 读受保护文件 / clipboard 读剪贴板 */
-  kind: "command" | "file" | "clipboard";
+  /** command 执行命令 / file 读受保护文件 / clipboard 读剪贴板 / open 打开网页 */
+  kind: "command" | "file" | "clipboard" | "open";
   hostName: string;
   command: string;
   cwd: string;
@@ -16,8 +16,8 @@ interface ConfirmRequest {
   timeoutSecs: number;
 }
 
-const TITLES = { command: "请求在本机执行命令", file: "请求读取受保护文件", clipboard: "请求读取剪贴板" };
-const ALWAYS_HINT = { file: "「总是允许」只对这台主机生效：以后它读这个文件不再询问，可在「MCP 工具箱 → 隐私」里撤销", clipboard: "「总是允许」只对这台主机生效：以后它读剪贴板不再询问，可在「MCP 工具箱 → 隐私」里撤销" };
+const TITLES = { command: "请求在本机执行命令", file: "请求读取受保护文件", clipboard: "请求读取剪贴板", open: "请求在本机打开网页" };
+const ALWAYS_HINT: Partial<Record<ConfirmRequest["kind"], string>> = { file: "「总是允许」只对这台主机生效：以后它读这个文件不再询问，可在「MCP 工具箱 → 隐私」里撤销", clipboard: "「总是允许」只对这台主机生效：以后它读剪贴板不再询问，可在「MCP 工具箱 → 隐私」里撤销" };
 
 /**
  * 云端 Claude 要在本机执行命令、读受保护文件或剪贴板时的确认弹窗：后端停在这里等回答，超时算拒绝。
@@ -75,7 +75,7 @@ export function CommandConfirmHost() {
             </>
           )}
           {cur.reason}；{left} 秒后自动拒绝{queue.length > 1 && `；后面还有 ${queue.length - 1} 条在等`}
-          {cur.kind !== "command" && (
+          {ALWAYS_HINT[cur.kind] && (
             <>
               <br />
               {ALWAYS_HINT[cur.kind]}

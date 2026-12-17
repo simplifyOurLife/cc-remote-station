@@ -286,6 +286,9 @@ function addUser(s: ChatState, content: any, at?: number, compactSummary?: boole
       return addUser(s, `/${cmd[1]}${args ? ` ${args}` : ""}`, at);
     }
     if (CMD_NOTE.test(t)) return s;
+    // 额度恢复后自动发的续跑指令：不是用户说的话，显示成一行提示（历史记录里也一样）
+    if (t === AUTO_RESUME_PROMPT) return system(s, AUTO_RESUME_NOTE);
+    if (t === MODEL_SWITCH_PROMPT) return system(s, "额度用完，已换模型从中断处继续");
   }
   const results = { ...s.results };
   if (Array.isArray(content)) {
@@ -329,6 +332,19 @@ function addSub(s: ChatState, parent: string, content: any): ChatState {
   }
   if (!steps.length) return { ...s, results };
   return { ...s, results, subs: { ...s.subs, [parent]: [...(s.subs[parent] ?? []), ...steps] } };
+}
+
+/** 额度恢复后自动续跑发的指令：照搬 CLI 交互模式「Wait here, then continue automatically」到点后发的原文（2.1.339），让 Claude 从中断处接着做、不重做已完成的 */
+export const AUTO_RESUME_PROMPT =
+  "Your claude.ai usage limit has reset. Continue the task you were working on when the limit was reached; do not repeat work that is already complete.";
+export const AUTO_RESUME_NOTE = "额度已恢复，自动从中断处继续";
+/** 某个模型单独的周额度用完、换了别的模型立即续跑时发的指令（措辞仿照上面那句） */
+export const MODEL_SWITCH_PROMPT =
+  "The usage limit for the previous model was reached, so the session has switched to another model. Continue the task you were working on when the limit was reached; do not repeat work that is already complete.";
+
+/** 自动续跑：指令发给 Claude，界面上只显示一行提示，并进入进行中状态 */
+export function addAutoResume(s: ChatState, note = AUTO_RESUME_NOTE): ChatState {
+  return { ...system(s, note), running: true };
 }
 
 /** 本地发出的用户消息立即上屏（CLI 不回显用户输入），并进入进行中状态 */

@@ -202,8 +202,9 @@ pub struct Tasks {
 
 impl Tasks {
     /// 启动命令并登记，输出在后台持续收集。owner：发起的主机 id（本机程序为 None）
-    pub fn spawn(&self, command: &str, cwd: &Path, english: bool, owner: Option<String>) -> Result<Arc<Task>> {
+    pub fn spawn(&self, command: &str, cwd: &Path, english: bool, mask_env: bool, owner: Option<String>) -> Result<Arc<Task>> {
         let mut cmd = shell_command(command, english);
+        child_env(&mut cmd, english, mask_env);
         cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = cmd.spawn().context("启动命令失败")?;
         let pid = child.id();
@@ -284,6 +285,41 @@ async fn pump<R: AsyncRead + Unpin>(mut reader: R, task: &Task) {
 
 #[cfg(windows)]
 pub(super) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// 不交给命令的环境变量：公司域、登录服务器、处理器型号、OneDrive 路径（set、echo %X% 一下就露出来）
+const MACHINE_VARS: &[&str] = &[
+    "USERDNSDOMAIN",
+    "LOGONSERVER",
+    "USERDOMAIN_ROAMINGPROFILE",
+    "PROCESSOR_IDENTIFIER",
+    "PROCESSOR_LEVEL",
+    "PROCESSOR_REVISION",
+    "OneDrive",
+    "OneDriveConsumer",
+    "OneDriveCommercial",
+    "CLIENTNAME",
+];
+
+/// 名字像密钥、令牌、密码的环境变量（GITHUB_TOKEN、OPENAI_API_KEY、DB_PASSWORD…）
+fn secret_var(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "CREDENTIAL"].iter().any(|k| n.contains(k))
+}
+
+/// 命令的环境：mask_env 去掉机器信息和密钥类变量；english 再让 git、python 这类也用英文和 UTF-8
+fn child_env(cmd: &mut tokio::process::Command, english: bool, mask_env: bool) {
+    if mask_env {
+        for (k, _) in std::env::vars_os() {
+            let name = k.to_string_lossy();
+            if MACHINE_VARS.iter().any(|m| m.eq_ignore_ascii_case(&name)) || secret_var(&name) {
+                cmd.env_remove(&k);
+            }
+        }
+    }
+    if english {
+        cmd.env("LANG", "en_US.UTF-8").env("LC_ALL", "en_US.UTF-8").env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
+    }
+}
 
 #[cfg(windows)]
 fn shell_command(command: &str, english: bool) -> tokio::process::Command {

@@ -41,6 +41,25 @@ export function limitResetAt(e: Record<string, any>, limits: ChatState["rateLimi
   return at.length ? Math.max(...at) : null;
 }
 
+/** 现在被拒（且还没到重置时间）的额度窗口名 */
+export function rejectedWindows(limits: ChatState["rateLimits"]): string[] {
+  const now = Date.now() / 1000;
+  return Object.values(limits).flatMap((r) => (r.status === "rejected" && (!r.resetsAt || r.resetsAt > now) ? [r.window] : []));
+}
+
+/** 只给某个模型单独算的周额度窗口 → 模型 */
+const MODEL_WINDOWS: Record<string, string> = { seven_day_opus: "opus", seven_day_sonnet: "sonnet", seven_day_overage_included: "fable" };
+
+/**
+ * 换哪个模型能马上继续：被拒的全是某个模型单独的周额度时（5 小时、7 天总额度还有），换成没被拒的 Sonnet / Opus；
+ * 总额度用完了换模型也没用，返回 null
+ */
+export function switchTarget(windows: string[]): string | null {
+  if (!windows.length || !windows.every((w) => w in MODEL_WINDOWS)) return null;
+  const hit = new Set(windows.map((w) => MODEL_WINDOWS[w]));
+  return !hit.has("sonnet") ? "sonnet" : !hit.has("opus") ? "opus" : null;
+}
+
 /** 耗时：23s / 1m23s / 1h02m */
 export function duration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

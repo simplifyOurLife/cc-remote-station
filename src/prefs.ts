@@ -1,4 +1,5 @@
 import type { ITheme } from "@xterm/xterm";
+import { kbd, modKey } from "./platform";
 
 export interface TerminalPrefs {
   fontFamily: string;
@@ -64,21 +65,53 @@ export function setPromptSuggestions(on: boolean) {
   }
 }
 
-/** 对话的「额度恢复后自动继续」开关（存本机，默认关）：额度用完时等到重置时间自动发「继续」 */
+/**
+ * 对话额度用完时怎么办（存本机）：ask 当场弹选项卡问（默认，同 CLI）/ wait 等重置后自动续跑（AUTO_RESUME_PROMPT）/ stop 停下。
+ * 早先的开关存的是 "1"（自动继续），照旧算 wait
+ */
+export type LimitAction = "ask" | "wait" | "stop";
 const AUTO_CONTINUE_KEY = "ccws.autoContinue";
-export function autoContinueOn(): boolean {
+export function limitAction(): LimitAction {
   try {
-    return localStorage.getItem(AUTO_CONTINUE_KEY) === "1";
+    const v = localStorage.getItem(AUTO_CONTINUE_KEY);
+    return v === "1" || v === "wait" ? "wait" : v === "stop" ? "stop" : "ask";
   } catch {
-    return false;
+    return "ask";
   }
 }
-export function setAutoContinue(on: boolean) {
+export function setLimitAction(v: LimitAction) {
   try {
-    localStorage.setItem(AUTO_CONTINUE_KEY, on ? "1" : "0");
+    localStorage.setItem(AUTO_CONTINUE_KEY, v);
   } catch {
     // 存不下就按默认
   }
+}
+
+/** 对话输入框的发送键（存本机）：enter 按 Enter 发送、Shift+Enter 换行（默认）/ ctrl 按 Ctrl+Enter 发送、Enter 换行 */
+export type SendKey = "enter" | "ctrl";
+const SEND_KEY = "ccws.sendKey";
+export function sendKey(): SendKey {
+  try {
+    return localStorage.getItem(SEND_KEY) === "ctrl" ? "ctrl" : "enter";
+  } catch {
+    return "enter";
+  }
+}
+export function setSendKey(v: SendKey) {
+  try {
+    localStorage.setItem(SEND_KEY, v);
+  } catch {
+    // 存不下就按默认
+  }
+}
+/** 这次按键是不是「发送」：Enter 模式下 Shift+Enter 换行、其余 Enter 都发；Ctrl 模式下只有 Ctrl(⌘)+Enter 发。输入法选词时不算 */
+export function isSendKey(e: React.KeyboardEvent) {
+  if (e.key !== "Enter" || e.altKey || e.nativeEvent.isComposing || e.keyCode === 229) return false;
+  return sendKey() === "ctrl" ? modKey(e) : !e.shiftKey;
+}
+/** 输入框里「发送」和「换行」各按什么，提示文字用（Mac 上 Ctrl 写成 ⌘） */
+export function sendKeyLabels(v: SendKey = sendKey()) {
+  return v === "ctrl" ? { send: kbd("Ctrl+Enter"), newline: "Enter" } : { send: "Enter", newline: "Shift+Enter" };
 }
 
 /** 云端经 MCP 改动本机文件时的系统通知（存本机）：off 关闭 / delete 删除和移动（默认）/ all 所有改动 */

@@ -66,6 +66,10 @@ pub struct Privacy {
     pub mask_paths: bool,
     /// 用户名、计算机名、域名、git 姓名/邮箱在云端显示为 [@user] 这类记号
     pub mask_identity: bool,
+    /// 本机 IP、MAC、网关、DNS、网络域名、时区名在云端显示为 [@ip] 这类记号
+    pub mask_machine: bool,
+    /// 云端执行的命令拿不到公司域、处理器型号、OneDrive 和名字像密钥、令牌、密码的环境变量
+    pub mask_env: bool,
     /// list_directory 不带文件大小
     pub hide_sizes: bool,
     /// 命令输出里的时间换算到云主机时区
@@ -101,6 +105,8 @@ impl Default for Privacy {
         Self {
             mask_paths: true,
             mask_identity: true,
+            mask_machine: true,
+            mask_env: true,
             hide_sizes: false,
             shift_time: true,
             english_output: true,

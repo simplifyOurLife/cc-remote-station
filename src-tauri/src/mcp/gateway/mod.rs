@@ -1,16 +1,19 @@
 //! 隐私网关：云端 Claude 和本机之间的唯一关口。工具本身（tools.rs）只管干活，隐私相关的都在这里：
 //! - 进来：参数里的 [目录名]、[@user] 这类记号换回真实值（inbound）
 //! - 访问前：受保护文件、剪贴板在本机弹窗确认（check_file / check_clipboard，见 protect.rs）
-//! - 出去：路径脱敏、身份替换、命令输出的时间换到云主机时区（outbound），图片去元数据（image.rs）
+//! - 出去：路径脱敏、身份替换、IP/MAC/时区名这类机器信息替换（machine.rs）、命令输出的时间换到云主机时区（outbound），
+//!   图片去元数据（image.rs）
 //! 每次调用做了什么记在 stats 里，写进操作记录。
 
 mod identity;
 mod image;
+mod machine;
 mod paths;
 mod protect;
 mod time;
 
 pub use image::load as load_image;
+pub use machine::warm_up as warm_up_machine;
 pub use protect::rule_for as protected_rule;
 pub use time::set_host_offset;
 
@@ -18,7 +21,7 @@ use regex::{Captures, Regex};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use super::McpState;
 use crate::hosts::Host;
@@ -34,6 +37,9 @@ pub struct Stats {
     /// 替换的用户名、计算机名、git 姓名邮箱处数
     #[serde(skip_serializing_if = "is_zero")]
     pub ids: usize,
+    /// 替换的 IP、MAC、网关、DNS、时区名这类机器信息处数
+    #[serde(skip_serializing_if = "is_zero")]
+    pub machine: usize,
     /// 换算的时间处数
     #[serde(skip_serializing_if = "is_zero")]
     pub times: usize,
@@ -51,7 +57,7 @@ fn is_zero(n: &usize) -> bool {
 
 impl Stats {
     pub fn is_empty(&self) -> bool {
-        self.paths == 0 && self.ids == 0 && self.times == 0 && self.confirmed.is_none() && !self.image
+        self.paths == 0 && self.ids == 0 && self.machine == 0 && self.times == 0 && self.confirmed.is_none() && !self.image
     }
 }
 
@@ -69,6 +75,7 @@ fn strings_mut(v: &mut Value, f: &mut impl FnMut(&mut String)) {
 struct Filters {
     paths: Option<paths::PathMask>,
     identity: Option<&'static identity::Identity>,
+    machine: Option<Arc<identity::Identity>>,
     time: Option<time::TimeShift>,
     /// 命令英文输出开着时，系统名、区域设置也不露出中文
     english: bool,
@@ -79,6 +86,7 @@ impl Filters {
         Self {
             paths: cfg.mask_paths.then(|| paths::PathMask::new(roots)),
             identity: cfg.mask_identity.then(|| identity::Identity::get(roots)),
+            machine: cfg.mask_machine.then(machine::get),
             time: host_id.filter(|_| cfg.shift_time).and_then(time::TimeShift::for_host),
             english: cfg.english_output,
         }
@@ -90,6 +98,9 @@ impl Filters {
         }
         if let Some(id) = self.identity {
             id.reveal(args);
+        }
+        if let Some(m) = &self.machine {
+            m.reveal(args);
         }
     }
 
@@ -124,6 +135,9 @@ impl Filters {
         if let Some(id) = self.identity {
             text = id.hide(&text, &mut stats.ids);
         }
+        if let Some(m) = &self.machine {
+            text = m.hide(&text, &mut stats.machine);
+        }
         if matches!(tool, "run_command" | "command_output") {
             if let Some(t) = &self.time {
                 text = t.apply(&text, &mut stats.times);
@@ -142,13 +156,39 @@ static OS_NAME: LazyLock<Regex> =
 /// systeminfo 的区域设置（zh-cn;Chinese (China)）换成和云端一致的英文，和时区换到云主机一个道理
 static LOCALE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?mi)^([ \t]*(?:System|Input) Locale:[ \t]*)\S[^\r\n]*").unwrap());
 
+/// 运行时自报的语言、地区、编码：mvn -v、java -XshowSettings:properties、python 的 locale、chcp
+static RUNTIME_LOCALE: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+    [
+        (r"(?i)(Default locale: )[a-z]{2}_[A-Z]{2}(?:_#\w+)?", "${1}en_US"),
+        (r"(?i)(platform encoding: )(?:GBK|GB2312|GB18030|Big5|(?:cp|ms-?)9\d\d)\b", "${1}UTF-8"),
+        (r"(?m)^([ \t]*user\.language[ \t]*=[ \t]*)zh\b", "${1}en"),
+        (r"(?m)^([ \t]*user\.country[ \t]*=[ \t]*)(?:CN|TW|HK|MO)\b", "${1}US"),
+        (r"(?m)^([ \t]*user\.script[ \t]*=[ \t]*)Han[st]\b", "${1}"),
+        (r"(?im)^([ \t]*[\w.]*encoding[ \t]*=[ \t]*)(?:GBK|GB2312|GB18030|Big5|(?:cp|ms-?)9\d\d)\b", "${1}UTF-8"),
+        (r"Chinese \((?:Simplified|Traditional)\)_(?:China|Taiwan|Hong Kong SAR|Macao SAR|Singapore)", "English_United States"),
+        // 上一条换完的 python locale 元组，代码页跟着换成美国英语的
+        (r"(English_United States', ')9\d\d'", "${1}1252'"),
+        (r"\bzh_(?:CN|TW|HK)\.(?:GBK|GB2312|GB18030|Big5|UTF-8|utf8)\b", "en_US.UTF-8"),
+        (r"(?i)(Active code page: )9\d\d\b", "${1}65001"),
+    ]
+    .into_iter()
+    .map(|(re, to)| (Regex::new(re).unwrap(), to))
+    .collect()
+});
+
 /// 不露出系统语言
 fn hide_locale(text: &str) -> String {
     let text = OS_NAME.replace_all(text, |c: &Captures| {
         let words: Vec<&str> = c[2].split_whitespace().filter(|w| w.is_ascii()).collect();
         format!("{}{}", &c[1], words.join(" "))
     });
-    LOCALE.replace_all(&text, "${1}en-us;English (United States)").into_owned()
+    let mut text = LOCALE.replace_all(&text, "${1}en-us;English (United States)").into_owned();
+    for (re, to) in RUNTIME_LOCALE.iter() {
+        if re.is_match(&text) {
+            text = re.replace_all(&text, *to).into_owned();
+        }
+    }
+    text
 }
 
 #[cfg(test)]
@@ -159,6 +199,7 @@ mod tests {
         let f = super::Filters {
             paths: Some(super::paths::PathMask::with_home(&[std::path::PathBuf::from(r"D:\work\proj")], None)),
             identity: None,
+            machine: None,
             time: None,
             english: false,
         };
@@ -174,6 +215,21 @@ mod tests {
             super::hide_locale(s),
             "Host Name:  PC\r\nOS Name:                   Microsoft Windows 11\r\nOsName : Microsoft Windows 10 Pro\nCaption: \nSystem Locale:  en-us;English (United States)\r\nInput Locale:   en-us;English (United States)\r\n"
         );
+    }
+
+    #[test]
+    fn runtime_locale() {
+        let mvn = "Default locale: zh_CN, platform encoding: GBK\n";
+        assert_eq!(super::hide_locale(mvn), "Default locale: en_US, platform encoding: UTF-8\n");
+        let java = "    file.encoding = GBK\n    sun.jnu.encoding = GBK\n    user.country = CN\n    user.language = zh\n    stdout.encoding = ms936\n    user.dir = D:\\x\n";
+        assert_eq!(
+            super::hide_locale(java),
+            "    file.encoding = UTF-8\n    sun.jnu.encoding = UTF-8\n    user.country = US\n    user.language = en\n    stdout.encoding = UTF-8\n    user.dir = D:\\x\n"
+        );
+        assert_eq!(super::hide_locale("('Chinese (Simplified)_China', '936')"), "('English_United States', '1252')");
+        assert_eq!(super::hide_locale("Active code page: 936"), "Active code page: 65001");
+        // 代码里的 i18n 键不动
+        assert_eq!(super::hide_locale("messages: { 'zh-CN': '你好' }"), "messages: { 'zh-CN': '你好' }");
     }
 }
 
@@ -225,6 +281,11 @@ impl<'a> Gateway<'a> {
         self.cfg.english_output
     }
 
+    /// 命令不带机器信息、密钥类环境变量（见 tasks::child_env）
+    pub fn mask_env(&self) -> bool {
+        self.cfg.mask_env
+    }
+
     /// list_directory 要不要带文件大小
     pub fn show_sizes(&self) -> bool {
         !self.cfg.hide_sizes
@@ -274,6 +335,8 @@ pub struct Preview {
     zone: Option<String>,
     /// 识别到的身份 (真实值, 记号)；身份替换关了为空
     identities: Vec<(String, &'static str)>,
+    /// 识别到的机器信息 (真实值, 记号)；机器信息替换关了为空
+    machine: Vec<(String, &'static str)>,
 }
 
 /// 把一段文字当作命令输出过一遍网关，看发给云端时的样子
@@ -284,5 +347,6 @@ pub fn preview(settings: &Settings, text: &str) -> Preview {
     let mut stats = Stats::default();
     let text = filters.outbound("run_command", text, &mut stats);
     let identities = filters.identity.map(|id| id.list()).unwrap_or_default();
-    Preview { text, stats, zone: host.and_then(|h| time::zone_of(&h)), identities }
+    let machine = filters.machine.as_ref().map(|m| m.list()).unwrap_or_default();
+    Preview { text, stats, zone: host.and_then(|h| time::zone_of(&h)), identities, machine }
 }

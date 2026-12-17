@@ -181,6 +181,17 @@ function EnvCheck({ hosts, onTerminal }: { hosts: Host[]; onTerminal: (h: Host) 
                 : "– 没装 tmux：只影响「保持会话」，可以不装"}
             {!result.tmux && host.tmux && fix(TMUX_CMD)}
           </li>
+          {result.seenFrom && (
+            <li className="muted" title="云主机上的程序（包括 Claude 跑的 who、ss 等命令）都能看到这个地址">
+              {host.jump
+                ? "– 经跳板机连接，云主机看到的来源地址（跳板机）："
+                : host.proxy
+                  ? "– 经代理连接，云主机看到的来源地址（代理出口）："
+                  : "– 直连，云主机看到的来源地址（本机公网 IP）："}
+              <code>{result.seenFrom}</code>
+              {!host.jump && !host.proxy && "。要藏住它，可在主机设置里填代理"}
+            </li>
+          )}
         </ul>
       )}
     </div>

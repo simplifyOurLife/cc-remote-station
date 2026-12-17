@@ -764,6 +764,45 @@ button.host-mcp:hover:not(:disabled) {
 .cold-notice.auto-wait b {
   color: var(--cyan);
 }
+/* 额度用完时当场选怎么办：竖排选项，↑↓ 高亮、Enter 确定（同 CLI 的选项菜单） */
+.cold-notice.limit-ask {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  outline: none;
+  animation: err-flicker-in 0.38s steps(1);
+}
+.cold-notice.limit-ask:focus-visible {
+  box-shadow: inset 0 0 0 1px rgb(255 193 77 / 0.5);
+}
+.limit-options {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+}
+.limit-options li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+.limit-options li.active {
+  background: rgb(255 193 77 / 0.12);
+}
+.limit-options li.active b {
+  color: var(--amber);
+}
+.limit-caret {
+  width: 1ch;
+  color: var(--amber);
+}
+.limit-remember {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--dim);
+}
 .cold-armed {
   margin-top: 4px;
   font-weight: 600;

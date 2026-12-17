@@ -26,7 +26,7 @@ pub enum Decision {
 #[serde(rename_all = "camelCase")]
 struct ConfirmRequest {
     id: String,
-    /// command 执行命令 / file 读受保护文件 / clipboard 读剪贴板
+    /// command 执行命令 / file 读受保护文件 / clipboard 读剪贴板 / open 打开网页
     kind: &'static str,
     /// 发起的主机名
     host_name: String,
@@ -170,6 +170,27 @@ impl Approvals {
             ),
         }
     }
+
+    /// 用本机浏览器打开网址或网页文件前问用户（不提供「总是允许」）：打开后对方服务器能看到本机公网 IP、浏览器的时区和语言
+    pub async fn confirm_open(&self, app: &AppHandle, host_name: &str, target: &str, reason: String) -> Result<()> {
+        let req = ConfirmRequest {
+            id: uuid::Uuid::new_v4().to_string(),
+            kind: "open",
+            host_name: host_name.into(),
+            command: target.into(),
+            cwd: String::new(),
+            reason,
+            rule: None,
+            timeout_secs: CONFIRM_TIMEOUT.as_secs(),
+        };
+        match self.ask(app, req).await {
+            Decision::Deny => bail!(
+                "用户拒绝打开（或 {} 秒内无人确认）。不要换别的工具或命令绕开；需要的话把网址告诉用户，由用户自己决定是否打开。",
+                CONFIRM_TIMEOUT.as_secs()
+            ),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// 通知标题里的动作
@@ -177,6 +198,7 @@ fn action(kind: &str) -> &'static str {
     match kind {
         "file" => "请求读取受保护文件",
         "clipboard" => "请求读取剪贴板",
+        "open" => "请求在本机打开网页",
         _ => "请求在本机执行命令",
     }
 }
