@@ -109,9 +109,16 @@ export function isSendKey(e: React.KeyboardEvent) {
   if (e.key !== "Enter" || e.altKey || e.nativeEvent.isComposing || e.keyCode === 229) return false;
   return sendKey() === "ctrl" ? modKey(e) : !e.shiftKey;
 }
-/** 输入框里「发送」和「换行」各按什么，提示文字用（Mac 上 Ctrl 写成 ⌘） */
+/** 回答进行中这次按键是不是「插话」（不中断、插进当前这一轮）：Enter 模式下是 Ctrl(⌘)+Enter，Ctrl 模式下是 Ctrl(⌘)+Shift+Enter */
+export function isSteerKey(e: React.KeyboardEvent) {
+  if (e.key !== "Enter" || e.altKey || e.nativeEvent.isComposing || e.keyCode === 229 || !modKey(e)) return false;
+  return sendKey() === "ctrl" ? e.shiftKey : !e.shiftKey;
+}
+/** 输入框里「发送」「换行」「插话」各按什么，提示文字用（Mac 上 Ctrl 写成 ⌘） */
 export function sendKeyLabels(v: SendKey = sendKey()) {
-  return v === "ctrl" ? { send: kbd("Ctrl+Enter"), newline: "Enter" } : { send: "Enter", newline: "Shift+Enter" };
+  return v === "ctrl"
+    ? { send: kbd("Ctrl+Enter"), newline: "Enter", steer: kbd("Ctrl+Shift+Enter") }
+    : { send: "Enter", newline: "Shift+Enter", steer: kbd("Ctrl+Enter") };
 }
 
 /** 云端经 MCP 改动本机文件时的系统通知（存本机）：off 关闭 / delete 删除和移动（默认）/ all 所有改动 */

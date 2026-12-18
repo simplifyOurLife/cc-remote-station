@@ -4,7 +4,8 @@ import { SettingsGroup, SettingsPage } from "./SettingsPage";
 import { listen } from "@tauri-apps/api/event";
 import { Entry, fileChangeAlert } from "./ActivityPanel";
 import { McpGroup, McpPage } from "./McpPage";
-import { ChatFork, ChatView } from "./ChatView";
+import { ChatView } from "./ChatView";
+import { ChatFork } from "./chatConfig";
 import { api, ChatSession, ConnState, errorText, forwardState, Host, hostToolbox, McpHostStatus, resumeCommand, Settings } from "./api";
 import { HostForm } from "./HostForm";
 import { HostsPage } from "./HostsPage";
@@ -87,6 +88,15 @@ function loadOpened() {
   }
 }
 
+/** 集合里加上或去掉 key；没变化返回原集合（不触发重渲染） */
+function toggled(s: ReadonlySet<string>, key: string, on: boolean): ReadonlySet<string> {
+  if (s.has(key) === on) return s;
+  const next = new Set(s);
+  if (on) next.add(key);
+  else next.delete(key);
+  return next;
+}
+
 export default function App() {
   const [page, setPage] = useState<Page>("hosts");
   const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("terminal");
@@ -146,14 +156,10 @@ export default function App() {
   }, [paneConn]);
   /** 正在运行（Claude 还在回答）的对话窗格 */
   const [runningPanes, setRunningPanes] = useState<ReadonlySet<string>>(new Set());
-  const setPaneRunning = (key: string, on: boolean) =>
-    setRunningPanes((s) => {
-      if (s.has(key) === on) return s;
-      const next = new Set(s);
-      if (on) next.add(key);
-      else next.delete(key);
-      return next;
-    });
+  const setPaneRunning = (key: string, on: boolean) => setRunningPanes((s) => toggled(s, key, on));
+  /** 在等你处理（权限确认、提问卡片、额度用完选怎么办）的对话窗格：标签上醒目标出，处理完自动消失 */
+  const [needsPanes, setNeedsPanes] = useState<ReadonlySet<string>>(new Set());
+  const setPaneNeeds = (key: string, on: boolean) => setNeedsPanes((s) => toggled(s, key, on));
   /** 云端最近一次调用本机 MCP 的时间，变了就刷新操作记录 */
   const [activityKey, setActivityKey] = useState("");
 
@@ -510,6 +516,7 @@ export default function App() {
   const updater = useUpdater();
   const [showUpdate, setShowUpdate] = useState(false);
   const attention = tabs.some((t) => t.attention);
+  const needsTabs = tabs.filter((t) => t.panes.some((p) => needsPanes.has(p.key))).length;
   const mcpError = [...mcpStatus.values()].some((s) => forwardState(s) === "error");
 
   const toggleRail = () =>
@@ -623,7 +630,13 @@ export default function App() {
                 上手 {onboarding.done}/{onboarding.total}
               </span>
             )}
-            {attention && <span className="tab-dot" title="有后台标签在等你" />}
+            {needsTabs > 0 ? (
+              <span className="rail-count rail-needs" title="有对话在等你处理（权限确认、提问或额度选项）">
+                待处理 {needsTabs}
+              </span>
+            ) : (
+              attention && <span className="tab-dot" title="有后台标签回答完了还没看" />
+            )}
           </>,
         )}
         {navItem("toolbox", "▦", "MCP 工具箱", mcpError && <span className="mcp-dot error" title="有主机的端口映射建立失败" />)}
@@ -723,12 +736,16 @@ export default function App() {
                 if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
               }}
             >
-              {tabs.map((t) => (
+              {tabs.map((t) => {
+                const running = t.panes.some((p) => runningPanes.has(p.key));
+                const needs = t.panes.some((p) => needsPanes.has(p.key));
+                const state = needs ? "\n在等你处理" : running ? "\nClaude 正在回答" : t.attention ? "\n回答完了，还没看" : "";
+                return (
                 <div
                   key={t.key}
                   data-key={t.key}
-                  className={`tab ${t.key === activeKey ? "active" : ""} ${t.panes.some((p) => runningPanes.has(p.key)) ? "running" : ""} ${dragKey === t.key ? "dragging" : ""}`}
-                  title={`${t.host.name}${t.title ? ` ▸ ${t.title}` : ""}${t.panes.some((p) => runningPanes.has(p.key)) ? "\nClaude 正在回答" : ""}\n拖动可调整顺序，中键点击关闭`}
+                  className={`tab ${t.key === activeKey ? "active" : ""} ${running ? "running" : ""} ${needs ? "needs" : ""} ${dragKey === t.key ? "dragging" : ""}`}
+                  title={`${t.host.name}${t.title ? ` ▸ ${t.title}` : ""}${state}\n拖动可调整顺序，中键点击关闭`}
                   onPointerDown={(e) => {
                     if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
                     drag.current = { key: t.key, x: e.clientX, moved: false };
@@ -753,8 +770,8 @@ export default function App() {
                   onAuxClick={(e) => e.button === 1 && closeTab(t.key)}
                   onContextMenu={(e) => tabMenu(e, t)}
                 >
-                  {t.attention && <span className="tab-dot" />}
-                  {t.panes.some((p) => runningPanes.has(p.key)) ? (
+                  {needs ? <span className="tab-needs">?</span> : t.attention && <span className="tab-dot" />}
+                  {running ? (
                     <span className="spinner tab-spinner" />
                   ) : (
                     // 用图标区分，省掉「对话 / 终端」两个字：小机器人 = 对话，>_ = 终端
@@ -777,7 +794,8 @@ export default function App() {
                     ×
                   </button>
                 </div>
-              ))}
+                );
+              })}
               <div className="new-tab">
                 <button ref={newTabBtn} className="icon" title="新建标签" onClick={() => setShowNewTab(!showNewTab)}>
                   ＋
@@ -915,6 +933,7 @@ export default function App() {
                       onTitle={(title) => patchTab(t.key, { title })}
                       onAttention={() => (t.key !== activeKey || page !== "workspace") && patchTab(t.key, { attention: true })}
                       onRunning={(on) => setPaneRunning(p.key, on)}
+                      onNeeds={(on) => setPaneNeeds(p.key, on)}
                       onConn={(st) => setConn(p.key, t.host.id, st)}
                       initialSession={p.chatSession}
                       initialDir={p.chatDir}

@@ -80,13 +80,44 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* 后台标签回答完了、还没看 */
 .tab-dot {
   width: 7px;
   height: 7px;
   flex-shrink: 0;
   transform: rotate(45deg);
+  background: var(--cyan);
+  box-shadow: 0 0 8px var(--cyan);
+}
+/* 在等你处理（权限确认、提问、额度选项）：比「回答完了」更醒目，呼吸闪烁 */
+.tab-needs {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  color: var(--void);
   background: var(--amber);
-  box-shadow: 0 0 8px var(--amber);
+  box-shadow: 0 0 10px var(--amber);
+  animation: needs-pulse 1.6s ease-in-out infinite;
+}
+.tab.needs {
+  border-bottom-color: var(--amber);
+}
+.rail-count.rail-needs {
+  width: auto;
+  color: var(--void);
+  background: var(--amber);
+  box-shadow: 0 0 8px rgb(255 193 77 / 0.6);
+  animation: needs-pulse 1.6s ease-in-out infinite;
+}
+@keyframes needs-pulse {
+  50% {
+    box-shadow: 0 0 2px var(--amber);
+    opacity: 0.75;
+  }
 }
 .tab-tools {
   display: flex;

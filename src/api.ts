@@ -517,7 +517,16 @@ export const api = {
   filePreview: (hostId: string, cwd: string, path: string) => invoke<FilePreviewData>("file_preview", { hostId, cwd, path }),
   filesExist: (hostId: string, cwd: string, paths: string[]) => invoke<boolean[]>("files_exist", { hostId, cwd, paths }),
   fileDownload: (hostId: string, cwd: string, path: string, dest: string) => invoke<void>("file_download", { hostId, cwd, path, dest }),
+  /** 这些文件相对 git HEAD 的改动（相对路径按 cwd 解析），顺序和 paths 一致 */
+  fileDiffs: (hostId: string, cwd: string, paths: string[]) => invoke<FileDiff[]>("file_diffs", { hostId, cwd, paths }),
 };
+
+/** 一个文件相对 git HEAD 的改动；none = 不在 git 仓库里，missing = 文件不存在 */
+export interface FileDiff {
+  path: string;
+  status: "git" | "untracked" | "none" | "missing";
+  diff: string;
+}
 
 /** 主机用的工具；从没配过时只有内置工具 */
 export function hostTools(h: Host): HostTool[] {

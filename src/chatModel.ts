@@ -7,8 +7,8 @@ export type Block =
   | { type: "image"; src: string };
 
 export type Item =
-  /** at：发送时间（毫秒） */
-  | { kind: "user"; key: string; blocks: Block[]; at?: number }
+  /** at：发送时间（毫秒）；steer：回答进行中插进这一轮的（不中断，Claude 在下一次工具调用前后看到） */
+  | { kind: "user"; key: string; blocks: Block[]; at?: number; steer?: boolean }
   /** done：这条是一轮的最后一条回复时，这轮的结束时间和耗时（毫秒） */
   | { kind: "assistant"; key: string; messageId: string; blocks: Block[]; done?: { at: number; ms: number } }
   | { kind: "system"; key: string; text: string; tone: "info" | "error" };
@@ -307,17 +307,17 @@ function addUser(s: ChatState, content: any, at?: number, compactSummary?: boole
 function markTurnEnd(items: Item[], at: number, ms: number): Item[] {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
-    if (it.kind === "user") return items;
+    if (it.kind === "user" && !it.steer) return items;
     if (it.kind === "assistant") return [...items.slice(0, i), { ...it, done: { at, ms } }, ...items.slice(i + 1)];
   }
   return items;
 }
 
-/** 最后一条用户消息的发送时间（本轮开始时间） */
+/** 最后一条用户消息的发送时间（本轮开始时间）；插话在一轮中间，不算开始 */
 export function lastUserAt(items: Item[]): number | undefined {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
-    if (it.kind === "user") return it.at;
+    if (it.kind === "user" && !it.steer) return it.at;
   }
 }
 
@@ -352,6 +352,16 @@ export function addLocalUser(s: ChatState, text: string, images: string[]): Chat
   const blocks: Block[] = images.map((src) => ({ type: "image", src }));
   if (text.trim()) blocks.push({ type: "text", text });
   return { ...s, running: true, items: [...s.items, { kind: "user", key: key(), blocks, at: Date.now() }] };
+}
+
+/**
+ * 插话：回答进行中直接写进 stdin，CLI 不中断，把它并进正在跑的这一轮（输出流里不回显，也不多一个 result）。
+ * 恰好赶上这一轮结束的会自成一轮，那一轮的回复到来时 reduce 会重新进入进行中
+ */
+export function addSteer(s: ChatState, text: string, images: string[]): ChatState {
+  const next = addLocalUser(s, text, images);
+  const last = next.items[next.items.length - 1];
+  return { ...next, items: [...next.items.slice(0, -1), { ...last, steer: true } as Item] };
 }
 
 const afterCompact = (s: ChatState): ChatState => ({ ...s, usage: { ...s.usage, contextUsed: null } });
@@ -400,8 +410,9 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
       return s;
     }
     case "assistant":
+      // 有回复就是在进行中：插话赶上上一轮结束、自成一轮时，靠这里重新进入进行中
       return withContext(
-        { ...s, streaming: "", items: addAssistant(s.items, e.message?.id ?? key(), toBlocks(e.message?.content)) },
+        { ...s, running: true, streaming: "", items: addAssistant(s.items, e.message?.id ?? key(), toBlocks(e.message?.content)) },
         e.message?.usage,
       );
     case "user": {
@@ -581,6 +592,9 @@ export function fromHistory(lines: Record<string, any>[]): ChatState {
         turnStart = t || null;
         lastReply = null;
       }
+    } else if (l.type === "attachment" && l.attachment?.type === "queued_command" && typeof l.attachment.prompt === "string") {
+      // 回答进行中插进来的话（本应用的插话、CLI 里边跑边打的字）：属于当前这一轮，不结算
+      s = { ...s, items: [...s.items, { kind: "user", key: key(), blocks: [{ type: "text", text: l.attachment.prompt }], at: t || undefined, steer: true }] };
     } else if (l.type === "system" && l.subtype === "compact_boundary") {
       // 压缩点之后若没有回复，记录里最后一条用量还是压缩前的
       s = system(afterCompact(s), compactNote(l.compactMetadata?.preTokens ?? l.preTokens));

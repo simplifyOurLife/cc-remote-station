@@ -1385,6 +1385,13 @@ async fn files_exist(state: State<'_, AppState>, host_id: String, cwd: String, p
     Ok(preview::exists(&conn, &cwd, &paths).await?)
 }
 
+/// 这些文件相对 git HEAD 的改动（对话里「本轮改动」审查用）
+#[tauri::command]
+async fn file_diffs(state: State<'_, AppState>, host_id: String, cwd: String, paths: Vec<String>) -> CmdResult<Vec<preview::FileDiff>> {
+    let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
+    Ok(preview::diffs(&conn, &cwd, &paths).await?)
+}
+
 /// 把云主机上的文件存到用户在「另存为」里选的本机路径
 #[tauri::command]
 async fn file_download(state: State<'_, AppState>, host_id: String, cwd: String, path: String, dest: String) -> CmdResult<()> {
@@ -1631,6 +1638,7 @@ pub fn run() {
             chat_upload,
             file_preview,
             files_exist,
+            file_diffs,
             file_download,
             save_text,
             save_image

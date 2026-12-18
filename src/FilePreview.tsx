@@ -8,6 +8,7 @@ import { Loading } from "./Loading";
 import { RefreshButton, STALE } from "./RefreshButton";
 import { Markdown } from "./Markdown";
 import { Diff } from "./ToolCard";
+import { SelectionQuote } from "./SelectionQuote";
 
 const WIDTH_KEY = "ccws.previewWidth";
 /** 扩展名 → highlight.js 语言名（同名的不用列） */
@@ -60,6 +61,7 @@ export function FilePreview({
   target,
   onClose,
   onOpenTerminal,
+  onQuote,
 }: {
   hostId: string;
   /** 相对路径按它解析 */
@@ -68,6 +70,8 @@ export function FilePreview({
   onClose: () => void;
   /** 新开终端标签，cd 到这个目录 */
   onOpenTerminal: (dir: string) => void;
+  /** 选中内容引用到输入框（代码按整行、带「路径:行号」） */
+  onQuote: (block: string) => void;
 }) {
   /** 读到的内容连同它属于哪个文件：只有属于当前文件的才拿来显示、复制路径和下载，切换文件后同步失效 */
   const [loaded, setLoaded] = useState<{ key: string; data: FilePreviewData } | null>(null);
@@ -140,6 +144,24 @@ export function FilePreview({
         .join(""),
     [lines, ranges],
   );
+
+  const bodyRef = useRef<HTMLDivElement>(null);
+  /**
+   * 选中的内容怎么引用：代码按选到的整行取原文（不带行号），前面标上「路径:起-止行」；
+   * Markdown 渲染、改动对比里选的按原样引用，注明出自哪个文件
+   */
+  const pickQuote = (sel: Selection) => {
+    const shown = fullPath.startsWith(`${cwd.replace(/\/+$/, "")}/`) ? fullPath.slice(cwd.replace(/\/+$/, "").length + 1) : fullPath;
+    const lineOf = (n: Node | null) => Number((n instanceof Element ? n : n?.parentElement)?.closest<HTMLElement>(".ln")?.dataset.line) || 0;
+    const [a, b] = [lineOf(sel.anchorNode), lineOf(sel.focusNode)].sort((x, y) => x - y);
+    if (mode === "code" && a && data?.text != null) {
+      const code = data.text.split("\n").slice(a - 1, b).join("\n");
+      const fence = code.includes("```") ? "~~~~" : "```";
+      return `\`${shown}:${a === b ? a : `${a}-${b}`}\`\n${fence}${langOf(target.path) ?? ""}\n${code}\n${fence}`;
+    }
+    const text = sel.toString().trim();
+    return text && `${text.split("\n").map((l) => `> ${l}`).join("\n")}\n（出自 \`${shown}\`）`;
+  };
 
   // 滚到要看的行
   useLayoutEffect(() => {
@@ -263,11 +285,12 @@ export function FilePreview({
           {data.truncated && data.kind === "text" && " · 文件较大，只显示前 1MB"}
         </div>
       )}
-      <div className="file-preview-body">
+      <div ref={bodyRef} className="file-preview-body">
         <div key={flash} className={flash ? "refreshed" : undefined}>
           {body}
         </div>
       </div>
+      <SelectionQuote root={bodyRef} pick={(sel) => pickQuote(sel) || null} onQuote={onQuote} />
     </aside>
   );
 }

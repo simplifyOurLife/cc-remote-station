@@ -107,6 +107,178 @@
   max-width: calc(100% - 24px);
   margin: 12px;
 }
+/* ---------- 本轮改动审查抽屉（ReviewPanel.tsx），外框沿用文件预览 ---------- */
+.review-panel {
+  width: min(760px, 60%);
+}
+.review-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.review-files {
+  flex-shrink: 0;
+  width: 200px;
+  margin: 0;
+  padding: 4px 0;
+  overflow: auto;
+  list-style: none;
+  border-right: 1px solid var(--wire);
+  font-size: 12px;
+}
+.review-files li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+.review-files li:hover {
+  background: rgb(45 226 255 / 0.06);
+}
+.review-files li.active {
+  background: rgb(45 226 255 / 0.1);
+  box-shadow: inset 2px 0 0 var(--cyan);
+}
+.review-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+.review-stat,
+.turn-changes {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.review-stat .add,
+.turn-changes .add {
+  color: #9cf7cf;
+}
+.review-stat .del,
+.turn-changes .del {
+  margin-left: 6px;
+  color: #ff9cad;
+}
+.review-note-count {
+  margin-left: 8px;
+  color: var(--amber);
+}
+.review-diff {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.review-diff-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--wire);
+}
+.review-diff-head .muted {
+  flex: 1;
+}
+.review-rows {
+  flex: 1;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.review-row {
+  display: flex;
+  min-width: max-content;
+  white-space: pre;
+  cursor: pointer;
+}
+.review-row:hover {
+  box-shadow: inset 2px 0 0 var(--amber);
+}
+.review-row.add {
+  background: rgb(92 242 176 / 0.1);
+  color: #9cf7cf;
+}
+.review-row.del {
+  background: rgb(255 84 112 / 0.12);
+  color: #ff9cad;
+}
+.review-row.hunk {
+  padding: 2px 0;
+  color: var(--cyan);
+  background: rgb(45 226 255 / 0.06);
+  cursor: default;
+}
+.review-row.hunk:hover {
+  box-shadow: none;
+}
+.review-row .no {
+  flex-shrink: 0;
+  width: 5ch;
+  padding-right: 8px;
+  text-align: right;
+  color: var(--dim);
+  opacity: 0.6;
+  user-select: none;
+}
+.review-row .sign {
+  flex-shrink: 0;
+  width: 2ch;
+  user-select: none;
+}
+.review-note,
+.review-note-edit {
+  margin: 2px 12px 6px 10ch;
+  padding: 6px 10px;
+  font-family: var(--font-ui, inherit);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  color: var(--ink);
+  background: rgb(255 193 77 / 0.08);
+  border-left: 2px solid var(--amber);
+}
+.review-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.review-note span {
+  flex: 1;
+}
+.review-note-edit textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.review-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--wire);
+  font-size: 12px;
+}
+/* 一轮结束时的「本轮改了 N 个文件」：点开审查抽屉 */
+.turn-changes {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 3px 10px;
+  color: var(--ink);
+  background: rgb(45 226 255 / 0.06);
+  border: 1px solid rgb(45 226 255 / 0.3);
+  cursor: pointer;
+}
+.turn-changes:hover {
+  border-color: var(--cyan);
+  box-shadow: 0 0 8px rgb(45 226 255 / 0.35);
+}
+.turn-changes-go {
+  margin-left: 10px;
+  color: var(--cyan);
+}
 /* 可点开预览的路径 */
 .markdown code.file-link,
 .tool-summary .file-link {

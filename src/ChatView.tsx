@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ImageViewer } from "./ImageViewer";
 import { FilePreview } from "./FilePreview";
-import { FileLinkContext, FileLinks, PreviewTarget } from "./fileLinks";
+import { SelectionQuote } from "./SelectionQuote";
+import { ReviewPanel } from "./ReviewPanel";
+import { FileChange, ReviewNote, turnChanges } from "./review";
+import { FileLinkContext, PreviewTarget } from "./fileLinks";
 import { Loading } from "./Loading";
 import { ConnectScreen } from "./ConnectScreen";
 import { LinkAlert, LinkFailure } from "./LinkAlert";
 import { hostShortTime, useHostTz } from "./hostTime";
-import { AutoWaitNotice, ChatMessage, ClaudeRole, ColdNotice, Elapsed, isToolOnly, LimitAskCard, LimitChoice, ReadyScreen, ToolGroup } from "./ChatParts";
+import { AutoWaitNotice, ClaudeRole, ColdNotice, Elapsed, LimitAskCard, LimitChoice, ReadyScreen } from "./ChatParts";
 import { SessionPicker, SessionSidebar } from "./SessionSidebar";
 import {
   basename,
   cacheSessions,
   cachedSessions,
-  CHAT_WIDTH_DEFAULT,
-  CHAT_WIDTH_KEY,
-  CHAT_WIDTH_MIN,
   draftKey,
   limitResetAt,
   rejectedWindows,
@@ -22,7 +22,6 @@ import {
   loadTitles,
   loadUsage,
   rememberSessionPrefs,
-  savedChatWidth,
   saveUsage,
   sessionPrefs,
   TITLES_EVENT,
@@ -31,17 +30,16 @@ import {
 } from "./chatShared";
 import { Channel } from "@tauri-apps/api/core";
 
-/** 启动途中切了会话或关了窗格：这次启动作废，调用方不用报错 */
-const STALE = new Error("stale chat start");
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { ask, choose } from "./modal";
 import { PlanCard, QuestionCard } from "./InteractiveCards";
 import { api, BUILTIN_NAME, ChatSession, commandModeLabel, ConnState, errorText, Host, PermissionMode, SkillFile } from "./api";
-import { buildCatalog, cachedSkillNames, cacheSkillNames, SKILL_ICON, SkillChip, SkillContext, SkillLinks, SkillPicker } from "./Skills";
+import { buildCatalog, cachedSkillNames, cacheSkillNames, SKILL_ICON, SkillContext, SkillLinks, SkillPicker } from "./Skills";
 import {
   addAutoResume,
+  addSteer,
   addLocalUser,
   AUTO_RESUME_NOTE,
   AUTO_RESUME_PROMPT,
@@ -59,13 +57,10 @@ import {
   Item,
   itemText,
   lastUserAt,
-  lineCount,
   MCP_ACTION_PREFIX,
   mcpActionRequest,
   mcpStatusRequest,
   PermissionRequest,
-  pasteName,
-  SlashCommand,
   splitPastes,
   unwrapPastes,
   withPastes,
@@ -83,7 +78,6 @@ import { Markdown } from "./Markdown";
 import { AgentsPanel, ConfigPanel, ContextPanel, ModelPanel, OutputStylePanel, StatusPanel, UsagePanel } from "./NativePanels";
 import { McpPanel } from "./McpPanel";
 import { Combo } from "./Select";
-import { PopupMenu } from "./PopupMenu";
 import { ChatMinimap } from "./ChatMinimap";
 import { ChatQueue, Queued, queued } from "./ChatQueue";
 import { openMenu, selectedText } from "./ContextMenu";
@@ -93,89 +87,30 @@ import { ChatStatus, nextMode } from "./ChatStatus";
 import { PermissionCard } from "./ToolCard";
 import { kbd, modKey } from "./platform";
 import { coldEstimate, observeQuota, startCold } from "./quota";
-import { isSendKey, limitAction, promptSuggestionsOn, sendKeyLabels, setLimitAction } from "./prefs";
+import { isSendKey, isSteerKey, limitAction, promptSuggestionsOn, sendKeyLabels, setLimitAction } from "./prefs";
+import {
+  CACHE_TTL_MS,
+  ChatFork,
+  COLD_HEAVY_TOKENS,
+  COLD_WARN_TOKENS,
+  HOT_COMPACT_TOKENS,
+  LOCAL_COMMANDS,
+  MODELS,
+  NativePanel,
+  NO_SKILL_FILES,
+  PAGE,
+  sameLines,
+  SESSIONS_KEY,
+  STALE,
+  SUGGEST_QUIET_MS,
+} from "./chatConfig";
+import { useChatWidth } from "./useChatWidth";
+import { useFileLinks } from "./useFileLinks";
+import { ChatSearchBar, useChatSearch } from "./ChatSearch";
+import { CompletionMenu, InputAttachments, useCompletion } from "./ChatInputParts";
+import { CommandsMenu } from "./CommandsMenu";
+import { ChatItemList } from "./ChatItemList";
 
-/**
- * 缓存有效期：超过就按完整上下文重新计费。订阅账号下 CLI 和 stream-json 模式写的都是 1 小时缓存
- * （会话文件 usage.cache_creation 里只有 ephemeral_1h）。以前按 5 分钟算，闲置 5–60 分钟会误报「缓存已过期」，
- * 提醒多了就没人看，真冷启动反而被点过去
- */
-const CACHE_TTL_MS = 60 * 60 * 1000;
-/** 缓存已过期且上下文超过这个时，发消息前先拦下确认 */
-const COLD_WARN_TOKENS = 50_000;
-/** 超过这个的大会话冷启动：提醒卡改成醒目的红色（一次重写约等于几十轮普通对话） */
-const COLD_HEAVY_TOKENS = 150_000;
-/** 当前会话上下文超过这个、缓存还在时建议趁热压缩 */
-const HOT_COMPACT_TOKENS = 200_000;
-/** 历史会话每批渲染的消息数 */
-const PAGE = 60;
-/** 输入框删空后，下一步预测隔这么久再出现 */
-const SUGGEST_QUIET_MS = 2000;
-const MODELS = ["", "opus", "sonnet", "haiku"];
-const SESSIONS_KEY = "ccws.chatSessionsOpen";
-
-/** 分叉的起点：原会话 id 和截至分叉时的消息、目录、模型和权限模式 */
-export interface ChatFork {
-  sessionId: string;
-  items: ChatState["items"];
-  /** 工具结果和子代理步骤：不带的话分叉标签里的工具卡片全显示 RUN */
-  results: ChatState["results"];
-  subs: ChatState["subs"];
-  cwd: string;
-  title: string;
-  mode: PermissionMode;
-  model: string;
-}
-
-/** 还没扫到技能文件时用的空列表（固定引用，技能目录不必每次渲染都重算） */
-const NO_SKILL_FILES: SkillFile[] = [];
-/** 两份会话记录逐行内容相同（先比长度和 uuid，都对上再比全文） */
-function sameLines(a: Record<string, any>[], b: Record<string, any>[]) {
-  return a.length === b.length && a.every((l, i) => l.uuid === b[i].uuid) && a.every((l, i) => JSON.stringify(l) === JSON.stringify(b[i]));
-}
-/** 把要显示的消息切成段：连续两条及以上只含工具调用的回复成一段（折叠显示），其余每条一段 */
-function groupToolRuns(items: Item[], from: number) {
-  const runs: { item: Item; idx: number }[][] = [];
-  for (let i = from; i < items.length; i++) {
-    const last = runs[runs.length - 1];
-    if (isToolOnly(items[i]) && last && isToolOnly(last[last.length - 1].item)) last.push({ item: items[i], idx: i });
-    else runs.push([{ item: items[i], idx: i }]);
-  }
-  return runs;
-}
-/** 一次查路径是否存在最多带几个（和后端 preview::exists 的上限一致） */
-const EXISTS_BATCH = 200;
-
-/** 本地实现的斜杠命令：CLI 的 -p 模式不提供这些（它们依赖交互界面），发送前在本地拦截执行 */
-const LOCAL_COMMANDS: SlashCommand[] = [
-  { name: "resume", description: "本地 · 选择一个历史会话继续，可跟关键词过滤" },
-  { name: "continue", description: "本地 · 继续当前目录最近的一次会话" },
-  { name: "clear", description: "本地 · 清空，开新会话" },
-  { name: "fork", description: "本地 · 分叉：在新会话里接着聊，原会话不变" },
-  { name: "export", description: "本地 · 导出当前对话为 Markdown" },
-  { name: "mcp", description: "本地 · 查看 MCP 服务器状态和工具，可重连、启停" },
-  { name: "usage", description: "本地 · 订阅额度、本会话花费和用量构成" },
-  { name: "context", description: "本地 · 上下文按类别的占用" },
-  { name: "model", description: "本地 · 切换模型和思考强度，可直接跟模型名", argumentHint: "[模型]" },
-  { name: "effort", description: "本地 · 设置思考强度，可直接跟 low/medium/high/xhigh/max", argumentHint: "[强度]" },
-  { name: "status", description: "本地 · 版本、账号、模型、权限模式等当前状态" },
-  { name: "output-style", description: "本地 · 切换输出风格（简洁、讲解、学习…）" },
-  { name: "agents", description: "本地 · 查看可用的子代理" },
-  { name: "config", description: "本地 · Claude Code 设置（自动压缩、语言、默认模型…）" },
-];
-
-type NativePanel = "usage" | "context" | "model" | "status" | "output-style" | "agents" | "config";
-
-/** ⌘ 菜单里的原生命令面板入口 */
-const PANEL_MENU: [NativePanel, string][] = [
-  ["usage", "用量与额度"],
-  ["context", "上下文占用"],
-  ["model", "模型与思考强度"],
-  ["output-style", "输出风格"],
-  ["agents", "子代理"],
-  ["config", "Claude Code 设置"],
-  ["status", "当前状态"],
-];
 
 interface Props {
   host: Host;
@@ -186,6 +121,8 @@ interface Props {
   onAttention: () => void;
   /** 本轮开始/结束运行，顶部标签据此显示运行特效 */
   onRunning: (running: boolean) => void;
+  /** 在等你处理（权限确认、提问卡片、额度用完选怎么办）；处理完或窗格关掉时报 false */
+  onNeeds: (needs: boolean) => void;
   /** 连接状态变化（主机页的状态灯用）；null = 进程已退出或窗格关闭 */
   onConn: (st: ConnState | null) => void;
   /** 打开时直接继续的历史会话（「新标签打开」） */
@@ -213,31 +150,6 @@ interface Props {
   /** 连接失败卡片上的「编辑主机」 */
   onEditHost?: () => void;
 }
-
-interface Completion {
-  items: string[];
-  /** 与 items 一一对应的说明（斜杠命令有，文件没有） */
-  hints?: (string | undefined)[];
-  index: number;
-  /** 替换范围：输入框里 [start, caret) 的文字会被选中项替换 */
-  start: number;
-  prefix: "/" | "@";
-  /** 建议是按这段查询（[start, caret) 的文字）算的；接受时这一段得还是它 */
-  typed: string;
-}
-
-/** 各对话窗格的搜索高亮：CSS.highlights 是全局注册表，合并后统一写入两个名字 */
-const paneHighlights = new Map<string, { hits: Range[]; cur: Range[] }>();
-function setHighlights(id: string, hits: Range[], cur: Range[]) {
-  const reg = (CSS as any).highlights;
-  if (!reg) return;
-  if (hits.length || cur.length) paneHighlights.set(id, { hits, cur });
-  else paneHighlights.delete(id);
-  const all = [...paneHighlights.values()];
-  reg.set("chat-hit", new Highlight(...all.flatMap((h) => h.hits)));
-  reg.set("chat-current", new Highlight(...all.flatMap((h) => h.cur)));
-}
-
 
 export function ChatView(props: Props) {
   const { host, visible, focused } = props;
@@ -336,8 +248,6 @@ export function ChatView(props: Props) {
   const [queue, setQueue] = useState<Queued[]>([]);
   const [queuePaused, setQueuePaused] = useState(false);
   const [queueEditing, setQueueEditing] = useState<number | null>(null);
-  const [completion, setCompletion] = useState<Completion | null>(null);
-  const filesRef = useRef<{ cwd: string; files: string[] } | null>(null);
   /** 下次启动进程时带 --fork-session：在新会话里接着当前历史聊 */
   const forkRef = useRef(false);
   /**
@@ -359,10 +269,6 @@ export function ChatView(props: Props) {
   const startingRef = useRef<Promise<string> | null>(null);
   const [titles, setTitles] = useState<Record<string, string>>(loadTitles);
   const [sessionFilter, setSessionFilter] = useState("");
-  const [search, setSearch] = useState<{ q: string; index: number } | null>(null);
-  /** 搜索开关：区分大小写、只搜我的提问（关掉搜索框后保留） */
-  const [searchOpt, setSearchOpt] = useState({ cs: false, mine: false });
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const paneRef = useRef<HTMLDivElement>(null);
   const [showCommands, setShowCommands] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -383,47 +289,7 @@ export function ChatView(props: Props) {
     if (state.sessionId) rememberSessionPrefs(state.sessionId, { mode, model });
   }, [state.sessionId, mode, model]);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [chatWidth, setChatWidth] = useState(savedChatWidth);
-  const [resizing, setResizing] = useState(false);
-
-  // 拖对话列两侧的把手改宽度：以列中心对称伸缩，拖到最宽即铺满
-  function startResize(e: React.PointerEvent<HTMLDivElement>) {
-    const stage = e.currentTarget.parentElement!;
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    setResizing(true);
-    let width = chatWidth;
-    const move = (ev: PointerEvent) => {
-      const rect = stage.getBoundingClientRect();
-      const avail = rect.width - 60; // .chat-messages 左右 padding 44 + 给角色标外伸留的 16
-      const w = Math.round(2 * Math.abs(ev.clientX - (rect.left + rect.width / 2)));
-      width = w >= avail - 4 ? 0 : Math.max(Math.min(CHAT_WIDTH_MIN, avail), w);
-      setChatWidth(width);
-    };
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      setResizing(false);
-      try {
-        localStorage.setItem(CHAT_WIDTH_KEY, String(width));
-      } catch {
-        // 存不下只是下次恢复默认
-      }
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
-  }
-
-  function resetWidth() {
-    setChatWidth(CHAT_WIDTH_DEFAULT);
-    try {
-      localStorage.removeItem(CHAT_WIDTH_KEY);
-    } catch {
-      // 忽略
-    }
-  }
+  const { chatWidth, resizing, startResize, resetWidth } = useChatWidth();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // 输入框按内容实际高度自动长高（长段文字折行也算），最多约 10 行，再多就滚动
   useLayoutEffect(() => {
@@ -908,11 +774,22 @@ export function ChatView(props: Props) {
   const [autoWait, setAutoWait] = useState<{ reset: number; at: number } | null>(null);
   /** 额度用完、设置为「每次询问」：弹选项卡等用户选。windows 是被拒的额度窗口，决定能不能换模型继续 */
   const [limitAsk, setLimitAsk] = useState<{ reset: number; windows: string[] } | null>(null);
+  // 等你处理的状态报给顶部标签（醒目的「?」），处理完自动消失；窗格关掉时撤掉
+  const needs = state.permissions.length > 0 || limitAsk !== null;
+  useEffect(() => {
+    propsRef.current.onNeeds(needs);
+    return () => {
+      if (needs) propsRef.current.onNeeds(false);
+    };
+  }, [needs]);
+  useEffect(() => {
+    if (limitAsk) notify("额度用完了，等你选怎么继续");
+  }, [limitAsk]);
   /** 最近一轮的 result：额度事件可能晚于它到，到了再判断一次；发下一条时清掉 */
   const lastResult = useRef<Record<string, any> | null>(null);
 
-  /** text 缺省为输入框内容；输入框为空时按 Enter 发预测，就传预测文字 */
-  const send = async (typed = input) => {
+  /** text 缺省为输入框内容；输入框为空时按 Enter 发预测，就传预测文字。steer：回答进行中插进当前这一轮（不中断） */
+  const send = async (typed = input, steer = false) => {
     const imgs = images;
     const body = withPastes(typed, pastes);
     // 选了技能：按「/技能名 内容」发，CLI 直接加载这个技能，不用 Claude 再去找
@@ -937,6 +814,7 @@ export function ChatView(props: Props) {
     setPastes([]);
     setSkill(null);
     setCompletion(null);
+    if (steer && state.running) return steerIn(text, imgs);
     if (state.running || queue.length) {
       setQueue((q) => [...q, queued(text, imgs)]);
       // 中断暂停后空闲时再发一条：排到队尾，并恢复发送
@@ -944,6 +822,13 @@ export function ChatView(props: Props) {
       return;
     }
     dispatch(text, imgs);
+  };
+
+  /** 插话：直接写给正在回答的进程，不中断；CLI 在下一次工具调用前后把它交给 Claude */
+  const steerIn = (text: string, imgs: string[]) => {
+    nearBottom.current = true;
+    setState((s) => addSteer(s, text, imgs));
+    post(text, imgs);
   };
 
   const dispatch = async (text: string, imgs: string[]) => {
@@ -1057,6 +942,15 @@ export function ChatView(props: Props) {
     write(controlRequest({ subtype: "interrupt" }));
   };
 
+  /** 候补里的一条插话：回答进行中就插进这一轮（不中断），已经停了就当下一条发 */
+  const steerQueued = (id: number) => {
+    const q = queue.find((x) => x.id === id);
+    if (!q) return;
+    if (!state.running) return sendNow(id);
+    setQueue((list) => list.filter((x) => x.id !== id));
+    steerIn(q.text, q.images);
+  };
+
   /** 插队：把这条挪到最前，中断当前回答，回答一停就发它 */
   const sendNow = (id: number) => {
     setQueue((q) => [...q.filter((x) => x.id === id), ...q.filter((x) => x.id !== id)]);
@@ -1145,7 +1039,6 @@ export function ChatView(props: Props) {
   const [loadingSession, setLoadingSession] = useState<ChatSession | null>(null);
   const loadingIdRef = useRef<string | null>(null);
   loadingIdRef.current = loadingSession?.sessionId ?? null;
-  const commandsBtn = useRef<HTMLButtonElement>(null);
   /** 从第几条开始渲染：大会话先只画最近 PAGE 条，往上滚到顶或点按钮再加载更早的 */
   const [shownFrom, setShownFrom] = useState(0);
   /** 加载更早消息前的内容高度：渲染后按增量补上 scrollTop，画面不跳 */
@@ -1534,49 +1427,25 @@ export function ChatView(props: Props) {
   const setPreview = useCallback((t: PreviewTarget | null) => {
     previewReq.current++;
     setPreviewState(t);
+    // 右侧只放一个抽屉：开预览就收起审查
+    if (t) setReview(null);
   }, []);
-  // 正文里像路径的行内代码要远端确认存在：结果按「主机+目录+路径」缓存，同一时刻的查询攒起来，
-  // 按主机和目录分组（相对路径要按各自的目录解析）、每组按后端上限分批，一批一次 SSH 调用
-  const existCache = useRef(new Map<string, Promise<boolean>>());
-  const existQueue = useRef<{ key: string; hostId: string; dir: string; path: string; resolve: (ok: boolean) => void }[]>([]);
-  const fileLinks = useMemo<FileLinks>(() => {
-    const flush = () => {
-      const groups = new Map<string, typeof existQueue.current>();
-      for (const x of existQueue.current) {
-        const g = `${x.hostId}\0${x.dir}`;
-        groups.set(g, [...(groups.get(g) ?? []), x]);
+  /** 「本轮改动」审查抽屉：哪一轮的文件；和文件预览共用右侧，开一个收另一个 */
+  const [review, setReview] = useState<FileChange[] | null>(null);
+  /** 审查意见：跨轮攒着，放进输入框后清空 */
+  const [notes, setNotes] = useState<ReviewNote[]>([]);
+  /** 每一轮（按这轮最后一条回复的 key）改了哪些文件 */
+  const changesByTurn = useMemo(() => {
+    const m = new Map<string, FileChange[]>();
+    state.items.forEach((it, i) => {
+      if (it.kind === "assistant" && it.done) {
+        const c = turnChanges(state.items, i, state.results);
+        if (c.length) m.set(it.key, c);
       }
-      existQueue.current = [];
-      /** 没查到结果的（没连上、后端没返回这一项）不算「不存在」，不留缓存，下次再查 */
-      const unknown = (x: { key: string; resolve: (ok: boolean) => void }) => {
-        existCache.current.delete(x.key);
-        x.resolve(false);
-      };
-      for (const list of groups.values())
-        for (let i = 0; i < list.length; i += EXISTS_BATCH) {
-          const q = list.slice(i, i + EXISTS_BATCH);
-          api.filesExist(q[0].hostId, q[0].dir, q.map((x) => x.path)).then(
-            (r) => q.forEach((x, j) => (j < r.length ? x.resolve(r[j]) : unknown(x))),
-            () => q.forEach(unknown),
-          );
-        }
-    };
-    return {
-      open: setPreview,
-      exists: (path) => {
-        const key = `${host.id}\0${cwd}\0${path}`;
-        let p = existCache.current.get(key);
-        if (!p) {
-          p = new Promise((resolve) => {
-            if (!existQueue.current.length) setTimeout(flush, 80);
-            existQueue.current.push({ key, hostId: host.id, dir: cwd, path, resolve });
-          });
-          existCache.current.set(key, p);
-        }
-        return p;
-      },
-    };
-  }, [host.id, cwd]);
+    });
+    return m;
+  }, [state.items, state.results]);
+  const fileLinks = useFileLinks(host.id, cwd, setPreview);
 
   // ---- 技能：CLI 报的名单记到本机，新会话第一轮前也能认出技能 ----
   // 只跟 skills 变化走：切会话时目录先变、名单后到，不把上个会话的名单记到新目录下
@@ -1703,103 +1572,22 @@ export function ChatView(props: Props) {
   const [removing, setRemoving] = useState<Set<string>>(() => new Set());
 
   // ---- 对话内搜索 ----
+  const srch = useChatSearch(state.items, scrollRef, shownFrom, setShownFrom);
+  const { search, setSearch, matches, currentMatch, stepMatch, openSearch, setReveal } = srch;
 
-  /** 搜索的查询词按开关折叠大小写 */
-  const fold = (s: string) => (searchOpt.cs ? s : s.toLowerCase());
-  /** 每一处出现：所在消息 + 是该消息里的第几处（按纯文字计数，跳转时对应到渲染出的第几处） */
-  const occ = useMemo(() => {
-    const q = search ? fold(search.q.trim()) : "";
-    const list: { key: string; n: number }[] = [];
-    if (!q) return list;
-    for (const it of state.items) {
-      if (searchOpt.mine && it.kind !== "user") continue;
-      const t = fold(itemText(it));
-      for (let i = t.indexOf(q), n = 0; i >= 0; i = t.indexOf(q, i + q.length), n++) list.push({ key: it.key, n });
-    }
-    return list;
-  }, [search?.q, state.items, searchOpt]);
-  const matches = useMemo(() => [...new Set(occ.map((o) => o.key))], [occ]);
-  const curOcc = search && occ.length ? occ[search.index % occ.length] : null;
-  const currentMatch = curOcc?.key ?? null;
-
-  useEffect(() => {
-    if (search) searchInputRef.current?.focus();
-  }, [search !== null]);
-  /** 要滚到的消息（搜索命中所在消息还没渲染、缩略导航点击） */
-  const [reveal, setReveal] = useState<string | null>(null);
-  useEffect(() => {
-    if (!reveal) return;
-    // 在还没渲染的更早部分：先展开到那里，渲染后本效果会再跑一次
-    const idx = state.items.findIndex((it) => it.key === reveal);
-    if (idx >= 0 && idx < shownFrom) {
-      setShownFrom(Math.max(0, idx - 10));
-      return;
-    }
-    scrollRef.current?.querySelector(`[data-key="${reveal}"]`)?.scrollIntoView({ block: "center" });
-    setReveal(null);
-  }, [reveal, shownFrom]);
-
-  const stepMatch = (back: boolean) => {
-    if (!search || !occ.length) return;
-    const n = occ.length;
-    setSearch({ ...search, index: (search.index + (back ? n - 1 : 1)) % n });
+  /** 一段内容（引用、代码片段）接到输入框末尾，前后空一行，光标放到最后接着写 */
+  const appendInput = (block: string) => {
+    setInput((cur) => `${cur.trimEnd() ? `${cur.trimEnd()}\n\n` : ""}${block}\n\n`);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+      el.scrollTop = el.scrollHeight;
+    });
   };
-
-  // 关键词高亮：用 CSS Custom Highlight 给命中的文字上色，不改 DOM（Markdown 是 innerHTML，插标签会被重渲染冲掉）。
-  // 当前这一处用亮色并滚到它所在的位置；同一处只滚一次，流式输出重渲染时不抢滚动
-  const hlId = useRef(`p${Math.random().toString(36).slice(2)}`).current;
-  const scrolledTo = useRef("");
-  useEffect(() => {
-    const q = search ? fold(search.q.trim()) : "";
-    const root = scrollRef.current;
-    const hits: Range[] = [];
-    let cur: Range | null = null;
-    if (q && root) {
-      const hitKeys = new Set(matches);
-      const inCur: Range[] = [];
-      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        const text = fold(n.nodeValue!);
-        let i = text.indexOf(q);
-        if (i < 0) continue;
-        const key = n.parentElement?.closest<HTMLElement>("[data-key]")?.dataset.key;
-        if (!key || !hitKeys.has(key)) continue;
-        for (; i >= 0; i = text.indexOf(q, i + q.length)) {
-          const r = new Range();
-          r.setStart(n, i);
-          r.setEnd(n, i + q.length);
-          (key === currentMatch ? inCur : hits).push(r);
-        }
-      }
-      // 渲染后的处数可能和纯文字不同（Markdown 转换），按序号就近对应
-      cur = curOcc && inCur.length ? inCur[Math.min(curOcc.n, inCur.length - 1)] : null;
-      hits.push(...inCur.filter((r) => r !== cur));
-      const target = curOcc ? `${q}|${search!.index}|${searchOpt.cs}|${searchOpt.mine}` : "";
-      if (curOcc && scrolledTo.current !== target) {
-        const node = root.querySelector<HTMLElement>(`[data-key="${curOcc.key}"]`);
-        if (!node) setReveal(curOcc.key); // 在更早还没渲染的部分：先展开，渲染后本效果再跑
-        else {
-          scrolledTo.current = target;
-          if (cur) {
-            // 命中在折叠的思考/工具块里：展开它
-            for (let d = cur.startContainer.parentElement?.closest("details"); d; d = d.parentElement?.closest("details")) d.open = true;
-            const box = root.getBoundingClientRect();
-            root.scrollTop += cur.getBoundingClientRect().top - box.top - root.clientHeight / 2;
-          } else node.scrollIntoView({ block: "center" });
-        }
-      }
-    }
-    if (!curOcc) scrolledTo.current = "";
-    setHighlights(hlId, hits, cur ? [cur] : []);
-  }, [search?.q, search?.index, curOcc, matches, shownFrom]);
-  useEffect(() => () => setHighlights(hlId, [], []), []);
-
   /** 把文字以 Markdown 引用插到输入框末尾 */
-  const quote = (text: string) => {
-    const q = text.split("\n").map((l) => `> ${l}`).join("\n");
-    setInput((cur) => `${cur.trimEnd() ? `${cur.trimEnd()}\n\n` : ""}${q}\n\n`);
-    inputRef.current?.focus();
-  };
+  const quote = (text: string) => appendInput(text.split("\n").map((l) => `> ${l}`).join("\n"));
 
   /** 消息上的右键菜单：选中文字 > 链接 > 代码块 > 整条消息 */
   const msgMenu = (e: React.MouseEvent<HTMLElement>, item: Item) => {
@@ -1860,13 +1648,6 @@ export function ChatView(props: Props) {
     else setReveal(pick.key);
   };
 
-  /** 打开搜索框并选中里面的字；对话里选中了一小段单行文字就拿它当关键词（和浏览器一致） */
-  const openSearch = () => {
-    const sel = window.getSelection()?.toString().trim() ?? "";
-    const pick = sel && sel.length <= 100 && !sel.includes("\n") ? sel : null;
-    setSearch((s) => (pick ? { q: pick, index: 0 } : (s ?? { q: "", index: 0 })));
-    requestAnimationFrame(() => searchInputRef.current?.select());
-  };
 
   // 对话窗格里的快捷键（尽量和 IDEA 一致）；全局的在 App 里
   const onPaneKeyDown = (e: React.KeyboardEvent | KeyboardEvent) => {
@@ -1908,52 +1689,16 @@ export function ChatView(props: Props) {
   }, [visible, focused]);
 
   // ---- 输入框：/ 命令与 @ 文件补全 ----
-
-  const updateCompletion = async (value: string, caret: number) => {
-    const before = value.slice(0, caret);
-    if (/^\/\S*$/.test(before)) {
-      const q = before.slice(1).toLowerCase();
-      // 本地命令优先，云端同名命令不重复列出
-      const all = [...LOCAL_COMMANDS, ...state.slashCommands.filter((c) => !LOCAL_COMMANDS.some((l) => l.name === c.name))];
-      const cmds = all.filter((c) => c.name.toLowerCase().startsWith(q)).slice(0, 14);
-      return setCompletion(
-        cmds.length
-          ? {
-              items: cmds.map((c) => c.name),
-              hints: cmds.map((c) => (skillLinks.names.has(c.name) ? `${SKILL_ICON} 技能 · ${c.description ?? ""}` : c.description)),
-              index: 0,
-              start: 0,
-              prefix: "/",
-              typed: before,
-            }
-          : null,
-      );
-    }
-    const at = before.match(/(^|\s)@([^\s@]*)$/);
-    if (!at) return setCompletion(null);
-    if (filesRef.current?.cwd !== cwd) {
-      const gen = viewGen.current;
-      const files = await api.chatFiles(host.id, cwd).catch(() => []);
-      if (gen !== viewGen.current) return;
-      filesRef.current = { cwd, files };
-      // 等列表期间输入或光标变了（删了 @、接着打字、换了会话）：这次的建议作废，由最新的那次输入决定
-      const el = inputRef.current;
-      if (!el || el.value !== value || el.selectionStart !== caret) return;
-    }
-    const q = at[2].toLowerCase();
-    const items = filesRef.current.files.filter((f) => f.toLowerCase().includes(q)).slice(0, 15);
-    setCompletion(items.length ? { items, index: 0, start: caret - at[2].length - 1, prefix: "@", typed: `@${at[2]}` } : null);
-  };
-
-  const accept = (c: Completion) => {
-    const caret = inputRef.current?.selectionStart ?? input.length;
-    // 起点到光标得还是算建议时的那段查询（光标挪进词中间、改过文字都算过时），否则不替换
-    if (input.slice(c.start, caret) !== c.typed) return setCompletion(null);
-    const insert = `${c.prefix}${c.items[c.index]} `;
-    setInput(input.slice(0, c.start) + insert + input.slice(caret));
-    setCompletion(null);
-    inputRef.current?.focus();
-  };
+  const { completion, setCompletion, updateCompletion, accept, filesRef } = useCompletion({
+    hostId: host.id,
+    cwd,
+    slashCommands: state.slashCommands,
+    skillNames: skillLinks.names,
+    inputRef,
+    input,
+    setInput,
+    viewGen,
+  });
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     // Shift+Tab 轮换权限模式（和 Claude Code 命令行一样）
@@ -1980,6 +1725,12 @@ export function ChatView(props: Props) {
     if (hint && e.key === "Tab") {
       e.preventDefault();
       setInput(hint);
+      return;
+    }
+    // 回答进行中按插话键：插进当前这一轮，不排队、不中断
+    if (state.running && isSteerKey(e)) {
+      e.preventDefault();
+      send(input, true);
       return;
     }
     // 发送键按设置：Enter 发送（Shift+Enter 换行，Ctrl+Enter 也发），或只有 Ctrl+Enter 发送（Enter 换行）
@@ -2043,34 +1794,6 @@ export function ChatView(props: Props) {
 
   const keys = sendKeyLabels();
 
-  /** 一条消息：系统提示行，或你的消息 / Claude 的回复 */
-  const renderItem = (item: Item, showRole: boolean) => {
-    const hit = matches.includes(item.key) ? (item.key === currentMatch ? " search-current" : " search-hit") : "";
-    if (item.kind === "system") {
-      return (
-        <div key={item.key} data-key={item.key} className={`chat-system ${item.tone}${hit}`}>
-          {item.text}
-        </div>
-      );
-    }
-    return (
-      <ChatMessage
-        key={item.key}
-        item={item}
-        showRole={showRole}
-        hit={hit}
-        tz={tz}
-        results={state.results}
-        subs={state.subs}
-        onMenu={(e) => msgMenu(e, item)}
-        onCopy={() => copyText(itemText(item))}
-        onImage={(src) =>
-          // 左右切换范围：整段对话里的图
-          setViewImage({ src, list: state.items.flatMap((it) => (it.kind === "system" ? [] : it.blocks.flatMap((b) => (b.type === "image" ? [b.src] : [])))) })
-        }
-      />
-    );
-  };
 
   return (
     <FileLinkContext.Provider value={fileLinks}>
@@ -2248,82 +1971,24 @@ export function ChatView(props: Props) {
               MCP {state.mcpServers.filter((m) => m.status === "connected").length}/{state.mcpServers.length}
             </button>
           )}
-          <div className="menu-anchor">
-            <button
-              ref={commandsBtn}
-              className={`act-btn${showCommands ? " on" : ""}`}
-              title="常用命令：压缩上下文、用量、模型、设置等（输入框打 / 也能用）"
-              onClick={() => setShowCommands(!showCommands)}
-            >
-              <i>⌘</i>
-              <span>命令</span>
-            </button>
-            {showCommands && (
-              // 挂到 body 上并按窗口边界定位：原来右对齐向左长，说明一长就把左半边顶出窗格被裁掉
-              <PopupMenu anchor={commandsBtn} onClose={() => setShowCommands(false)} className="commands-menu">
-                <div className="menu-item" onClick={() => sendText("/compact")}>
-                  <span>压缩上下文</span>
-                  <code className="muted">/compact</code>
-                </div>
-                <div
-                  className="menu-item"
-                  onClick={() => {
-                    setShowCommands(false);
-                    switchTo(emptyState, cwd);
-                  }}
-                >
-                  <span>清空，开新会话</span>
-                  <code className="muted">/clear</code>
-                </div>
-                {PANEL_MENU.map(([name, label]) => (
-                  <div
-                    key={name}
-                    className="menu-item"
-                    onClick={() => {
-                      setShowCommands(false);
-                      openPanel(name);
-                    }}
-                  >
-                    <span>{label}</span>
-                    <code className="muted">/{name}</code>
-                  </div>
-                ))}
-                {catalog.length > 0 && (
-                  <div
-                    className="menu-item"
-                    onClick={() => {
-                      setShowCommands(false);
-                      setShowSkills(true);
-                      loadSkillFiles(true);
-                    }}
-                  >
-                    <span>
-                      {SKILL_ICON} 选择技能…
-                    </span>
-                    <span className="muted menu-hint">共 {catalog.length} 个，技能不在下面的命令里重复列出</span>
-                  </div>
-                )}
-                {state.slashCommands
-                  .filter((c) => c.name !== "compact" && c.name !== "clear" && !LOCAL_COMMANDS.some((l) => l.name === c.name) && !skillLinks.names.has(c.name))
-                  .map((c) => (
-                    <div
-                      key={c.name}
-                      className="menu-item"
-                      title={c.description}
-                      onClick={() => {
-                        setShowCommands(false);
-                        setInput(`/${c.name} `);
-                        inputRef.current?.focus();
-                      }}
-                    >
-                      <code>/{c.name}</code>
-                      {c.description && <span className="muted menu-hint">{c.description}</span>}
-                    </div>
-                  ))}
-                {!state.slashCommands.length && <div className="menu-item muted">正在从云端 claude 读取可用命令…</div>}
-              </PopupMenu>
-            )}
-          </div>
+          <CommandsMenu
+            open={showCommands}
+            onOpen={setShowCommands}
+            slashCommands={state.slashCommands}
+            skillCount={catalog.length}
+            skillNames={skillLinks.names}
+            onCompact={() => sendText("/compact")}
+            onClear={() => switchTo(emptyState, cwd)}
+            onPanel={openPanel}
+            onSkills={() => {
+              setShowSkills(true);
+              loadSkillFiles(true);
+            }}
+            onCommand={(name) => {
+              setInput(`/${name} `);
+              inputRef.current?.focus();
+            }}
+          />
           <button
             className={`act-btn${search ? " on" : ""}`}
             title={kbd("搜索对话（Ctrl+F，F3 / Shift+F3 下一个 / 上一个）")}
@@ -2346,48 +2011,7 @@ export function ChatView(props: Props) {
             <span>分叉</span>
           </button>
         </div>
-        {search && (
-          <div className="chat-search">
-            <input
-              ref={searchInputRef}
-              value={search.q}
-              placeholder="搜索对话内容（Enter 下一个，Shift+Enter 上一个，Esc 关闭）"
-              onChange={(e) => setSearch({ q: e.target.value, index: 0 })}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") setSearch(null);
-                if (e.key === "Enter") stepMatch(e.shiftKey);
-              }}
-            />
-            <button
-              className={`search-opt${searchOpt.cs ? " on" : ""}`}
-              title="区分大小写"
-              aria-pressed={searchOpt.cs}
-              onClick={() => (setSearchOpt((o) => ({ ...o, cs: !o.cs })), setSearch({ ...search, index: 0 }))}
-            >
-              Aa
-            </button>
-            <button
-              className={`search-opt${searchOpt.mine ? " on" : ""}`}
-              title="只搜我的提问"
-              aria-pressed={searchOpt.mine}
-              onClick={() => (setSearchOpt((o) => ({ ...o, mine: !o.mine })), setSearch({ ...search, index: 0 }))}
-            >
-              仅提问
-            </button>
-            <span className="search-count muted small-text" title={matches.length ? `共 ${occ.length} 处，分布在 ${matches.length} 条消息里` : undefined}>
-              {occ.length ? `${(search.index % occ.length) + 1} / ${occ.length}` : search.q ? "无结果" : ""}
-            </span>
-            <button className="icon" title="上一个（Shift+Enter）" disabled={!occ.length} onClick={() => stepMatch(true)}>
-              ↑
-            </button>
-            <button className="icon" title="下一个（Enter）" disabled={!occ.length} onClick={() => stepMatch(false)}>
-              ↓
-            </button>
-            <button className="icon" onClick={() => setSearch(null)}>
-              ×
-            </button>
-          </div>
-        )}
+        <ChatSearchBar s={srch} />
 
         <div
           className={"chat-stage" + (resizing ? " resizing" : "")}
@@ -2431,25 +2055,20 @@ export function ChatView(props: Props) {
               }}
             />
           )}
-          {groupToolRuns(state.items, shownFrom).map((run) => {
-            if (run.length > 1) {
-              const first = run[0].item;
-              return (
-                <ToolGroup
-                  key={first.key}
-                  items={run.map((r) => r.item as Extract<Item, { kind: "assistant" }>)}
-                  showRole={state.items[run[0].idx - 1]?.kind !== "assistant"}
-                  results={state.results}
-                  forceOpen={run.some((r) => r.item.key === currentMatch)}
-                >
-                  {run.map((r) => renderItem(r.item, false))}
-                </ToolGroup>
-              );
-            }
-            const { item, idx } = run[0];
-            // 连续的多条回复（文字、工具调用…）只在第一条上显示角色标
-            return renderItem(item, state.items[idx - 1]?.kind !== item.kind);
-          })}
+          <ChatItemList
+            state={state}
+            shownFrom={shownFrom}
+            tz={tz}
+            matches={matches}
+            currentMatch={currentMatch}
+            changesByTurn={changesByTurn}
+            onMenu={msgMenu}
+            onImage={(src, list) => setViewImage({ src, list })}
+            onReview={(files) => {
+              setPreview(null);
+              setReview(files);
+            }}
+          />
           {linkErr && (
             <LinkAlert
               kind={relinking ? "retry" : "fail"}
@@ -2511,56 +2130,20 @@ export function ChatView(props: Props) {
         </div>
 
         <div className="chat-input">
-          {(images.length > 0 || pastes.length > 0 || skill) && (
-            <div className="chat-attachments">
-              {skill && <SkillChip name={skill} onRemove={() => setSkill(null)} />}
-              {pastes.map((p, i) => (
-                <div key={`p${i}`} className="paste-chip">
-                  <span
-                    title={`${p.slice(0, 600)}${p.length > 600 ? "\n…" : ""}\n\n点击放回输入框编辑`}
-                    onClick={() => {
-                      setInput((v) => (v ? `${v}\n${p}` : p));
-                      setPastes(pastes.filter((_, j) => j !== i));
-                      inputRef.current?.focus();
-                    }}
-                  >
-                    📄 {pasteName(i)} <span className="muted">· {lineCount(p)} 行</span>
-                  </span>
-                  <button className="icon" title="移除" onClick={() => setPastes(pastes.filter((_, j) => j !== i))}>
-                    ×
-                  </button>
-                </div>
-              ))}
-              {images.map((src, i) => (
-                <div key={i} className="chat-thumb">
-                  <img src={src} title="点击查看大图" onClick={() => setViewImage({ src, list: images })} />
-                  <button className="icon" onClick={() => setImages(images.filter((_, j) => j !== i))}>
-                    ×
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-          {completion && (
-            <div className="menu completion">
-              {completion.items.map((c, i) => (
-                <div
-                  key={c}
-                  className={`menu-item ${i === completion.index ? "selected" : ""}`}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    accept({ ...completion, index: i });
-                  }}
-                >
-                  <span>
-                    {completion.prefix}
-                    {c}
-                  </span>
-                  {completion.hints?.[i] && <span className="muted menu-hint">{completion.hints[i]}</span>}
-                </div>
-              ))}
-            </div>
-          )}
+          <InputAttachments
+            skill={skill}
+            onRemoveSkill={() => setSkill(null)}
+            pastes={pastes}
+            onPastes={setPastes}
+            onEditPaste={(p) => {
+              setInput((v) => (v ? `${v}\n${p}` : p));
+              inputRef.current?.focus();
+            }}
+            images={images}
+            onImages={setImages}
+            onViewImage={(src) => setViewImage({ src, list: images })}
+          />
+          {completion && <CompletionMenu completion={completion} onAccept={accept} />}
           {limitAsk && !state.running && (
             <LimitAskCard
               reset={limitAsk.reset}
@@ -2601,7 +2184,9 @@ export function ChatView(props: Props) {
               items={queue}
               paused={queuePaused}
               onChange={setQueue}
+              running={state.running}
               onEditing={setQueueEditing}
+              onSteer={steerQueued}
               onSendNow={sendNow}
               onResume={() => {
                 // 用户手动恢复：不再按上一轮的额度用完拦（自己判断额度已恢复）
@@ -2635,7 +2220,7 @@ export function ChatView(props: Props) {
             className={shownSuggestion() ? "has-suggestion" : undefined}
             placeholder={
               state.running
-                ? "Claude 正在工作，继续发送的消息会进入候补，本轮结束后依次发出"
+                ? `Claude 正在工作：${keys.send} 进入候补（本轮结束后发），${keys.steer} 插话（不中断，插进这一轮）`
                 : (shownSuggestion() ?? `给 Claude 发消息（${keys.send} 发送，${keys.newline} 换行，/ 命令，@ 文件）`)
             }
             title={shownSuggestion() ? `预测的下一步：Tab 填入后可修改，${keys.send} 直接发送；打字时隐藏，删空后会再出现` : undefined}
@@ -2678,8 +2263,17 @@ export function ChatView(props: Props) {
             <button title="从本机选择文件，上传到云主机后把路径插入输入框" disabled={uploading} onClick={attachFiles}>
               {uploading ? "上传中…" : "⊕ 附件"}
             </button>
+            {state.running && (
+              <button
+                title={`插话（${keys.steer}）：不中断，插进正在进行的这一轮，Claude 在下一次工具调用前后看到`}
+                disabled={!input.trim() && !images.length && !pastes.length && !skill}
+                onClick={() => send(input, true)}
+              >
+                ↪ 插话
+              </button>
+            )}
             <button className="primary" disabled={!input.trim() && !images.length && !pastes.length && !skill} onClick={() => send()}>
-              发送
+              {state.running ? "候补" : "发送"}
             </button>
           </div>
         </div>
@@ -2691,8 +2285,22 @@ export function ChatView(props: Props) {
           target={preview}
           onClose={() => setPreview(null)}
           onOpenTerminal={(dir) => props.onRunInTerminal(`cd '${dir.replace(/'/g, `'\\''`)}'`)}
+          onQuote={appendInput}
         />
       )}
+      {review && (
+        <ReviewPanel
+          hostId={host.id}
+          cwd={cwd}
+          files={review}
+          notes={notes}
+          onNotes={setNotes}
+          onClose={() => setReview(null)}
+          onSend={appendInput}
+          onOpenFile={(path) => setPreview({ path, edits: review.find((f) => f.path === path)?.edits })}
+        />
+      )}
+      <SelectionQuote root={scrollRef} pick={(sel) => sel.toString().trim() || null} onQuote={quote} />
       {viewImage && <ImageViewer src={viewImage.src} list={viewImage.list} onClose={closeImage} />}
     </div>
     </SkillContext.Provider>

@@ -1,0 +1,116 @@
+import { Block, ChatState, Item, itemText } from "./chatModel";
+import { ChatMessage, isToolOnly, ToolGroup } from "./ChatParts";
+import { FileChange } from "./review";
+import { copyText } from "./copy";
+import { HostTz } from "./hostTime";
+
+/** 能收进折叠组的块：工具调用（待办清单除外）和思考过程 */
+const foldable = (b: Block) => b.type === "thinking" || (b.type === "tool_use" && b.name !== "TodoWrite");
+
+/**
+ * 一条回复里文字和工具调用混着（「先说一句，再连调几个工具」）：按块切成几段，工具那段才能和前后的工具调用并到一组。
+ * 原 key 给第一段文字（搜索命中、跳转按它找），其余段加后缀；结束标记只留在最后一段
+ */
+function splitMixed(item: Item): Item[] {
+  if (item.kind !== "assistant" || !item.blocks.some((b) => b.type === "tool_use" && foldable(b)) || item.blocks.every(foldable)) return [item];
+  const parts: Block[][] = [];
+  item.blocks.forEach((b, i) => {
+    if (i > 0 && foldable(b) === foldable(item.blocks[i - 1])) parts[parts.length - 1].push(b);
+    else parts.push([b]);
+  });
+  const main = Math.max(0, parts.findIndex((p) => !p.every(foldable)));
+  return parts.map((blocks, i) => ({ ...item, key: i === main ? item.key : `${item.key}#${i}`, blocks, done: i === parts.length - 1 ? item.done : undefined }));
+}
+
+/**
+ * 把要显示的消息切成段：连续两条及以上只含工具调用的（含混合回复里切出来的工具段）成一段折叠显示，其余每条一段。
+ * role：这一段要不要显示角色标（连续的回复只在第一条上显示）
+ */
+function groupToolRuns(items: Item[], from: number) {
+  const runs: { item: Item; idx: number; role: boolean }[][] = [];
+  for (let i = from; i < items.length; i++) {
+    splitMixed(items[i]).forEach((item, part) => {
+      const entry = { item, idx: i, role: part === 0 && items[i - 1]?.kind !== items[i].kind };
+      const last = runs[runs.length - 1];
+      if (isToolOnly(item) && last && isToolOnly(last[last.length - 1].item)) last.push(entry);
+      else runs.push([entry]);
+    });
+  }
+  return runs;
+}
+
+/** 消息列表（从 shownFrom 起）：系统提示行、你的消息、Claude 的回复，连续的工具调用折叠成组 */
+export function ChatItemList(p: {
+  state: ChatState;
+  shownFrom: number;
+  tz: HostTz | null;
+  matches: string[];
+  currentMatch: string | null;
+  /** 每一轮（按这轮最后一条回复的 key）改了哪些文件 */
+  changesByTurn: Map<string, FileChange[]>;
+  onMenu: (e: React.MouseEvent<HTMLElement>, item: Item) => void;
+  /** 看大图：list 为左右切换的范围 */
+  onImage: (src: string, list: string[]) => void;
+  onReview: (files: FileChange[]) => void;
+}) {
+  const { state, matches, currentMatch, changesByTurn } = p;
+
+  /** 一条消息：系统提示行，或你的消息 / Claude 的回复 */
+  const renderItem = (item: Item, showRole: boolean) => {
+    const hit = matches.includes(item.key) ? (item.key === currentMatch ? " search-current" : " search-hit") : "";
+    if (item.kind === "system") {
+      return (
+        <div key={item.key} data-key={item.key} className={`chat-system ${item.tone}${hit}`}>
+          {item.text}
+        </div>
+      );
+    }
+    return (
+      <ChatMessage
+        key={item.key}
+        item={item}
+        showRole={showRole}
+        hit={hit}
+        tz={p.tz}
+        results={state.results}
+        subs={state.subs}
+        onMenu={(e) => p.onMenu(e, item)}
+        onCopy={() => copyText(itemText(item))}
+        onImage={(src) =>
+          // 左右切换范围：整段对话里的图
+          p.onImage(src, state.items.flatMap((it) => (it.kind === "system" ? [] : it.blocks.flatMap((b) => (b.type === "image" ? [b.src] : [])))))
+        }
+        // 混合回复切出来的段 key 带 #序号，按整条回复找
+        changes={item.kind === "assistant" && item.done ? changesByTurn.get(item.key.split("#")[0]) : undefined}
+        onReview={() => {
+          const files = changesByTurn.get(item.key.split("#")[0]);
+          if (files) p.onReview(files);
+        }}
+      />
+    );
+  };
+
+  return (
+    <>
+      {groupToolRuns(state.items, p.shownFrom).map((run) => {
+        if (run.length > 1) {
+          const first = run[0].item;
+          return (
+            <ToolGroup
+              key={first.key}
+              items={run.map((r) => r.item as Extract<Item, { kind: "assistant" }>)}
+              showRole={run[0].role}
+              results={state.results}
+              // 切出来的工具段 key 带 #序号，命中按整条回复算
+              forceOpen={run.some((r) => r.item.key.split("#")[0] === currentMatch)}
+            >
+              {run.map((r) => renderItem(r.item, false))}
+            </ToolGroup>
+          );
+        }
+        // 连续的多条回复（文字、工具调用…）只在第一条上显示角色标
+        return renderItem(run[0].item, run[0].role);
+      })}
+    </>
+  );
+}

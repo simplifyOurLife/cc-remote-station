@@ -115,6 +115,64 @@ pub async fn exists(conn: &Arc<Conn>, cwd: &str, paths: &[String]) -> Result<Vec
     Ok(String::from_utf8_lossy(&out.stdout).lines().map(|l| l == "1").collect())
 }
 
+/// 一个文件相对 git HEAD 的改动（「本轮改动」审查用）
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiff {
+    /// 前端传来的路径（原样，前端按它对上）
+    path: String,
+    /// git：已跟踪文件相对 HEAD 的 diff（可能为空=没有未提交改动）/ untracked：新文件，整份算新增 /
+    /// none：不在 git 仓库里（前端改用工具调用拼的 diff）/ missing：文件不存在
+    status: &'static str,
+    diff: String,
+}
+
+/// 每个文件单独找所在仓库（可能分属不同仓库），单个文件的 diff 最多 300KB
+pub async fn diffs(conn: &Arc<Conn>, cwd: &str, paths: &[String]) -> Result<Vec<FileDiff>> {
+    if paths.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut args = vec![cwd];
+    args.extend(paths.iter().take(200).map(String::as_str));
+    let body = r#"shift; m() { printf '\001%s\001%s\n' "$1" "$2"; }
+for p in "$@"; do
+  q=$(x "$p") || { m "$p" none; continue; }
+  d=$(dirname -- "$q")
+  git -C "$d" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { [ -e "$q" ] && m "$p" none || m "$p" missing; continue; }
+  if git -C "$d" ls-files --error-unmatch -- "$q" >/dev/null 2>&1; then
+    m "$p" git; { git -C "$d" diff --no-color --no-ext-diff HEAD -- "$q" 2>/dev/null || git -C "$d" diff --no-color --no-ext-diff -- "$q"; } | head -c 300000
+  elif [ ! -e "$q" ]; then
+    m "$p" missing
+  else
+    m "$p" untracked; git -C "$d" diff --no-color --no-ext-diff --no-index -- /dev/null "$q" 2>/dev/null | head -c 300000
+  fi
+done"#;
+    let out = conn.exec(&script(body, &args), None).await?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut list: Vec<FileDiff> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        let head = line.strip_prefix('\u{1}').and_then(|l| l.trim_end().split_once('\u{1}'));
+        match head {
+            Some((path, status)) => list.push(FileDiff {
+                path: path.to_string(),
+                status: match status {
+                    "git" => "git",
+                    "untracked" => "untracked",
+                    "missing" => "missing",
+                    _ => "none",
+                },
+                diff: String::new(),
+            }),
+            None => {
+                if let Some(last) = list.last_mut() {
+                    last.diff.push_str(line);
+                }
+            }
+        }
+    }
+    Ok(list)
+}
+
 pub async fn download(conn: &Arc<Conn>, cwd: &str, path: &str, dest: &Path) -> Result<()> {
     let cmd = script(
         r#"p=$(x "$2") || exit 6; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; s=$(stat -c %s -- "$p"); [ "$s" -le "$3" ] || { echo "$s"; exit 5; }; cat -- "$p""#,
