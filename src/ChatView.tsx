@@ -3,6 +3,7 @@ import { ImageViewer } from "./ImageViewer";
 import { FilePreview } from "./FilePreview";
 import { SelectionQuote } from "./SelectionQuote";
 import { ReviewPanel } from "./ReviewPanel";
+import { AgentBar, SubAgentContext, SubAgentPanel } from "./SubAgentPanel";
 import { FileChange, ReviewNote, turnChanges } from "./review";
 import { FileLinkContext, PreviewTarget } from "./fileLinks";
 import { Loading } from "./Loading";
@@ -36,6 +37,7 @@ import {
   splitPastes,
   unwrapPastes,
   withPastes,
+  withQuotes,
   permissionAllow,
   permissionDeny,
   permissionReply,
@@ -187,6 +189,8 @@ export function ChatView(props: Props) {
   const [images, setImages] = useState<string[]>([]);
   /** 粘贴的大段文字，显示成卡片，发送时拼进消息 */
   const [pastes, setPastes] = useState<string[]>([]);
+  /** 引用：输入框上方的卡片，发送时放在你的话前面 */
+  const [quotes, setQuotes] = useState<string[]>([]);
   /** 技能选择器里选中的技能：输入框上方显示标签，发送时变成「/技能名 内容」 */
   const [skill, setSkill] = useState<string | null>(null);
   const [showSkills, setShowSkills] = useState(false);
@@ -237,7 +241,7 @@ export function ChatView(props: Props) {
       modelRef.current = f.model;
       lastModel.current = f.model;
       nearBottom.current = true;
-      switchTo({ ...emptyState, sessionId: f.sessionId, items: f.items, results: f.results, subs: f.subs }, f.cwd);
+      switchTo({ ...emptyState, sessionId: f.sessionId, items: f.items, results: f.results, subs: f.subs, tasks: f.tasks }, f.cwd);
       setShownFrom(Math.max(0, f.items.length - PAGE));
       setState((s) => system(s, `分叉自「${f.title}」：这里发的消息存到新会话，原会话不受影响`));
       propsRef.current.onTitle(`⑂ ${f.title.slice(0, 28)}`);
@@ -458,11 +462,11 @@ export function ChatView(props: Props) {
   /** text 缺省为输入框内容；输入框为空时按 Enter 发预测，就传预测文字。steer：回答进行中插进当前这一轮（不中断） */
   const send = async (typed = input, steer = false) => {
     const imgs = images;
-    const body = withPastes(typed, pastes);
+    const body = withQuotes(withPastes(typed, pastes), quotes);
     // 选了技能：按「/技能名 内容」发，CLI 直接加载这个技能，不用 Claude 再去找
     const text = skill ? `/${skill}${body.trim() ? ` ${body}` : ""}` : body;
     if (!text.trim() && !imgs.length) return;
-    if (!skill && !imgs.length && !pastes.length && runLocalCommand(text)) {
+    if (!skill && !imgs.length && !pastes.length && !quotes.length && runLocalCommand(text)) {
       setInput("");
       setCompletion(null);
       return;
@@ -478,6 +482,7 @@ export function ChatView(props: Props) {
     setInput("");
     setImages([]);
     setPastes([]);
+    setQuotes([]);
     setSkill(null);
     setCompletion(null);
     if (steer && state.running) return steerIn(text, imgs);
@@ -576,6 +581,7 @@ export function ChatView(props: Props) {
     if (!pre) stopChat();
     filesRef.current = null;
     cacheFile.current = null;
+    setAgentView(null);
     sessionIdRef.current = next.sessionId;
     cwdRef.current = nextCwd;
     freshRef.current = !next.sessionId && !next.items.length;
@@ -586,6 +592,7 @@ export function ChatView(props: Props) {
     setInput(loadDraft(next.sessionId, nextCwd));
     setImages([]);
     setPastes([]);
+    setQuotes([]);
     setSkill(null);
     setQueue([]);
     setQueuePaused(false);
@@ -622,7 +629,7 @@ export function ChatView(props: Props) {
   const { suggestion, setSuggestion, suggestQuiet, quietSuggestion } = useSuggestion();
   /** 只在输入框空着、没在回复、没弹补全、没选技能时显示（预测不是给选中的技能写的，Tab、Enter 都不接） */
   const shownSuggestion = () =>
-    suggestion && !suggestQuiet && !skill && !input && !images.length && !pastes.length && !state.running && !completion ? suggestion : null;
+    suggestion && !suggestQuiet && !skill && !input && !images.length && !pastes.length && !quotes.length && !state.running && !completion ? suggestion : null;
   const resumeSeq = useRef(0);
   /** 窗格已关闭：迟到的回执不再切会话、起进程 */
   const closedRef = useRef(false);
@@ -659,7 +666,7 @@ export function ChatView(props: Props) {
         setState((st) =>
           // 工具结果和子代理步骤也要换成新的，否则新增部分的工具卡片找不到结果，一直显示 RUN
           st.items === shown.items
-            ? { ...st, items: h.items, results: h.results, subs: h.subs, lastActive: h.lastActive, usage: { ...st.usage, contextUsed: h.usage.contextUsed } }
+            ? { ...st, items: h.items, results: h.results, subs: h.subs, tasks: h.tasks, lastActive: h.lastActive, usage: { ...st.usage, contextUsed: h.usage.contextUsed } }
             : st,
         );
       },
@@ -901,6 +908,7 @@ export function ChatView(props: Props) {
       items: state.items,
       results: state.results,
       subs: state.subs,
+      tasks: state.tasks,
       cwd,
       title: currentTitle(),
       mode,
@@ -933,11 +941,22 @@ export function ChatView(props: Props) {
   const setPreview = useCallback((t: PreviewTarget | null) => {
     previewReq.current++;
     setPreviewState(t);
-    // 右侧只放一个抽屉：开预览就收起审查
-    if (t) setReview(null);
+    // 右侧只放一个抽屉：开预览就收起审查和子代理
+    if (t) {
+      setReview(null);
+      setAgentView(null);
+    }
   }, []);
   /** 「本轮改动」审查抽屉：哪一轮的文件；和文件预览共用右侧，开一个收另一个 */
   const [review, setReview] = useState<FileChange[] | null>(null);
+  /** 子代理抽屉：看的是哪次 Agent 调用 */
+  const [agentView, setAgentView] = useState<string | null>(null);
+  const openAgent = useCallback((id: string) => {
+    previewReq.current++;
+    setPreviewState(null);
+    setReview(null);
+    setAgentView(id);
+  }, []);
   /** 审查意见：跨轮攒着，放进输入框后清空 */
   const [notes, setNotes] = useState<ReviewNote[]>([]);
   /** 每一轮（按这轮最后一条回复的 key）改了哪些文件 */
@@ -1055,8 +1074,12 @@ export function ChatView(props: Props) {
       el.scrollTop = el.scrollHeight;
     });
   };
-  /** 把文字以 Markdown 引用插到输入框末尾 */
-  const quote = (text: string) => appendInput(text.split("\n").map((l) => `> ${l}`).join("\n"));
+  /** 引用：加一张引用卡片（不往输入框里塞文字），光标回到输入框接着写 */
+  const quote = (text: string) => {
+    if (!text.trim()) return;
+    setQuotes((q) => [...q, text.trim()]);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
 
   /** 消息上的右键菜单：选中文字 > 链接 > 代码块 > 整条消息 */
   const msgMenu = (e: React.MouseEvent<HTMLElement>, item: Item) => {
@@ -1066,7 +1089,7 @@ export function ChatView(props: Props) {
       const short = sel.replace(/\s+/g, " ").slice(0, 16);
       return openMenu(e, [
         { label: "复制", hint: kbd("Ctrl+C"), onClick: () => copyText(sel) },
-        { label: "引用到输入框", onClick: () => quote(sel) },
+        { label: "引用", onClick: () => quote(sel) },
         { label: `在对话中搜索「${short}${sel.length > 16 ? "…" : ""}」`, hint: kbd("Ctrl+F"), onClick: () => setSearch({ q: sel, index: 0 }) },
       ]);
     }
@@ -1091,6 +1114,7 @@ export function ChatView(props: Props) {
                 const s = splitPastes(text);
                 setInput(s.text);
                 setPastes(s.pastes.map((p) => p.body));
+                setQuotes(s.quotes);
                 inputRef.current?.focus();
               },
             },
@@ -1235,6 +1259,7 @@ export function ChatView(props: Props) {
   return (
     <FileLinkContext.Provider value={fileLinks}>
     <SkillContext.Provider value={skillLinks}>
+    <SubAgentContext.Provider value={openAgent}>
     <div ref={paneRef} className={`chat-pane terminal-pane ${focused ? "focused" : ""}`} onMouseDown={props.onFocus} onKeyDown={onPaneKeyDown}>
       {dropHover && <div className="chat-drop">松开上传到云主机，路径插入输入框</div>}
       {firstLoad ? (
@@ -1400,6 +1425,7 @@ export function ChatView(props: Props) {
             onImage={(src, list) => setViewImage({ src, list })}
             onReview={(files) => {
               setPreview(null);
+              setAgentView(null);
               setReview(files);
             }}
           />
@@ -1467,6 +1493,8 @@ export function ChatView(props: Props) {
           <InputAttachments
             skill={skill}
             onRemoveSkill={() => setSkill(null)}
+            quotes={quotes}
+            onQuotes={setQuotes}
             pastes={pastes}
             onPastes={setPastes}
             onEditPaste={(p) => {
@@ -1513,6 +1541,7 @@ export function ChatView(props: Props) {
               }}
             />
           )}
+          <AgentBar state={state} onOpen={openAgent} />
           {queue.length > 0 && (
             <ChatQueue
               items={queue}
@@ -1600,13 +1629,13 @@ export function ChatView(props: Props) {
             {state.running && (
               <button
                 title={`插话（${keys.steer}）：不中断，插进正在进行的这一轮，Claude 在下一次工具调用前后看到`}
-                disabled={!input.trim() && !images.length && !pastes.length && !skill}
+                disabled={!input.trim() && !images.length && !pastes.length && !quotes.length && !skill}
                 onClick={() => send(input, true)}
               >
                 ↪ 插话
               </button>
             )}
-            <button className="primary" disabled={!input.trim() && !images.length && !pastes.length && !skill} onClick={() => send()}>
+            <button className="primary" disabled={!input.trim() && !images.length && !pastes.length && !quotes.length && !skill} onClick={() => send()}>
               {state.running ? "候补" : "发送"}
             </button>
           </div>
@@ -1619,7 +1648,7 @@ export function ChatView(props: Props) {
           target={preview}
           onClose={() => setPreview(null)}
           onOpenTerminal={(dir) => props.onRunInTerminal(`cd '${dir.replace(/'/g, `'\\''`)}'`)}
-          onQuote={appendInput}
+          onQuote={quote}
         />
       )}
       {review && (
@@ -1634,9 +1663,21 @@ export function ChatView(props: Props) {
           onOpenFile={(path) => setPreview({ path, edits: review.find((f) => f.path === path)?.edits })}
         />
       )}
+      {agentView && (
+        <SubAgentPanel
+          hostId={host.id}
+          file={cacheFile.current}
+          id={agentView}
+          state={state}
+          tz={tz}
+          onClose={() => setAgentView(null)}
+          onImage={(src) => setViewImage({ src, list: [src] })}
+        />
+      )}
       <SelectionQuote root={scrollRef} pick={(sel) => sel.toString().trim() || null} onQuote={quote} />
       {viewImage && <ImageViewer src={viewImage.src} list={viewImage.list} onClose={closeImage} />}
     </div>
+    </SubAgentContext.Provider>
     </SkillContext.Provider>
     </FileLinkContext.Provider>
   );

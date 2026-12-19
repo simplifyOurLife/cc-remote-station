@@ -378,7 +378,7 @@ struct Cached {
     lines: Vec<Value>,
 }
 
-const CACHE_V: u32 = 1;
+const CACHE_V: u32 = 2;
 
 fn read_cache(path: &Path) -> Option<Cached> {
     let file = std::fs::File::open(path).ok()?;
@@ -485,8 +485,10 @@ fn write_cache(path: &Path, c: &Cached) -> Result<()> {
 
 /// 读取某个会话的历史，返回瘦身后的用户/Claude 消息行。cache 为本机缓存文件：
 /// - 缓存对得上（文件没变小、读到位置前 4KB 的哈希一致）就只拉新增部分，老会话等于直接读本地；
-/// - 否则（没缓存、文件被重建）取最后 tail 字节重来。
-/// 云端只交到最后一个完整行为止（正在写的半行留到下次），先滤掉界面用不上的大块内部记录再 gzip 传输。
+/// - 否则（没缓存、文件被重建）取瘦身后的最后 tail 字节重来。
+/// 云端只交到最后一个完整行为止（正在写的半行留到下次），先滤掉界面用不上的大块内部记录、
+/// 工具结果里的图片数据（截图一张上百 KB，不滤的话几张就把读取窗口挤满，更早的对话读不到）和思考签名，再 gzip 传输。
+/// 你自己发的图片不滤（历史里要显示）。有 perl 用 perl（11MB 约 0.06 秒），没有退回 sed（约 1 秒）。
 /// 输出第一行是「模式 读到的位置 该位置的校验」，后面是 gzip 数据
 pub async fn history(conn: &Arc<Conn>, file: &str, cache: Option<&Path>, tail: u64) -> Result<Vec<Value>> {
     ensure!(!file.contains("..") && file.ends_with(".jsonl"), "非法的会话文件");
@@ -498,18 +500,29 @@ f=~/.claude/projects/__FILE__
 size=$(stat -c %s -- "$f")
 win() { w=$(( $1 < 4096 ? $1 : 4096 )); tail -c +$(( $1 - w + 1 )) -- "$f" | head -c $w | sha256sum | cut -c1-64; }
 off=__OFF__
+slim() {
+  grep -av '^{"type":"\(api-request-blob\|api-request\|file-history-snapshot\)"' | if command -v perl >/dev/null 2>&1; then
+    perl -pe 's/"signature":"[A-Za-z0-9+\/=]{200,}"/"signature":""/g; s/"(data|base64)":"[A-Za-z0-9+\/=]{200,}"/"$1":""/g if /"tool_use_id":"/'
+  else
+    LC_ALL=C sed -E 's/"signature":"[A-Za-z0-9+\/=]{200,}"/"signature":""/g; /"tool_use_id":"/s/"(data|base64)":"[A-Za-z0-9+\/=]{200,}"/"\1":""/g'
+  fi
+}
+# 增量只拉新增部分；全量从头瘦身后再取最后 __TAIL__ 字节（窗口按瘦身后的大小算，截图不再挤掉更早的对话）
 if [ $off -gt 0 ] && [ $size -ge $off ] && [ "$(win $off)" = "__CHECK__" ]; then
   mode=inc; start=$off
 else
-  mode=full; start=$(( size > __TAIL__ ? size - __TAIL__ : 0 ))
+  mode=full; start=0
 fi
 end=$size
 if [ $end -gt $start ] && [ "$(tail -c +$end -- "$f" | head -c 1 | od -An -tx1 | tr -d ' \n')" != 0a ]; then
   end=$(( end - $(tail -c +$(( start + 1 )) -- "$f" | head -c $(( end - start )) | tail -n 1 | wc -c) ))
 fi
 printf '%s %s %s\n' $mode $end "$(win $end)"
-tail -c +$(( start + 1 )) -- "$f" | head -c $(( end - start )) \
-  | grep -av '^{"type":"\(api-request-blob\|api-request\|file-history-snapshot\)"' | gzip -1
+if [ $mode = inc ]; then
+  tail -c +$(( start + 1 )) -- "$f" | head -c $(( end - start )) | slim
+else
+  head -c $end -- "$f" | slim | tail -c __TAIL__
+fi | gzip -1
 "#
     .replace("__FILE__", &shell_quote(file))
     .replace("__OFF__", &off.to_string())
@@ -625,10 +638,46 @@ pub fn cache_clear(root: &Path) {
 /// CLI 塞进对话的附带消息只留技能说明（带 sourceToolUseID，界面挂到对应的 Skill 卡片上）
 /// 每行带上 uuid 和父节点（压缩点之后父节点为空，接 logicalParentUuid），去掉的行留一个 link 占位接上父子关系，
 /// 供 prune_branches 去掉撤回丢掉的分支
-fn slim_line(mut v: Value) -> Option<Value> {
+fn slim_line(v: Value) -> Option<Value> {
     if v["isSidechain"] == true {
         return None;
     }
+    slim(v)
+}
+
+/// 读某次 Agent 调用的子代理对话。CLI 把子代理存在 <会话文件去掉 .jsonl>/subagents/agent-<id>.jsonl，
+/// 同名 .meta.json 里的 toolUseId 对应主对话里的工具调用（2.1.x 实测）。找不到返回空
+pub async fn subagent(conn: &Arc<Conn>, file: &str, tool_use_id: &str) -> Result<Vec<Value>> {
+    ensure!(!file.contains("..") && file.ends_with(".jsonl"), "非法的会话文件");
+    ensure!(
+        !tool_use_id.is_empty() && tool_use_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+        "非法的工具调用 id"
+    );
+    // 以 {"type": 开头的都是内部记录（api-request-blob 等，占一半以上体积），先在云端滤掉
+    let script = r#"
+d=~/.claude/projects/__DIR__/subagents
+m=$(grep -lF -- '"toolUseId":"__ID__"' "$d"/*.meta.json 2>/dev/null | head -n 1)
+[ -n "$m" ] || exit 0
+grep -av '^{"type":"' -- "${m%.meta.json}.jsonl" | gzip -1
+"#
+    .replace("__DIR__", &shell_quote(file.trim_end_matches(".jsonl")))
+    .replace("__ID__", tool_use_id);
+    let out = conn.exec(&format!("bash -c {}", shell_quote(&script)), None).await?;
+    ensure!(out.code == 0, "读取子代理记录失败：{}", String::from_utf8_lossy(&out.stderr).trim());
+    if out.stdout.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut raw = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&out.stdout[..]), &mut raw).context("解压子代理记录失败")?;
+    Ok(String::from_utf8_lossy(&raw)
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(slim)
+        .filter(|v| matches!(v["type"].as_str(), Some("user" | "assistant")))
+        .collect())
+}
+
+fn slim(mut v: Value) -> Option<Value> {
     let uuid = v["uuid"].take();
     let parent = if v["parentUuid"].is_string() { v["parentUuid"].take() } else { v["logicalParentUuid"].take() };
     let link = |uuid: Value, parent: Value| uuid.is_string().then(|| json!({ "type": "link", "uuid": uuid, "parentUuid": parent }));
@@ -639,6 +688,14 @@ fn slim_line(mut v: Value) -> Option<Value> {
     // 压缩点：界面在这里插一条「上下文已压缩」
     if v["type"] == "system" && v["subtype"] == "compact_boundary" {
         return Some(json!({ "type": "system", "subtype": "compact_boundary", "timestamp": v["timestamp"].take(), "preTokens": v["compactMetadata"]["preTokens"].take(), "uuid": uuid, "parentUuid": parent }));
+    }
+    // 排队消息：进行中插的话，和后台任务（子代理）的结束通知
+    if v["type"] == "attachment" && v["attachment"]["type"] == "queued_command" {
+        let mut prompt = v["attachment"]["prompt"].take();
+        if let Value::String(s) = &mut prompt {
+            clip(s);
+        }
+        return Some(json!({ "type": "attachment", "timestamp": v["timestamp"].take(), "attachment": { "type": "queued_command", "prompt": prompt }, "uuid": uuid, "parentUuid": parent }));
     }
     if !matches!(v["type"].as_str(), Some("user" | "assistant")) {
         return link(uuid, parent);
@@ -680,9 +737,18 @@ fn slim_line(mut v: Value) -> Option<Value> {
         "isCompactSummary": v["isCompactSummary"].take(),
         "isMeta": v["isMeta"].take(),
         "sourceToolUseID": v["sourceToolUseID"].take(),
+        // 子代理结果的统计（工具调用数、用时、token），Agent 卡片上显示
+        "toolUseResult": agent_stats(&v["toolUseResult"]),
         "uuid": uuid,
         "parentUuid": parent,
     }))
+}
+
+fn agent_stats(r: &Value) -> Value {
+    if !r["totalToolUseCount"].is_number() {
+        return Value::Null;
+    }
+    json!({ "totalToolUseCount": r["totalToolUseCount"], "totalDurationMs": r["totalDurationMs"], "totalTokens": r["totalTokens"] })
 }
 
 fn clip(s: &mut String) {

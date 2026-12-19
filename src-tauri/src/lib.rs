@@ -1282,6 +1282,13 @@ async fn chat_history(state: State<'_, AppState>, host_id: String, file: String,
     Ok(lines)
 }
 
+/// 某次 Agent 调用的子代理对话：打开历史会话后点子代理卡片时按需读，不进缓存
+#[tauri::command]
+async fn chat_subagent(state: State<'_, AppState>, host_id: String, file: String, tool_use_id: String) -> CmdResult<Vec<Value>> {
+    let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
+    Ok(chat::subagent(&conn, &file, &tool_use_id).await?)
+}
+
 /// 只读本机缓存（不连云端）：打开会话时先显示，再用 chat_history 补上新增的部分；没缓存返回 None
 #[tauri::command]
 async fn chat_history_cached(state: State<'_, AppState>, host_id: String, file: String) -> CmdResult<Option<Vec<Value>>> {
@@ -1629,6 +1636,7 @@ pub fn run() {
             host_timezone,
             chat_history,
             chat_history_cached,
+            chat_subagent,
             chat_cache_info,
             chat_cache_set_dir,
             chat_cache_clear,

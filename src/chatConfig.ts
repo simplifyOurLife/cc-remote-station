@@ -30,6 +30,7 @@ export interface ChatFork {
   /** 工具结果和子代理步骤：不带的话分叉标签里的工具卡片全显示 RUN */
   results: ChatState["results"];
   subs: ChatState["subs"];
+  tasks: ChatState["tasks"];
   cwd: string;
   title: string;
   mode: PermissionMode;

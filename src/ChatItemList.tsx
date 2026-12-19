@@ -23,7 +23,8 @@ function splitMixed(item: Item): Item[] {
 }
 
 /**
- * 把要显示的消息切成段：连续两条及以上只含工具调用的（含混合回复里切出来的工具段）成一段折叠显示，其余每条一段。
+ * 把要显示的消息切成段：连续只含工具调用的（含混合回复里切出来的工具段）成一段，其余每条一段；
+ * 一段里有两次及以上工具调用就折叠显示（调用方判断）。
  * role：这一段要不要显示角色标（连续的回复只在第一条上显示）
  */
 function groupToolRuns(items: Item[], from: number) {
@@ -74,6 +75,7 @@ export function ChatItemList(p: {
         tz={p.tz}
         results={state.results}
         subs={state.subs}
+        tasks={state.tasks}
         onMenu={(e) => p.onMenu(e, item)}
         onCopy={() => copyText(itemText(item))}
         onImage={(src) =>
@@ -93,7 +95,10 @@ export function ChatItemList(p: {
   return (
     <>
       {groupToolRuns(state.items, p.shownFrom).map((run) => {
-        if (run.length > 1) {
+        // 同一条回复里并行发的几个工具调用（合并成一条消息）也要折叠：按工具调用数算，不按消息条数
+        const first0 = run[0].item;
+        const calls = first0.kind === "assistant" ? first0.blocks.filter((b) => b.type === "tool_use").length : 0;
+        if (run.length > 1 || (isToolOnly(first0) && calls > 1)) {
           const first = run[0].item;
           return (
             <ToolGroup
@@ -101,6 +106,7 @@ export function ChatItemList(p: {
               items={run.map((r) => r.item as Extract<Item, { kind: "assistant" }>)}
               showRole={run[0].role}
               results={state.results}
+              tasks={state.tasks}
               // 切出来的工具段 key 带 #序号，命中按整条回复算
               forceOpen={run.some((r) => r.item.key.split("#")[0] === currentMatch)}
             >

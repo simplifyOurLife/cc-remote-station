@@ -501,6 +501,8 @@ export const api = {
   chatDirs: (hostId: string) => invoke<string[]>("chat_dirs", { hostId }),
   /** quick：没缓存时先显示用，只取最后 1MB、不写缓存 */
   chatHistory: (hostId: string, file: string, quick = false) => invoke<Record<string, any>[]>("chat_history", { hostId, file, quick }),
+  /** 某次 Agent 调用的子代理对话（云端 <会话>/subagents 下的记录）；找不到返回空数组 */
+  chatSubagent: (hostId: string, file: string, toolUseId: string) => invoke<Record<string, any>[]>("chat_subagent", { hostId, file, toolUseId }),
   chatHistoryCached: (hostId: string, file: string) => invoke<Record<string, any>[] | null>("chat_history_cached", { hostId, file }),
   chatCacheInfo: () => invoke<ChatCacheInfo>("chat_cache_info"),
   chatCacheSetDir: (dir: string | null) => invoke<ChatCacheInfo>("chat_cache_set_dir", { dir }),

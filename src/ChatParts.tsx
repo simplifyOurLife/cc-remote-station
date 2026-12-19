@@ -1,7 +1,7 @@
 /** 对话窗格里的展示组件：角色标、单条消息、就绪屏、冷启动/等额度提示卡 */
 import { useContext, useEffect, useRef, useState } from "react";
 import { ChatSession, Host, PermissionMode } from "./api";
-import { ChatState, Item, lineCount, splitPastes } from "./chatModel";
+import { agentInfo, ChatState, isAgentTool, Item, lineCount, quoteTitle, splitPastes } from "./chatModel";
 import { duration, idleText } from "./chatShared";
 import { MODES, WINDOWS } from "./ChatStatus";
 import { hostDateTime, hostShortTime, HostTz, tzLabel } from "./hostTime";
@@ -48,7 +48,20 @@ function UserRole({ at, tz }: { at?: number; tz: HostTz | null }) {
   );
 }
 
-/** 用户消息：粘贴的大段文字显示成可展开的卡片；开头的「/技能名」显示成技能标签 */
+/** 消息里的引用：短的直接显示，超过 6 行折叠成第一行，点开看全部 */
+function QuoteBlock({ text }: { text: string }) {
+  if (lineCount(text) <= 6) return <div className="quote-block">{text}</div>;
+  return (
+    <details className="quote-block">
+      <summary>
+        ❝ {quoteTitle(text)} <span className="muted">· {lineCount(text)} 行</span>
+      </summary>
+      {text}
+    </details>
+  );
+}
+
+/** 用户消息：引用在最前；粘贴的大段文字显示成可展开的卡片；开头的「/技能名」显示成技能标签 */
 function UserText({ text }: { text: string }) {
   const skills = useContext(SkillContext);
   const sk = skills && splitSkill(text, skills.names);
@@ -60,6 +73,9 @@ function UserText({ text }: { text: string }) {
           <SkillChip name={sk.name} />
         </div>
       )}
+      {s.quotes.map((q, i) => (
+        <QuoteBlock key={`q${i}`} text={q} />
+      ))}
       {s.text && <div className="user-text">{s.text}</div>}
       {s.pastes.map((p, i) => (
         <details key={i} className="paste-block">
@@ -83,6 +99,7 @@ export function ChatMessage(p: {
   tz: HostTz | null;
   results: ChatState["results"];
   subs: ChatState["subs"];
+  tasks: ChatState["tasks"];
   onMenu: (e: React.MouseEvent<HTMLElement>) => void;
   onCopy: () => void;
   onImage: (src: string) => void;
@@ -115,7 +132,7 @@ export function ChatMessage(p: {
               <div className="user-text">{b.text}</div>
             </details>
           );
-        return <ToolCard key={i} name={b.name} input={b.input} result={p.results[b.id]} steps={p.subs[b.id]} />;
+        return <ToolCard key={i} id={b.id} name={b.name} input={b.input} result={p.results[b.id]} sub={p.subs[b.id]} task={p.tasks[b.id]} />;
       })}
       {item.kind === "assistant" && item.done && (
         <div className="turn-done" title={hostDateTime(item.done.at / 1000, tz)}>
@@ -154,6 +171,7 @@ export function ToolGroup(p: {
   items: AssistantItem[];
   showRole: boolean;
   results: ChatState["results"];
+  tasks: ChatState["tasks"];
   /** 搜索当前命中在组内时强制展开，好滚过去 */
   forceOpen: boolean;
   children: React.ReactNode;
@@ -163,8 +181,11 @@ export function ToolGroup(p: {
   const counts = new Map<string, number>();
   for (const c of calls) counts.set(shortName(c.name), (counts.get(shortName(c.name)) ?? 0) + 1);
   const names = [...counts].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join("、");
-  const pending = calls.filter((c) => !p.results[c.id]).length;
-  const failed = calls.filter((c) => p.results[c.id]?.isError).length;
+  // 后台子代理的「已启动」回执不算完成
+  const state = (c: (typeof calls)[number]) =>
+    isAgentTool(c.name) ? agentInfo(p.results[c.id], p.tasks[c.id]) : { running: !p.results[c.id], failed: !!p.results[c.id]?.isError };
+  const pending = calls.filter((c) => state(c).running).length;
+  const failed = calls.filter((c) => state(c).failed).length;
   const shown = open || p.forceOpen;
   return (
     <div className={`chat-msg assistant tool-group${p.showRole ? " first" : ""}`}>

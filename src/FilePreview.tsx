@@ -9,8 +9,8 @@ import { RefreshButton, STALE } from "./RefreshButton";
 import { Markdown } from "./Markdown";
 import { Diff } from "./ToolCard";
 import { SelectionQuote } from "./SelectionQuote";
+import { useDrawerWidth } from "./useDrawerWidth";
 
-const WIDTH_KEY = "ccws.previewWidth";
 /** 扩展名 → highlight.js 语言名（同名的不用列） */
 const ALIAS: Record<string, string> = { tsx: "typescript", jsx: "javascript", mjs: "javascript", cjs: "javascript", vue: "xml", htm: "xml", kts: "kotlin" };
 /** 超过这么大不高亮，免得卡住界面 */
@@ -81,7 +81,7 @@ export function FilePreview({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [mode, setMode] = useState<Mode>("code");
-  const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH_KEY)) || 560);
+  const { width, startResize, resetWidth } = useDrawerWidth("ccws.previewWidth", () => 560);
   const codeRef = useRef<HTMLDivElement>(null);
   const isMd = /\.(md|markdown)$/i.test(target.path);
   const fullPath = data?.path ?? target.path;
@@ -160,7 +160,7 @@ export function FilePreview({
       return `\`${shown}:${a === b ? a : `${a}-${b}`}\`\n${fence}${langOf(target.path) ?? ""}\n${code}\n${fence}`;
     }
     const text = sel.toString().trim();
-    return text && `${text.split("\n").map((l) => `> ${l}`).join("\n")}\n（出自 \`${shown}\`）`;
+    return text && `${text}\n（出自 \`${shown}\`）`;
   };
 
   // 滚到要看的行
@@ -183,24 +183,6 @@ export function FilePreview({
     } finally {
       setDownloading(false);
     }
-  };
-
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const x0 = e.clientX;
-    const w0 = width;
-    let w = w0;
-    const move = (ev: PointerEvent) => {
-      w = Math.max(300, Math.min(innerWidth * 0.8, w0 + x0 - ev.clientX));
-      setWidth(w);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      localStorage.setItem(WIDTH_KEY, String(Math.round(w)));
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
   };
 
   const modes: [Mode, string][] = [
@@ -243,7 +225,7 @@ export function FilePreview({
         onClose();
       }}
     >
-      <div className="file-preview-resize" title="拖动调整宽度" onPointerDown={startResize} />
+      <div className="file-preview-resize" title="拖动调整宽度 · 双击恢复默认" onPointerDown={startResize} onDoubleClick={resetWidth} />
       <div className="file-preview-head">
         <div className="file-preview-title">
           <b>{basename(fullPath)}</b>

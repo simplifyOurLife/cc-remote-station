@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, errorText, FileDiff } from "./api";
 import { Loading } from "./Loading";
 import { DiffRow, FileChange, notesMessage, parseUnified, ReviewNote, toolRows } from "./review";
+import { useDrawerWidth } from "./useDrawerWidth";
 
 /**
  * 「本轮改动」审查抽屉：左边改了哪些文件，右边 diff。在 git 仓库里取真实的 git diff（相对 HEAD，Bash 改的也算），
@@ -24,6 +25,7 @@ export function ReviewPanel(p: {
   const [cur, setCur] = useState(p.files[0]?.path ?? "");
   /** 正在写评论的行：文件 + 行在 rows 里的下标 */
   const [editing, setEditing] = useState<{ idx: number; text: string } | null>(null);
+  const { width, startResize, resetWidth } = useDrawerWidth("ccws.reviewWidth", () => Math.min(760, innerWidth * 0.6));
 
   const base = p.cwd.replace(/\/+$/, "");
   const shown = (path: string) => (path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path);
@@ -77,6 +79,7 @@ export function ReviewPanel(p: {
   return (
     <aside
       className="file-preview review-panel"
+      style={{ width }}
       tabIndex={-1}
       onKeyDown={(e) => {
         if (e.key !== "Escape" || editing) return;
@@ -84,6 +87,7 @@ export function ReviewPanel(p: {
         p.onClose();
       }}
     >
+      <div className="file-preview-resize" title="拖动调整宽度 · 双击恢复默认" onPointerDown={startResize} onDoubleClick={resetWidth} />
       <div className="file-preview-head">
         <div className="file-preview-title">
           <b>本轮改动</b>

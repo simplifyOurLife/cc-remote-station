@@ -1,8 +1,9 @@
 import { useContext, useState } from "react";
-import { toolSummary } from "./chatModel";
-import type { PermissionRequest, SubStep, ToolResult } from "./chatModel";
+import { agentInfo, isAgentTool, toolSummary } from "./chatModel";
+import type { AgentTask, PermissionRequest, SubAgent, ToolResult } from "./chatModel";
 import { FileLinkContext, PreviewTarget } from "./fileLinks";
 import { SKILL_ICON, SkillCardBody } from "./Skills";
+import { AgentProgress, agentLabel, SubAgentContext } from "./SubAgentPanel";
 
 const ICONS: Record<string, string> = {
   Bash: "❯",
@@ -16,6 +17,7 @@ const ICONS: Record<string, string> = {
   WebSearch: "🌐",
   TodoWrite: "☑",
   Task: "✦",
+  Agent: "✦",
   Skill: SKILL_ICON,
 };
 
@@ -94,29 +96,41 @@ function ToolInput({ name, input }: { name: string; input: Record<string, any> }
 }
 
 export function ToolCard({
+  id,
   name,
   input,
   result,
-  steps,
+  sub,
+  task,
 }: {
+  id: string;
   name: string;
   input: Record<string, any>;
   result?: ToolResult;
-  /** 子代理（Task）执行过的步骤 */
-  steps?: SubStep[];
+  /** 子代理（Agent 工具）的对话和后台状态 */
+  sub?: SubAgent;
+  task?: AgentTask;
 }) {
   // 待办清单和改文件默认展开（用户最关心），其余默认折叠
   const [open, setOpen] = useState(name === "TodoWrite" || name === "Edit" || name === "MultiEdit");
-  const status = !result ? "pending" : result.isError ? "error" : "ok";
   const links = useContext(FileLinkContext);
   const file = links && fileTarget(name, input);
+  // 子代理卡片点了在右侧抽屉看完整过程；后台跑的「已启动」回执不算完成
+  const openAgent = useContext(SubAgentContext);
+  const agent = isAgentTool(name) && openAgent;
+  const info = agent ? agentInfo(result, task) : null;
+  const status = info
+    ? info.running ? "pending" : info.failed ? "error" : "ok"
+    : !result ? "pending" : result.isError ? "error" : "ok";
   return (
-    <div className={`tool-card ${status}`}>
-      <div className="tool-head" onClick={() => setOpen(!open)}>
+    <div className={`tool-card ${status}${agent ? " agent-card" : ""}`}>
+      <div className="tool-head" title={agent ? "点击查看子代理的完整过程" : undefined} onClick={() => (agent ? agent(id) : setOpen(!open))}>
         <span className="tool-icon">{icon(name)}</span>
         <b>{name}</b>
         <span className="tool-summary">
-          {file ? (
+          {agent ? (
+            agentLabel(input)
+          ) : file ? (
             <span
               className="file-link"
               title="点击预览文件"
@@ -131,9 +145,9 @@ export function ToolCard({
             toolSummary(name, input)
           )}
         </span>
-        {steps && steps.length > 0 && <span className="muted">{steps.filter((s) => s.kind === "tool").length} 步</span>}
-        <span className="tool-status" title={status === "pending" ? "执行中" : status === "error" ? "失败" : "完成"}>
-          {status === "pending" ? "RUN" : status === "error" ? "ERR" : "OK"}
+        {info && <AgentProgress sub={sub} info={info} />}
+        <span className="tool-status" title={info?.unknown ? "记录里没有结束通知，结果未知" : status === "pending" ? "执行中" : status === "error" ? "失败" : "完成"}>
+          {info?.unknown ? "?" : status === "pending" ? "RUN" : status === "error" ? "ERR" : "OK"}
         </span>
       </div>
       {open && (
@@ -142,15 +156,6 @@ export function ToolCard({
             <SkillCardBody input={input} doc={result?.skill} hasResult={!!result?.text} />
           ) : (
             <ToolInput name={name} input={input} />
-          )}
-          {steps && steps.length > 0 && (
-            <ol className="sub-steps">
-              {steps.map((s, i) => (
-                <li key={i} className={s.kind}>
-                  {s.kind === "tool" ? s.text : s.text.slice(0, 300)}
-                </li>
-              ))}
-            </ol>
           )}
           {/* 技能说明已收到时结果只是「已加载」的回执，不重复显示；没收到说明就照常显示结果 */}
           {result?.text && !(name === "Skill" && !result.isError && result.skill) && <Clipped text={result.text} />}

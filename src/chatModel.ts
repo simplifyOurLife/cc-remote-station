@@ -18,7 +18,86 @@ export interface ToolResult {
   isError: boolean;
   /** Skill 工具：CLI 随后塞进对话的技能说明（SKILL.md 正文）和技能目录 */
   skill?: SkillDoc;
+  /** 子代理（Agent 工具）结束时 CLI 报的统计 */
+  agent?: AgentStats;
+  /** 后台子代理：结果只是「已启动」回执，真正的状态和报告看 ChatState.tasks */
+  async?: boolean;
 }
+
+/**
+ * 后台子代理的状态（新版 CLI 默认后台跑子代理，2.1.x 实测）：实时是 system 事件 task_started / task_progress / task_notification，
+ * 历史里是排队消息（queued_command）里的 <task-notification>。status：running / completed / failed / killed，历史里没收到结束通知的是 unknown
+ */
+export interface AgentTask {
+  status: string;
+  tools?: number;
+  ms?: number;
+  tokens?: number;
+  /** 交回主代理的报告 */
+  report?: string;
+}
+
+/** CLI 塞进对话的后台任务结束通知 */
+function taskNote(text: string): { id: string; task: AgentTask; summary?: string } | null {
+  const t = text.trim();
+  if (!t.startsWith("<task-notification>")) return null;
+  const tag = (n: string) => new RegExp(`<${n}>([\\s\\S]*?)</${n}>`).exec(t)?.[1].trim();
+  const num = (n: string) => (tag(n) ? Number(tag(n)) : undefined);
+  const id = tag("tool-use-id");
+  if (!id) return null;
+  return {
+    id,
+    task: { status: tag("status") ?? "completed", tools: num("tool_uses"), ms: num("duration_ms"), tokens: num("subagent_tokens"), report: tag("result") },
+    summary: tag("summary"),
+  };
+}
+
+/** 合并任务状态：没带的字段沿用之前的 */
+function withTask(s: ChatState, id: string, patch: Partial<AgentTask>): ChatState {
+  const prev = s.tasks[id] ?? { status: "running" };
+  const next = { ...prev, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) };
+  return { ...s, tasks: { ...s.tasks, [id]: next } };
+}
+
+/** 结束通知：子代理的记进任务状态；后台命令等别的任务显示一行提示（不把原始 XML 当消息显示） */
+function addTaskNote(s: ChatState, n: NonNullable<ReturnType<typeof taskNote>>): ChatState {
+  const call = findToolUse(s, n.id);
+  if (call && isAgentTool(call.name)) return withTask(s, n.id, n.task);
+  return n.summary ? system(s, `后台任务结束：${n.summary}`) : s;
+}
+
+/** 一次 Agent 调用当前的状态：前台的看工具结果，后台的看任务状态 */
+export function agentInfo(r?: ToolResult, t?: AgentTask) {
+  const running = !r || (!!r.async && (!t || t.status === "running"));
+  const failed = !running && (!!r?.isError || (!!t && !["completed", "unknown"].includes(t.status)));
+  return {
+    running,
+    failed,
+    unknown: !running && t?.status === "unknown",
+    tools: t?.tools ?? r?.agent?.tools,
+    ms: t?.ms ?? r?.agent?.ms,
+    tokens: t?.tokens ?? r?.agent?.tokens,
+    report: r?.async ? t?.report : r?.text,
+  };
+}
+
+export interface AgentStats {
+  tools?: number;
+  ms?: number;
+  tokens?: number;
+}
+
+/** CLI 随子代理结果附带的 toolUseResult（实时事件叫 tool_use_result）里取统计 */
+function agentStats(r: any): AgentStats | undefined {
+  if (typeof r?.totalToolUseCount !== "number") return undefined;
+  return { tools: r.totalToolUseCount, ms: r.totalDurationMs, tokens: r.totalTokens };
+}
+
+/** 后台子代理启动后 Agent 工具的回执开头（2.1.x 实测） */
+const ASYNC_RECEIPT = /^Async agent launched successfully/;
+
+/** 起子代理的工具：新版 CLI 叫 Agent，老版叫 Task */
+export const isAgentTool = (name: string) => name === "Agent" || name === "Task";
 
 export interface SkillDoc {
   dir: string;
@@ -68,10 +147,11 @@ function attachSkill(s: ChatState, id: string | null, doc: SkillDoc, latest: boo
   return { ...s, results: { ...s.results, [id]: { ...(s.results[id] ?? { text: "", isError: false }), skill: doc } } };
 }
 
-/** 子代理（Task 工具）里的一步：只记摘要，展示在对应 Task 卡片里 */
-export interface SubStep {
-  kind: "tool" | "text";
-  text: string;
+/** 子代理（Agent 工具）的完整对话：回复照主对话的样子存，工具结果放在 ChatState.results 里 */
+export interface SubAgent {
+  items: Item[];
+  /** 第一条消息到达的时间（毫秒），运行中计时用 */
+  startedAt: number;
 }
 
 export interface PermissionRequest {
@@ -151,8 +231,10 @@ export interface ChatState {
   /** 正在流式输出、尚未收到完整 assistant 消息的文字 */
   streaming: string;
   results: Record<string, ToolResult>;
-  /** Task 工具 id → 子代理的执行步骤 */
-  subs: Record<string, SubStep[]>;
+  /** Agent 工具 id → 子代理的对话 */
+  subs: Record<string, SubAgent>;
+  /** Agent 工具 id → 后台子代理的状态 */
+  tasks: Record<string, AgentTask>;
   permissions: PermissionRequest[];
   /** 一轮对话是否在进行（进程在轮与轮之间不退出，不能拿进程存活当忙碌） */
   running: boolean;
@@ -184,6 +266,7 @@ export const emptyState: ChatState = {
   streaming: "",
   results: {},
   subs: {},
+  tasks: {},
   permissions: [],
   running: false,
   sessionId: null,
@@ -256,7 +339,7 @@ const CMD_RECORD = new RegExp(String.raw`^(?:<(command-message|command-name|comm
 const CMD_NOTE = new RegExp(String.raw`^<(command-message|local-command-caveat)>${TAG_BODY}</\1>$`);
 
 /** 用户消息里可能混着 tool_result（工具回传）和真正的用户输入 */
-function addUser(s: ChatState, content: any, at?: number, compactSummary?: boolean): ChatState {
+function addUser(s: ChatState, content: any, at?: number, compactSummary?: boolean, toolUseResult?: any): ChatState {
   // CLI 塞进对话的本地记录：压缩摘要不显示（压缩点另有提示），本地命令的回显丢掉、输出转成系统提示
   const text = typeof content === "string" ? content : content?.length === 1 && content[0].type === "text" ? String(content[0].text) : null;
   // 摘要/注入的记忆在不同 CLI 版本里可能是字符串、单块或多块：只看第一个文本块的开头
@@ -271,6 +354,8 @@ function addUser(s: ChatState, content: any, at?: number, compactSummary?: boole
   if (compactSummary || /^(This session is being continued from a previous conversation|<system-reminder>)/.test(first)) return s;
   if (text !== null) {
     const t = text.trim();
+    const note = taskNote(t);
+    if (note) return addTaskNote(s, note);
     const out = /^<local-command-(stdout|stderr)>([\s\S]*)<\/local-command-\1>$/.exec(t);
     if (out) {
       const msg = out[2].trim();
@@ -292,10 +377,17 @@ function addUser(s: ChatState, content: any, at?: number, compactSummary?: boole
   }
   const results = { ...s.results };
   if (Array.isArray(content)) {
+    // toolUseResult 是整条消息的：只有一个工具结果时才对得上
+    const one = content.filter((b: any) => b.type === "tool_result").length === 1;
+    const agent = one ? agentStats(toolUseResult) : undefined;
+    const launched = one && toolUseResult?.status === "async_launched";
     for (const b of content) {
+      if (b.type !== "tool_result") continue;
+      const text = resultText(b.content);
+      // 后台子代理的「已启动」回执：历史瘦身后没有 toolUseResult，按 CLI 回执的固定开头认
+      const async = launched || ASYNC_RECEIPT.test(text) ? true : undefined;
       // 已挂上的技能说明保留（说明先到、结果后到时不被结果盖掉）
-      if (b.type === "tool_result")
-        results[b.tool_use_id] = { text: resultText(b.content), isError: !!b.is_error, skill: results[b.tool_use_id]?.skill };
+      results[b.tool_use_id] = { text, isError: !!b.is_error, skill: results[b.tool_use_id]?.skill, agent, async };
     }
   }
   const blocks = toBlocks(Array.isArray(content) ? content.filter((b: any) => b.type !== "tool_result") : content);
@@ -321,17 +413,63 @@ export function lastUserAt(items: Item[]): number | undefined {
   }
 }
 
-/** 子代理的消息带 parent_tool_use_id：不进主对话，记为对应 Task 卡片里的步骤 */
-function addSub(s: ChatState, parent: string, content: any): ChatState {
-  const steps: SubStep[] = [];
-  const results = { ...s.results };
-  for (const b of Array.isArray(content) ? content : []) {
-    if (b.type === "tool_use") steps.push({ kind: "tool", text: `${b.name}  ${toolSummary(b.name, b.input ?? {})}` });
-    else if (b.type === "text" && b.text?.trim()) steps.push({ kind: "text", text: b.text.trim() });
-    else if (b.type === "tool_result") results[b.tool_use_id] = { text: resultText(b.content), isError: !!b.is_error };
+/**
+ * 子代理的消息（带 parent_tool_use_id）：不进主对话，存进对应 Agent 卡片的子对话。
+ * 用户消息只取工具结果：里面的文字是交给子代理的任务，抽屉里直接显示 Agent 的 prompt 参数
+ */
+function addSub(s: ChatState, parent: string, e: Record<string, any>, at = Date.now()): ChatState {
+  const prev = s.subs[parent] ?? { items: [], startedAt: at };
+  const content = e.message?.content;
+  if (e.type === "assistant") {
+    const items = addAssistant(prev.items, e.message?.id ?? key(), toBlocks(content));
+    return { ...s, subs: { ...s.subs, [parent]: { ...prev, items } } };
   }
-  if (!steps.length) return { ...s, results };
-  return { ...s, results, subs: { ...s.subs, [parent]: [...(s.subs[parent] ?? []), ...steps] } };
+  const results = { ...s.results };
+  for (const b of Array.isArray(content) ? content : [])
+    if (b.type === "tool_result") results[b.tool_use_id] = { text: resultText(b.content), isError: !!b.is_error };
+  return { ...s, results, subs: { ...s.subs, [parent]: prev } };
+}
+
+/** 云端存的子代理记录（chat_subagent 读出的行）转成子对话和它的工具结果 */
+export function subFromLines(lines: Record<string, any>[]): { sub?: SubAgent; results: Record<string, ToolResult> } {
+  let s = emptyState;
+  for (const l of lines) s = addSub(s, "_", l, Date.parse(l.timestamp) || undefined);
+  return { sub: s.subs._, results: s.results };
+}
+
+/** 子代理调过几次工具 */
+export function subToolCount(sub?: SubAgent): number {
+  let n = 0;
+  for (const it of sub?.items ?? []) if (it.kind === "assistant") n += it.blocks.filter((b) => b.type === "tool_use").length;
+  return n;
+}
+
+type ToolUse = Extract<Block, { type: "tool_use" }>;
+
+/** 还在跑的子代理：本轮发起的（前台的还没结果、后台的还没结束），加上更早几轮发起、仍在后台跑的 */
+export function runningAgents(s: ChatState): ToolUse[] {
+  const out: ToolUse[] = [];
+  const live = (b: Block): b is ToolUse => b.type === "tool_use" && isAgentTool(b.name) && agentInfo(s.results[b.id], s.tasks[b.id]).running;
+  for (let i = s.items.length - 1; i >= 0; i--) {
+    const it = s.items[i];
+    if (it.kind === "user" && !it.steer) break;
+    if (it.kind === "assistant") out.unshift(...it.blocks.filter(live));
+  }
+  for (const [id, t] of Object.entries(s.tasks)) {
+    if (t.status !== "running" || out.some((b) => b.id === id)) continue;
+    const b = findToolUse(s, id);
+    if (b && live(b)) out.push(b);
+  }
+  return out;
+}
+
+/** 按 id 找 Agent 调用：主对话里找不到再到各子对话里找（子代理又起了子代理） */
+export function findToolUse(s: ChatState, id: string): ToolUse | null {
+  const lists = [s.items, ...Object.values(s.subs).map((x) => x.items)];
+  for (const items of lists)
+    for (const it of items)
+      if (it.kind === "assistant") for (const b of it.blocks) if (b.type === "tool_use" && b.id === id) return b;
+  return null;
 }
 
 /** 额度恢复后自动续跑发的指令：照搬 CLI 交互模式「Wait here, then continue automatically」到点后发的原文（2.1.339），让 Claude 从中断处接着做、不重做已完成的 */
@@ -377,9 +515,9 @@ export function system(s: ChatState, text: string, tone: "info" | "error" = "inf
 
 /** 处理一条来自云端 claude 的事件 */
 export function reduce(s: ChatState, e: Record<string, any>): ChatState {
-  // 子代理的 assistant / user 消息归到对应 Task 卡片
+  // 子代理的 assistant / user 消息归到对应 Agent 卡片
   if ((e.type === "assistant" || e.type === "user") && e.parent_tool_use_id) {
-    return addSub(s, e.parent_tool_use_id, e.message?.content);
+    return addSub(s, e.parent_tool_use_id, e);
   }
   switch (e.type) {
     case "system":
@@ -396,6 +534,17 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
       }
       // 压缩不产生 assistant 回复，上下文大小不会自己更新：先清空，ChatView 随即查 get_context_usage 补上实际值
       if (e.subtype === "compact_boundary") return system(afterCompact(s), compactNote(e.compact_metadata?.pre_tokens));
+      // 后台子代理的进度：只记 Agent 调用的（后台命令也会报，记了也不显示）
+      if (e.tool_use_id && (e.subtype === "task_started" || e.subtype === "task_progress" || e.subtype === "task_notification")) {
+        const u = e.usage ?? {};
+        return withTask(s, e.tool_use_id, {
+          status: e.subtype === "task_notification" ? e.status ?? "completed" : "running",
+          tools: u.tool_uses,
+          ms: u.duration_ms,
+          tokens: u.total_tokens,
+          report: e.subtype === "task_notification" && e.summary_is_report ? e.summary : undefined,
+        });
+      }
       return s;
     case "stream_event": {
       // 子代理的流式片段不显示在主对话里
@@ -419,7 +568,7 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
       // 只有 CLI 合成的消息（isSynthetic）才可能是技能说明；普通用户消息开头碰巧是这行字也照常显示
       const doc = e.isSynthetic === true ? skillDoc(e.message?.content) : null;
       if (doc) return attachSkill(s, e.sourceToolUseID ?? null, doc, true);
-      return addUser(s, e.message?.content, undefined, e.isCompactSummary);
+      return addUser(s, e.message?.content, undefined, e.isCompactSummary, e.tool_use_result ?? e.toolUseResult);
     }
     case "rate_limit_event": {
       const list = rateLimitsOf(e.rate_limit_info ?? {});
@@ -585,13 +734,15 @@ export function fromHistory(lines: Record<string, any>[]): ChatState {
     if (l.isMeta) continue;
     if (l.type === "user") {
       const before = s.items;
-      s = addUser(s, l.message?.content, t || undefined, l.isCompactSummary);
+      s = addUser(s, l.message?.content, t || undefined, l.isCompactSummary, l.toolUseResult);
       // 新的一轮（不是只带工具结果、也不是本地命令输出的用户行）：结算上一轮
       if (s.items.length > before.length && s.items[s.items.length - 1].kind === "user") {
         s = { ...s, items: [...endTurn(before), s.items[s.items.length - 1]] };
         turnStart = t || null;
         lastReply = null;
       }
+    } else if (l.type === "attachment" && l.attachment?.type === "queued_command" && taskNote(String(l.attachment.prompt ?? ""))) {
+      s = addTaskNote(s, taskNote(l.attachment.prompt)!);
     } else if (l.type === "attachment" && l.attachment?.type === "queued_command" && typeof l.attachment.prompt === "string") {
       // 回答进行中插进来的话（本应用的插话、CLI 里边跑边打的字）：属于当前这一轮，不结算
       s = { ...s, items: [...s.items, { kind: "user", key: key(), blocks: [{ type: "text", text: l.attachment.prompt }], at: t || undefined, steer: true }] };
@@ -604,7 +755,10 @@ export function fromHistory(lines: Record<string, any>[]): ChatState {
       s = withContext({ ...s, items: addAssistant(s.items, l.message?.id ?? key(), toBlocks(l.message?.content)) }, l.message?.usage);
     }
   }
-  return { ...s, items: endTurn(s.items) };
+  // 记录里没等到结束通知的后台子代理：进程已经不在了，不知道结果，不再显示运行中
+  const tasks = { ...s.tasks };
+  for (const [id, r] of Object.entries(s.results)) if (r.async && !tasks[id]) tasks[id] = { status: "unknown" };
+  return { ...s, tasks, items: endTurn(s.items) };
 }
 
 /** 一条消息里的纯文字（复制、搜索用） */
@@ -637,10 +791,21 @@ export function toMarkdown(s: ChatState, title: string): string {
 }
 
 // ---- 粘贴的大段文字：输入框里折叠成卡片，发送时包成 <pasted_text> 拼在消息末尾 ----
+// ---- 引用：输入框上方的引用卡片，发送时包成 <quoted_text> 放在消息开头 ----
 
-export const isLongPaste = (t: string) => t.length > 2000 || t.split("\n").length > 30;
+/** 只按字数算：行多但字少的（几十行短日志）照常留在输入框里 */
+export const isLongPaste = (t: string) => t.length > 2000;
 
 const PASTED_RE = /<pasted_text name="([^"]*)">\n([\s\S]*?)\n<\/pasted_text>/g;
+const QUOTED_RE = /<quoted_text>\n([\s\S]*?)\n<\/quoted_text>/g;
+
+/** 引用放在你的话前面（像回复邮件），一段一个 */
+export function withQuotes(text: string, quotes: string[]): string {
+  return [...quotes.map((q) => `<quoted_text>\n${q}\n</quoted_text>`), text].filter((s) => s.trim()).join("\n\n");
+}
+
+/** 引用卡片上的一行摘要：第一行非空文字 */
+export const quoteTitle = (q: string) => (q.split("\n").find((l) => l.trim()) ?? "").trim();
 
 export const pasteName = (i: number) => `粘贴文本${i + 1}.txt`;
 
@@ -651,18 +816,24 @@ export function withPastes(text: string, pastes: string[]): string {
   return [text.trim() ? text : "", ...blocks].filter(Boolean).join("\n\n");
 }
 
-/** 拆成正文和粘贴块，用于渲染卡片、重新编辑 */
-export function splitPastes(text: string): { text: string; pastes: { name: string; body: string }[] } {
+/** 拆成正文、粘贴块和引用，用于渲染卡片、重新编辑 */
+export function splitPastes(text: string): { text: string; pastes: { name: string; body: string }[]; quotes: string[] } {
   const pastes: { name: string; body: string }[] = [];
-  const rest = text.replace(PASTED_RE, (_, name, body) => (pastes.push({ name, body }), "")).trim();
-  return { text: rest, pastes };
+  const quotes: string[] = [];
+  const rest = text
+    .replace(QUOTED_RE, (_, body) => (quotes.push(body), ""))
+    .replace(PASTED_RE, (_, name, body) => (pastes.push({ name, body }), ""))
+    .trim();
+  return { text: rest, pastes, quotes };
 }
 
-/** 一行展示用：粘贴块压成「📄 文件名」 */
-export const collapsePastes = (text: string) => text.replace(PASTED_RE, (_, name) => `📄 ${name}`);
+/** 一行展示用：粘贴块压成「📄 文件名」，引用压成「❝ 第一行」 */
+export const collapsePastes = (text: string) =>
+  text.replace(QUOTED_RE, (_, body) => `❝ ${quoteTitle(body)}`).replace(PASTED_RE, (_, name) => `📄 ${name}`);
 
-/** 复制用：去掉标记只留粘贴的原文 */
-export const unwrapPastes = (text: string) => text.replace(PASTED_RE, (_, __, body) => body);
+/** 复制用：去掉标记，粘贴的留原文，引用换成 Markdown 引用 */
+export const unwrapPastes = (text: string) =>
+  text.replace(QUOTED_RE, (_, body: string) => body.split("\n").map((l) => `> ${l}`).join("\n")).replace(PASTED_RE, (_, __, body) => body);
 
 // ---- 发往云端的消息 ----
 
