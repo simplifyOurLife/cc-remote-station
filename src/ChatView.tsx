@@ -8,58 +8,30 @@ import { FileLinkContext, PreviewTarget } from "./fileLinks";
 import { Loading } from "./Loading";
 import { ConnectScreen } from "./ConnectScreen";
 import { LinkAlert, LinkFailure } from "./LinkAlert";
-import { hostShortTime, useHostTz } from "./hostTime";
-import { AutoWaitNotice, ClaudeRole, ColdNotice, Elapsed, LimitAskCard, LimitChoice, ReadyScreen } from "./ChatParts";
+import { useHostTz } from "./hostTime";
+import { AutoWaitNotice, ClaudeRole, ColdNotice, Elapsed, LimitAskCard, ReadyScreen } from "./ChatParts";
 import { SessionPicker, SessionSidebar } from "./SessionSidebar";
-import {
-  basename,
-  cacheSessions,
-  cachedSessions,
-  draftKey,
-  limitResetAt,
-  rejectedWindows,
-  switchTarget,
-  loadTitles,
-  loadUsage,
-  rememberSessionPrefs,
-  saveUsage,
-  sessionPrefs,
-  TITLES_EVENT,
-  TITLES_KEY,
-  withSavedUsage,
-} from "./chatShared";
-import { Channel } from "@tauri-apps/api/core";
-
+import { basename, draftKey, switchTarget, loadTitles, loadUsage, rememberSessionPrefs, saveUsage, sessionPrefs, withSavedUsage } from "./chatShared";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { ask, choose } from "./modal";
 import { PlanCard, QuestionCard } from "./InteractiveCards";
 import { api, BUILTIN_NAME, ChatSession, commandModeLabel, ConnState, errorText, Host, PermissionMode, SkillFile } from "./api";
 import { buildCatalog, cachedSkillNames, cacheSkillNames, SKILL_ICON, SkillContext, SkillLinks, SkillPicker } from "./Skills";
 import {
-  addAutoResume,
   addSteer,
   addLocalUser,
-  AUTO_RESUME_NOTE,
-  AUTO_RESUME_PROMPT,
-  MODEL_SWITCH_PROMPT,
+  addAutoResume,
   ChatState,
   collapsePastes,
   contextRequest,
   controlRequest,
   emptyState,
-  FLAGS_PREFIX,
-  flagsRequest,
   fromHistory,
-  initializeRequest,
   isLongPaste,
   Item,
   itemText,
   lastUserAt,
-  MCP_ACTION_PREFIX,
-  mcpActionRequest,
-  mcpStatusRequest,
   PermissionRequest,
   splitPastes,
   unwrapPastes,
@@ -75,42 +47,31 @@ import {
   userMessage,
 } from "./chatModel";
 import { Markdown } from "./Markdown";
-import { AgentsPanel, ConfigPanel, ContextPanel, ModelPanel, OutputStylePanel, StatusPanel, UsagePanel } from "./NativePanels";
-import { McpPanel } from "./McpPanel";
-import { Combo } from "./Select";
 import { ChatMinimap } from "./ChatMinimap";
-import { ChatQueue, Queued, queued } from "./ChatQueue";
+import { ChatQueue, queued } from "./ChatQueue";
 import { openMenu, selectedText } from "./ContextMenu";
 import { copyText } from "./copy";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChatStatus, nextMode } from "./ChatStatus";
 import { PermissionCard } from "./ToolCard";
 import { kbd, modKey } from "./platform";
-import { coldEstimate, observeQuota, startCold } from "./quota";
-import { isSendKey, isSteerKey, limitAction, promptSuggestionsOn, sendKeyLabels, setLimitAction } from "./prefs";
-import {
-  CACHE_TTL_MS,
-  ChatFork,
-  COLD_HEAVY_TOKENS,
-  COLD_WARN_TOKENS,
-  HOT_COMPACT_TOKENS,
-  LOCAL_COMMANDS,
-  MODELS,
-  NativePanel,
-  NO_SKILL_FILES,
-  PAGE,
-  sameLines,
-  SESSIONS_KEY,
-  STALE,
-  SUGGEST_QUIET_MS,
-} from "./chatConfig";
+import { coldEstimate, observeQuota } from "./quota";
+import { isSendKey, isSteerKey, promptSuggestionsOn, sendKeyLabels } from "./prefs";
+import { CACHE_TTL_MS, ChatFork, COLD_HEAVY_TOKENS, HOT_COMPACT_TOKENS, LOCAL_COMMANDS, NO_SKILL_FILES, PAGE, sameLines, STALE } from "./chatConfig";
 import { useChatWidth } from "./useChatWidth";
 import { useFileLinks } from "./useFileLinks";
 import { ChatSearchBar, useChatSearch } from "./ChatSearch";
 import { CompletionMenu, InputAttachments, useCompletion } from "./ChatInputParts";
 import { CommandsMenu } from "./CommandsMenu";
 import { ChatItemList } from "./ChatItemList";
-
+import { useChatProcess } from "./useChatProcess";
+import { ChatPanels, useChatPanels } from "./ChatPanels";
+import { useTurnQueue } from "./useTurnQueue";
+import { useColdStart, useSuggestion } from "./useColdStart";
+import { useChatScroll } from "./useChatScroll";
+import { useSessionList } from "./useSessionList";
+import { useFileDrop } from "./useFileDrop";
+import { ChatToolbar } from "./ChatToolbar";
 
 interface Props {
   host: Host;
@@ -151,6 +112,11 @@ interface Props {
   onEditHost?: () => void;
 }
 
+/**
+ * 对话窗格的组合层：各块状态在 use* hook 里（进程 useChatProcess、面板 useChatPanels、候补与额度 useTurnQueue、
+ * 冷启动 useColdStart、滚动 useChatScroll、会话列表 useSessionList），这里负责会话载入/切换、发送和事件分发。
+ * 注意 hook 的调用位置决定 effect 执行顺序，挪动前看各 hook 的说明
+ */
 export function ChatView(props: Props) {
   const { host, visible, focused } = props;
   const propsRef = useRef(props);
@@ -162,7 +128,6 @@ export function ChatView(props: Props) {
   const freshRef = useRef(true);
   /** 云主机时区：历史会话、额度重置等时间按 Claude 运行的地方显示 */
   const tz = useHostTz(host.id);
-  const chatIdRef = useRef<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   sessionIdRef.current = state.sessionId;
   const itemsRef = useRef(state.items);
@@ -179,11 +144,6 @@ export function ChatView(props: Props) {
   cwdRef.current = cwd;
   modeRef.current = mode;
   modelRef.current = model;
-  const [sessions, setSessions] = useState<ChatSession[] | null>(null);
-  // 事件回调是启动进程时的闭包，读列表要走 ref
-  const sessionsRef = useRef(sessions);
-  sessionsRef.current = sessions;
-  const listedFor = useRef<string | null>(null);
   /** 刚打开、云端 claude 还没响应时显示启动画面 */
   const [booting, setBooting] = useState(true);
   /** 启动画面是因为云端有了正常响应才收起的（才播「对焦」收尾；失败/超时直接收掉） */
@@ -196,7 +156,6 @@ export function ChatView(props: Props) {
   const [relinking, setRelinking] = useState(false);
   /** 第几次尝试连接（卡片上的「第 N 次失败」） */
   const linkTry = useRef(1);
-  const [sessionsFailed, setSessionsFailed] = useState(false);
   const linkFailed = (e: unknown, done = true) => {
     if (done) setRelinking(false);
     setLinkErr({ message: errorText(e), fails: linkTry.current, at: Date.now() });
@@ -209,29 +168,21 @@ export function ChatView(props: Props) {
       if (Object.keys(extra).length) setState((s) => ({ ...s, ...extra }));
     } else setState((s) => system({ ...s, ...extra }, `${prefix}：${errorText(e)}`, "error"));
   };
-  /** 左侧会话列表展开/收起（记在本机，所有对话共用） */
-  const [showSessions, setShowSessionsState] = useState(() => {
-    try {
-      return localStorage.getItem(SESSIONS_KEY) !== "0";
-    } catch {
-      return true;
-    }
+  const list = useSessionList({
+    hostId: host.id,
+    hostDir: host.dir,
+    startDir,
+    sessionId: state.sessionId,
+    sessionIdRef,
+    cwd,
+    onTitle: (t) => propsRef.current.onTitle(t),
+    onError: (e) => {
+      // 还没连上：和启动失败合成一张卡片（是否重连完毕以启动结果为准）
+      if (!bootOk.current) linkFailed(e, false);
+      else setState((s) => system(s, `读取历史会话失败：${errorText(e)}`, "error"));
+    },
   });
-  const setShowSessions = (show: boolean) => {
-    setShowSessionsState(show);
-    try {
-      localStorage.setItem(SESSIONS_KEY, show ? "1" : "0");
-    } catch {
-      // 存不下只是下次打开恢复展开
-    }
-  };
-  /** 左侧的工作目录：只列这个目录的历史会话，「新对话」也在这里开始；allDirs 时列全部目录 */
-  const [listDir, setListDir] = useState(startDir);
-  const [allDirs, setAllDirs] = useState(false);
-  /** 云端 Claude 最近用过的目录（目录下拉的建议）；还在读为 null */
-  const [recentDirs, setRecentDirs] = useState<string[] | null>(null);
-  /** 最近一次读取的条件，刷新、删除后按它重读；序号用来丢弃过时的响应 */
-  const listQuery = useRef<{ dir: string | null; seq: number }>({ dir: startDir, seq: 0 });
+  const { sessions, titles, loadSessions, showSessions, setShowSessions } = list;
   const [input, setInput] = useState("");
   const [images, setImages] = useState<string[]>([]);
   /** 粘贴的大段文字，显示成卡片，发送时拼进消息 */
@@ -244,51 +195,24 @@ export function ChatView(props: Props) {
   const [skillFiles, setSkillFiles] = useState<{ cwd: string; files: SkillFile[]; error?: string } | null>(null);
   /** 技能扫描序号：只有最后发起的一次能写 skillFiles */
   const skillScan = useRef(0);
-  /** 回答进行中发的消息先候补，不插进正在进行的这一轮；中断后暂停，编辑时也先不发 */
-  const [queue, setQueue] = useState<Queued[]>([]);
-  const [queuePaused, setQueuePaused] = useState(false);
-  const [queueEditing, setQueueEditing] = useState<number | null>(null);
-  /** 下次启动进程时带 --fork-session：在新会话里接着当前历史聊 */
-  const forkRef = useRef(false);
-  /**
-   * 没缓存的会话在读历史时已提前按它启动了进程：事件先攒着，切过去后再回放（不然会落进旧对话的状态）。
-   * 启动参数存在这里，不读 ref：预热期间界面还是原会话，重新渲染会把 ref 写回原会话的值。
-   * id：按它起来的进程，切过去时只复用这个进程
-   */
-  const early = useRef<{
-    sessionId: string;
-    cwd: string;
-    mode: PermissionMode;
-    model: string;
-    events: Record<string, any>[];
-    id?: string;
-  } | null>(null);
-  /** 第几代进程：切会话、关窗格时加一，迟到的启动结果和旧进程的事件按代丢掉 */
-  const genRef = useRef(0);
-  /** 正在进行的启动 */
-  const startingRef = useRef<Promise<string> | null>(null);
-  const [titles, setTitles] = useState<Record<string, string>>(loadTitles);
-  const [sessionFilter, setSessionFilter] = useState("");
+  const proc = useChatProcess({
+    hostId: host.id,
+    args: () => ({ cwd: cwdRef.current, resume: sessionIdRef.current, model: modelRef.current, mode: modeRef.current }),
+    onEvent: (e) => onEvent(e),
+    onConn: (st) => propsRef.current.onConn(st),
+    onWriteError: (message) => setState((s) => system(s, message, "error")),
+  });
+  const { chatIdRef, early, genRef, startingRef, forkRef, ensureStarted, stopChat, write } = proc;
   const paneRef = useRef<HTMLDivElement>(null);
   const [showCommands, setShowCommands] = useState(false);
   const [uploading, setUploading] = useState(false);
-  /** /resume 的会话选择框：q 为过滤关键词 */
-  const [picker, setPicker] = useState<{ q: string; index: number } | null>(null);
-  const [showMcp, setShowMcp] = useState(false);
-  /** 正在重连/启停的 MCP 服务器 */
-  const [mcpPending, setMcpPending] = useState<string | null>(null);
-  /** 打开中的原生命令面板（/usage /context /model /status） */
-  const [panel, setPanel] = useState<NativePanel | null>(null);
-  const panelRef = useRef(panel);
-  panelRef.current = panel;
-  /** 用户在本窗格选过的会话级设置（思考强度、输出风格）：进程重启（换会话、分叉）后重新应用 */
-  const flagsRef = useRef<Record<string, string>>({});
+  const panels = useChatPanels({ proc, native: state.native, setState, startFailed });
+  const { openPanel, refreshPanel, cancelPanels, applyFlag, changeEffort, openMcp } = panels;
 
   // 会话有了 id 后，把当前权限模式和模型记到这个会话上（下次继续时恢复）
   useEffect(() => {
     if (state.sessionId) rememberSessionPrefs(state.sessionId, { mode, model });
   }, [state.sessionId, mode, model]);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const { chatWidth, resizing, startResize, resetWidth } = useChatWidth();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // 输入框按内容实际高度自动长高（长段文字折行也算），最多约 10 行，再多就滚动
@@ -302,11 +226,7 @@ export function ChatView(props: Props) {
 
   // 打开即预热：后台启动云端 claude 并拿命令列表；关标签时结束它
   useEffect(() => {
-    loadSessions(listQuery.current.dir);
-    api
-      .chatDirs(host.id)
-      .then(setRecentDirs)
-      .catch(() => setRecentDirs([]));
+    loadSessions(list.listQuery.current.dir);
     const f = props.initialFork;
     if (f) {
       // 分叉标签：沿用原会话的消息和设置，第一次启动带 --fork-session，之后发的消息都进新会话
@@ -353,7 +273,6 @@ export function ChatView(props: Props) {
     return () => clearTimeout(timer);
   }, []);
 
-  // 草稿按主机+目录保存，切回来或重启应用都还在
   // 就绪屏上的本机能力状态：打开时读一次设置（开放目录数、命令模式），主机是否转发内置能力看主机配置
   const [local, setLocal] = useState<{ on: boolean; roots: number; cmd: string } | null>(null);
   useEffect(() => {
@@ -369,6 +288,7 @@ export function ChatView(props: Props) {
       .catch(() => {});
   }, [host]);
 
+  // 草稿按主机+目录保存，切回来或重启应用都还在
   /** 草稿按会话存（还没有会话 id 的新对话按目录），切会话时换成那个会话的草稿 */
   const loadDraft = (sessionId: string | null, dir: string) => {
     try {
@@ -392,92 +312,14 @@ export function ChatView(props: Props) {
     }
   }, [input]);
 
-  // 新内容到达时，若用户本来就在底部则跟随滚动
-  const nearBottom = useRef(true);
-  const runningRef = useRef(false);
-  runningRef.current = state.running;
-  /** 用户翻到上面时又有了新内容：显示「跳到最新」 */
-  const [behind, setBehind] = useState(false);
-  /** 翻上去超过半屏：没有新内容也给一个「回到底部」 */
-  const [away, setAway] = useState(false);
-  const toBottom = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    nearBottom.current = true;
-    setBehind(false);
-    el.scrollTop = el.scrollHeight;
-  };
-  // 内容高度的任何变化都要跟：不只是新消息，还有工具结果、子代理步骤、Markdown/图片渲染完撑高。
-  // 只盯 React 状态会漏掉这些，落后超过阈值后就再也不跟了
-  useEffect(() => {
-    const el = scrollRef.current!;
-    const follow = () => {
-      if (earlierLoaded.current) earlierLoaded.current = false;
-      else if (nearBottom.current) el.scrollTop = el.scrollHeight;
-      // 只有回答进行中才算「有新内容」；回答完后翻上去展开卡片、图片加载撑高都不算
-      else if (runningRef.current) setBehind(true);
-    };
-    const mo = new MutationObserver(follow);
-    mo.observe(el, { childList: true, subtree: true, characterData: true });
-    el.addEventListener("load", follow, true);
-    return () => {
-      mo.disconnect();
-      el.removeEventListener("load", follow, true);
-    };
-  }, []);
-  // 等你审批/回答的卡片一定要看到，翻到上面了也拉回来
-  const permCount = state.permissions.length;
-  const prevPermCount = useRef(0);
-  useEffect(() => {
-    if (permCount > prevPermCount.current) toBottom();
-    prevPermCount.current = permCount;
-  }, [permCount]);
-  // 隐藏的标签页里滚不动，切回来时补一次
-  useEffect(() => {
-    if (visible && nearBottom.current) toBottom();
-  }, [visible]);
+  const scroll = useChatScroll({ running: state.running, permissionCount: state.permissions.length, visible });
+  const { scrollRef, nearBottom, toBottom, shownFrom, setShownFrom } = scroll;
 
   useEffect(() => {
     if (visible && focused) inputRef.current?.focus();
   }, [visible, focused]);
 
-  /** 读历史会话：dir 为 null 时读全部目录；不传则按上次的条件重读 */
-  const loadSessions = (dir: string | null = listQuery.current.dir) => {
-    const seq = listQuery.current.seq + 1;
-    listQuery.current = { dir, seq };
-    // 重命名只存本机，刷新时也重读一次（兜底：万一错过了其他窗格的广播）
-    setTitles(loadTitles());
-    // 先显示上次的列表，云端结果回来再替换（高延迟链路上要等好几个来回）
-    setSessions(cachedSessions(host.id, dir));
-    return api
-      .chatSessions(host.id, dir)
-      .then((list) => {
-        if (listQuery.current.seq !== seq) return;
-        setSessions(list);
-        setSessionsFailed(false);
-        cacheSessions(host.id, dir, list);
-        return `> 已刷新 · ${list.length} 个会话`;
-      })
-      .catch((e) => {
-        if (listQuery.current.seq !== seq) return;
-        setSessions([]);
-        setSessionsFailed(true);
-        // 还没连上：和启动失败合成一张卡片（是否重连完毕以启动结果为准）
-        if (!bootOk.current) linkFailed(e, false);
-        else setState((s) => system(s, `读取历史会话失败：${errorText(e)}`, "error"));
-        return false as const;
-      });
-  };
-
-  /** 左侧切换目录：只看这个目录的会话 */
-  const showDir = (dir: string) => {
-    const d = dir.trim() || "~";
-    setListDir(d);
-    setAllDirs(false);
-    if (d !== listQuery.current.dir) loadSessions(d);
-  };
-
-  // 连接状态报给主机页（启动云端 claude 时连接中，收到第一个响应算连上，见 ensureStarted / onEvent）；关窗格时撤掉
+  // 连接状态报给主机页（启动云端 claude 时连接中，收到第一个响应算连上，见 useChatProcess / onEvent）；关窗格时撤掉
   useEffect(() => () => propsRef.current.onConn(null), []);
 
   // 运行状态报给顶部标签；窗格关掉时撤掉
@@ -520,32 +362,15 @@ export function ChatView(props: Props) {
       lastResult.current = e;
       // 新对话第一轮结束时云端才有会话文件：左侧列表里还没有就重读一次（每个会话只补一次）
       const sid = e.session_id;
-      const list = sessionsRef.current;
-      if (sid && list && listedFor.current !== sid && !list.some((s) => s.sessionId === sid)) {
-        listedFor.current = sid;
+      const listed = list.sessionsRef.current;
+      if (sid && listed && list.listedFor.current !== sid && !listed.some((s) => s.sessionId === sid)) {
+        list.listedFor.current = sid;
         loadSessions();
       }
     }
     if (e.type === "control_request" && e.request?.subtype === "can_use_tool") notify(`Claude 等待审批：${e.request.tool_name}`);
-    // MCP 重连/启停有了结果：成功就重新查状态，失败由 reduce 在对话里提示
-    if (e.type === "control_response" && String(e.response?.request_id ?? "").startsWith(MCP_ACTION_PREFIX)) {
-      setMcpPending(null);
-      if (e.response.subtype !== "error") write(mcpStatusRequest());
-    }
-    // 面板刷新等的那次回执到了：不再算超时
-    if (e.type === "control_response") {
-      const rid = String(e.response?.request_id ?? "");
-      for (const [p, id] of Object.entries(panelReq.current)) {
-        if (id !== rid) continue;
-        delete panelReq.current[p];
-        clearTimeout(panelTimers.current[p]);
-        setWaiting({ ...panelReq.current });
-      }
-    }
-    // 思考强度设置成功：重读实际生效的值
-    if (e.type === "control_response" && e.response?.subtype !== "error" && String(e.response?.request_id ?? "").startsWith(FLAGS_PREFIX)) {
-      write(settingsRequest());
-    }
+    // MCP 操作回执、面板刷新回执、思考强度设置回执
+    panels.onEvent(e);
     // 下一步预测：本轮结束后两三秒才到；中途关了开关就不再显示
     if (e.type === "prompt_suggestion" && typeof e.suggestion === "string" && promptSuggestionsOn()) setSuggestion(e.suggestion.trim() || null);
     // 压缩完没有新回复，上下文大小要主动查（reduce 已把旧值清空，回执会填上）
@@ -553,83 +378,6 @@ export function ChatView(props: Props) {
     // 冷启动的第一次调用刚结束：马上查一次额度，作为实测的「重建缓存之后」
     if (observeQuota(e, chatIdRef.current, propsRef.current.host.id)) write(usageRequest());
     setState((s) => reduce(s, e));
-  };
-
-  /** 拿当前进程；还没有就启动，启动中（预热时就发消息）共用同一次，不重复起进程。
-   * 拿到 id 后还要发完初始化控制消息才算好：这期间 chatIdRef 已有值（停止要用），但仍等启动的 Promise */
-  const ensureStarted = (): Promise<string> => {
-    if (startingRef.current) return startingRef.current;
-    if (chatIdRef.current) return Promise.resolve(chatIdRef.current);
-    const p: Promise<string> = startChat(genRef.current).finally(() => {
-      if (startingRef.current === p) startingRef.current = null;
-    });
-    startingRef.current = p;
-    return p;
-  };
-
-  /** 起一个进程；gen 是发起时的代，期间切了会话或关了窗格就作废：迟到的进程关掉，它的事件不再分发 */
-  const startChat = async (gen: number) => {
-    const stale = () => genRef.current !== gen;
-    propsRef.current.onConn("wait");
-    const channel = new Channel<Record<string, any>>();
-    const buf = early.current;
-    channel.onmessage = (e) => {
-      if (stale()) return;
-      if (buf && early.current === buf) buf.events.push(e);
-      else onEvent(e);
-    };
-    const fork = forkRef.current;
-    forkRef.current = false;
-    const args = buf
-      ? { cwd: buf.cwd, resume: buf.sessionId, model: buf.model, mode: buf.mode }
-      : { cwd: cwdRef.current, resume: sessionIdRef.current, model: modelRef.current, mode: modeRef.current };
-    const id = await api
-      .chatStart(
-        {
-          hostId: host.id,
-          cwd: args.cwd,
-          resume: args.resume,
-          fork,
-          model: args.model || null,
-          permissionMode: args.mode,
-          promptSuggestions: promptSuggestionsOn(),
-        },
-        channel,
-      )
-      .catch((e) => {
-        if (stale()) throw STALE;
-        propsRef.current.onConn("error");
-        throw e;
-      });
-    if (stale()) {
-      api.chatStop(id);
-      throw STALE;
-    }
-    chatIdRef.current = id;
-    if (buf) buf.id = id;
-    try {
-      // 和 Agent SDK 一样先发 initialize：不用等第一条消息就能拿到命令列表和可选模型
-      await api.chatSend(id, initializeRequest());
-      // 额度不用等第一次回复：启动就查一次（不进对话、不耗 token）；再读实际生效的模型和思考强度
-      if (Object.keys(flagsRef.current).length) await api.chatSend(id, flagsRequest(flagsRef.current));
-      await api.chatSend(id, usageRequest());
-      await api.chatSend(id, settingsRequest());
-      // 继续的会话最后是压缩点时记录里没有压缩后的用量：查一次补上（只在 contextUsed 为空时生效）
-      if (args.resume) await api.chatSend(id, contextRequest());
-    } catch (e) {
-      throw stale() ? STALE : e;
-    }
-    // 最后一条初始化消息发完时已经切走了：这个进程 stopChat 已经关掉，别当成可用的返回
-    if (stale()) throw STALE;
-    return id;
-  };
-
-  /** 结束当前进程，正在进行的启动作废（起来就关掉），旧进程的事件不再进来 */
-  const stopChat = () => {
-    genRef.current++;
-    startingRef.current = null;
-    if (chatIdRef.current) api.chatStop(chatIdRef.current);
-    chatIdRef.current = null;
   };
 
   /** 预热：后台启动进程。启动钩子提前跑完，第一条消息不用再等冷启动 */
@@ -649,14 +397,6 @@ export function ChatView(props: Props) {
     warm();
   };
 
-  const write = async (message: unknown) => {
-    const id = chatIdRef.current;
-    // 正在为另一个历史会话预热：进程已是那个会话的，界面上原会话的权限、模型等操作不能发给它
-    if (!id || early.current) return;
-    // 失败时已经换了进程（切了会话）就不提示，免得旧进程的错误写进新会话
-    await api.chatSend(id, message).catch((e) => chatIdRef.current === id && setState((s) => system(s, errorText(e), "error")));
-  };
-
   /** 本地命令在这里执行，返回 true 表示已处理、不再发给云端 */
   const runLocalCommand = (text: string): boolean => {
     const m = text.trim().match(/^\/([\w-]+)\s*([\s\S]*)$/);
@@ -665,8 +405,7 @@ export function ChatView(props: Props) {
     // 带参数的 /agents（让 Claude 新建子代理）和 /config key=value 交给云端原样执行
     if (arg && (m[1] === "agents" || m[1] === "config")) return false;
     if (m[1] === "resume") {
-      setPicker({ q: arg, index: 0 });
-      if (sessions === null) loadSessions();
+      list.openPicker(arg);
     } else if (m[1] === "continue") {
       // 优先当前目录最近的会话，没有就取全部里最近的（列表已按时间倒序）
       const latest = sessions?.find((s) => s.cwd === cwd) ?? sessions?.[0];
@@ -696,97 +435,25 @@ export function ChatView(props: Props) {
     return true;
   };
 
-  /** 打开原生命令面板：每次打开都重新取一次数据（没启动就先启动）；/config 由面板自己经 SSH 读 */
-  const openPanel = (p: NativePanel) => {
-    setPanel(p);
-    if (p === "config") return;
-    if (p === "usage" || p === "context") return refreshPanel(p);
-    ensureStarted()
-      .then(() => write(settingsRequest()))
-      .catch((e) => startFailed(e));
-  };
-  /**
-   * 重新取用量 / 上下文：上次的结果标 stale 照常显示（面板变淡、刷新按钮转），新回执到了整体替换；上次失败的直接清空。
-   * 在等哪次请求另记在 panelReq / waiting 里：面板原来没数据、别的回执（如启动时顺带查的）先到了，也照样等自己那次。
-   * 发不出去或 20 秒没回执就换成错误，刷新按钮恢复可点
-   */
-  const refreshPanel = (p: "usage" | "context") => {
-    // 正在为另一个会话预热：不发给它，切过去时 switchTo 会为开着的面板重新取
-    if (early.current) return;
-    const req = p === "usage" ? usageRequest() : contextRequest();
-    const id = req.request_id;
-    setState((s) => {
-      const old = s.native[p];
-      return { ...s, native: { ...s.native, [p]: old && !old.error ? { ...old, stale: id } : null } };
-    });
-    panelReq.current[p] = id;
-    setWaiting({ ...panelReq.current });
-    const fail = (error: string) => {
-      if (panelReq.current[p] !== id) return; // 已有回执、又刷新了一次，或切了会话
-      delete panelReq.current[p];
-      setWaiting({ ...panelReq.current });
-      setState((s) => ({ ...s, native: { ...s.native, [p]: { error } } }));
-    };
-    clearTimeout(panelTimers.current[p]);
-    panelTimers.current[p] = window.setTimeout(() => fail("云端 20 秒没有回应"), 20000);
-    ensureStarted()
-      .then((chat) => (panelReq.current[p] === id ? api.chatSend(chat, req) : undefined))
-      .catch((e) => e !== STALE && fail(errorText(e)));
-  };
-  /** 面板刷新在等的请求 id 和超时计时；回执到了、切会话、关窗格时清掉 */
-  const panelReq = useRef<Record<string, string>>({});
-  const [waiting, setWaiting] = useState<Record<string, string>>({});
-  const panelTimers = useRef<Record<string, number>>({});
-  const cancelPanels = () => {
-    Object.values(panelTimers.current).forEach(clearTimeout);
-    panelTimers.current = {};
-    panelReq.current = {};
-    setWaiting({});
-  };
-  /** 给面板的数据：还在等自己那次回执时，已有的数据（可能是别的回执带来的）标成 stale，刷新按钮接着转 */
-  const panelData = (p: "usage" | "context") => {
-    const d = state.native[p];
-    return d && waiting[p] && !d.stale ? { ...d, stale: waiting[p] } : d;
-  };
-
-  /** 会话级设置：立即应用，并记下来供进程重启后重新应用 */
-  const applyFlag = (key: "effortLevel" | "outputStyle", value: string) => {
-    flagsRef.current = { ...flagsRef.current, [key]: value };
-    ensureStarted()
-      .then(() => write(flagsRequest({ [key]: value })))
-      .catch((err) => startFailed(err));
-  };
-  const changeEffort = (e: string) => applyFlag("effortLevel", e);
-
-  const openMcp = () => {
-    setShowMcp(true);
-    ensureStarted()
-      .then(() => write(mcpStatusRequest()))
-      .catch((e) => startFailed(e));
-  };
-
-  const mcpAction = (name: string, enabled?: boolean) => {
-    setMcpPending(name);
-    write(mcpActionRequest(name, enabled));
-  };
-
-  /** 额度用完、等重置后自动继续：reset 为额度重置时间，at 为实际发送时间（Unix 秒） */
-  const [autoWait, setAutoWait] = useState<{ reset: number; at: number } | null>(null);
-  /** 额度用完、设置为「每次询问」：弹选项卡等用户选。windows 是被拒的额度窗口，决定能不能换模型继续 */
-  const [limitAsk, setLimitAsk] = useState<{ reset: number; windows: string[] } | null>(null);
-  // 等你处理的状态报给顶部标签（醒目的「?」），处理完自动消失；窗格关掉时撤掉
-  const needs = state.permissions.length > 0 || limitAsk !== null;
-  useEffect(() => {
-    propsRef.current.onNeeds(needs);
-    return () => {
-      if (needs) propsRef.current.onNeeds(false);
-    };
-  }, [needs]);
-  useEffect(() => {
-    if (limitAsk) notify("额度用完了，等你选怎么继续");
-  }, [limitAsk]);
-  /** 最近一轮的 result：额度事件可能晚于它到，到了再判断一次；发下一条时清掉 */
-  const lastResult = useRef<Record<string, any> | null>(null);
+  // 候补 + 额度用完后的处理：内部 effect 顺序有依赖，调用位置别挪
+  const q = useTurnQueue({
+    running: state.running,
+    permissionCount: state.permissions.length,
+    rateLimits: state.rateLimits,
+    tz,
+    early,
+    setState,
+    write,
+    dispatch: (text, imgs) => dispatch(text, imgs),
+    steerIn: (text, imgs) => steerIn(text, imgs),
+    resumeNow: (prompt, note) => resumeNow(prompt, note),
+    changeModel: (m) => changeModel(m),
+    notify,
+    onNeeds: (needs) => propsRef.current.onNeeds(needs),
+    coldTokens: () => coldTokens(),
+    ackCold: () => ackCold(),
+  });
+  const { queue, setQueue, setQueuePaused, lastResult, cancelWait } = q;
 
   /** text 缺省为输入框内容；输入框为空时按 Enter 发预测，就传预测文字。steer：回答进行中插进当前这一轮（不中断） */
   const send = async (typed = input, steer = false) => {
@@ -801,8 +468,7 @@ export function ChatView(props: Props) {
       return;
     }
     // 等额度期间手动发消息：取消自动继续、收起选项卡，按用户的来
-    setAutoWait(null);
-    setLimitAsk(null);
+    cancelWait();
     // 缓存冷了：第一次按发送只拦下提醒（消息留在输入框），再按一次才真发
     if (coldTokens() !== null) {
       if (!coldArmed) return setColdArmed(true);
@@ -816,7 +482,7 @@ export function ChatView(props: Props) {
     setCompletion(null);
     if (steer && state.running) return steerIn(text, imgs);
     if (state.running || queue.length) {
-      setQueue((q) => [...q, queued(text, imgs)]);
+      setQueue((ql) => [...ql, queued(text, imgs)]);
       // 中断暂停后空闲时再发一条：排到队尾，并恢复发送
       if (!state.running) setQueuePaused(false);
       return;
@@ -862,62 +528,6 @@ export function ChatView(props: Props) {
     }
   };
 
-  // 一轮结束就发下一条候补；等额度恢复、等用户选怎么办期间先不发（发了也是立刻被拒）；正在为别的会话预热时也不发
-  useEffect(() => {
-    if (state.running || queuePaused || queueEditing !== null || !queue.length || autoWait || limitAsk || early.current) return;
-    // 这一轮刚因额度用完被拒、重置时间还没到：先不出队，交给下面的 effect 按设置等待 / 停下 / 弹选项
-    // （这个 effect 先于下面的执行，不能抢先清掉 lastResult）
-    if (lastResult.current && limitResetAt(lastResult.current, state.rateLimits)) return;
-    const [next, ...rest] = queue;
-    setQueue(rest);
-    dispatch(next.text, next.images);
-  }, [state.running, queuePaused, queueEditing, queue, autoWait, limitAsk]);
-
-  useEffect(() => {
-    const e = lastResult.current;
-    if (state.running || !e || autoWait || limitAsk) return;
-    const reset = limitResetAt(e, state.rateLimits);
-    if (!reset) return;
-    lastResult.current = null;
-    const action = limitAction();
-    if (action === "wait") return startAutoWait(reset);
-    if (action === "stop") return stopAtLimit(reset);
-    setLimitAsk({ reset, windows: rejectedWindows(state.rateLimits) });
-  }, [state.running, state.rateLimits]);
-
-  /** 重置后多等 1 分钟，再随机错开几秒：多个标签同时用完时不会一起发 */
-  const startAutoWait = (reset: number) => setAutoWait({ reset, at: reset + 60 + Math.floor(Math.random() * 20) });
-  const stopAtLimit = (reset: number) => {
-    if (queue.length) setQueuePaused(true);
-    setState((s) => system(s, `额度已用完，${hostShortTime(reset, tz)} 重置${queue.length ? "；候补消息先暂停，恢复后点「继续发送」" : "，到时发消息即可继续"}`));
-  };
-  /** 额度用完时的选项卡上选了一项；remember：以后都这样（改设置，换模型不记） */
-  const chooseAtLimit = (choice: LimitChoice, remember: boolean) => {
-    const ask = limitAsk;
-    setLimitAsk(null);
-    if (!ask) return;
-    if (remember && choice !== "switch") setLimitAction(choice);
-    if (choice === "wait") return startAutoWait(ask.reset);
-    if (choice === "stop") return stopAtLimit(ask.reset);
-    const to = switchTarget(ask.windows);
-    if (!to) return;
-    changeModel(to);
-    resumeNow(MODEL_SWITCH_PROMPT, `已换成 ${to}，从中断处继续`);
-  };
-  /**
-   * 到点（或点「立即重试」）：有排队的消息就放行队列，否则像 CLI 一样发续跑指令（不显示成用户消息），
-   * 让 Claude 从中断处接着做。直接发算用户事先同意冷启动
-   */
-  const autoGo = () => {
-    setAutoWait(null);
-    if (state.running || early.current) return;
-    if (coldTokens() !== null) ackCold();
-    if (queue.length) {
-      setQueuePaused(false);
-      return;
-    }
-    resumeNow(AUTO_RESUME_PROMPT, AUTO_RESUME_NOTE);
-  };
   /** 发续跑指令：发给 Claude，界面上只显示一行提示 */
   const resumeNow = (prompt: string, note: string) => {
     if (coldTokens() !== null) ackCold();
@@ -927,35 +537,6 @@ export function ChatView(props: Props) {
     nearBottom.current = true;
     setState((s) => addAutoResume(s, note));
     post(prompt, []);
-  };
-  const autoGoRef = useRef(autoGo);
-  autoGoRef.current = autoGo;
-  // 按墙上时间检查而不是一个长定时器：电脑睡眠醒来后发现已过点也会马上继续
-  useEffect(() => {
-    if (!autoWait) return;
-    const t = setInterval(() => Date.now() / 1000 >= autoWait.at && autoGoRef.current(), 15_000);
-    return () => clearInterval(t);
-  }, [autoWait]);
-
-  const interrupt = () => {
-    setQueuePaused(true);
-    write(controlRequest({ subtype: "interrupt" }));
-  };
-
-  /** 候补里的一条插话：回答进行中就插进这一轮（不中断），已经停了就当下一条发 */
-  const steerQueued = (id: number) => {
-    const q = queue.find((x) => x.id === id);
-    if (!q) return;
-    if (!state.running) return sendNow(id);
-    setQueue((list) => list.filter((x) => x.id !== id));
-    steerIn(q.text, q.images);
-  };
-
-  /** 插队：把这条挪到最前，中断当前回答，回答一停就发它 */
-  const sendNow = (id: number) => {
-    setQueue((q) => [...q.filter((x) => x.id === id), ...q.filter((x) => x.id !== id)]);
-    setQueuePaused(false);
-    if (state.running) write(controlRequest({ subtype: "interrupt" }));
   };
 
   const decide = (req: PermissionRequest, decision: "allow" | "always" | "deny") => {
@@ -1008,9 +589,8 @@ export function ChatView(props: Props) {
     setSkill(null);
     setQueue([]);
     setQueuePaused(false);
-    setQueueEditing(null);
-    setAutoWait(null);
-    setLimitAsk(null);
+    q.setQueueEditing(null);
+    cancelWait();
     lastResult.current = null;
     // 额度是账号级的、窗口大小跟模型走，换会话都不清空
     setState((s) => withSavedUsage(next, { rateLimits: s.rateLimits, contextWindow: s.usage.contextWindow }));
@@ -1019,15 +599,14 @@ export function ChatView(props: Props) {
     if (pre) pre.events.forEach(onEvent);
     else warm();
     // 用量、上下文面板还开着：上面清掉了它在等的请求，按新会话重新取，免得一直转
-    const p = panelRef.current;
+    const p = panels.panelRef.current;
     if (p === "usage" || p === "context") refreshPanel(p);
   };
 
   /** 没缓存要等云端读历史：同时就按这个会话把进程起起来（claude --resume 启动要好几秒） */
   const startEarly = (s: ChatSession, prefs: { mode: PermissionMode; model: string }) => {
     // 要离开当前会话了：它的自动继续取消、候补暂停，免得发给正在为新会话预热的进程
-    setAutoWait(null);
-    setLimitAsk(null);
+    cancelWait();
     setQueuePaused(true);
     stopChat();
     early.current = { sessionId: s.sessionId, cwd: s.cwd, mode: prefs.mode, model: prefs.model, events: [] };
@@ -1039,64 +618,11 @@ export function ChatView(props: Props) {
   const [loadingSession, setLoadingSession] = useState<ChatSession | null>(null);
   const loadingIdRef = useRef<string | null>(null);
   loadingIdRef.current = loadingSession?.sessionId ?? null;
-  /** 从第几条开始渲染：大会话先只画最近 PAGE 条，往上滚到顶或点按钮再加载更早的 */
-  const [shownFrom, setShownFrom] = useState(0);
-  /** 加载更早消息前的内容高度：渲染后按增量补上 scrollTop，画面不跳 */
-  const heightBeforeLoad = useRef<number | null>(null);
-  /** 刚在顶部补上了更早的消息：这次内容变化不算「有新内容」 */
-  const earlierLoaded = useRef(false);
-  const loadEarlier = () => {
-    if (shownFrom === 0 || heightBeforeLoad.current !== null) return;
-    heightBeforeLoad.current = scrollRef.current!.scrollHeight;
-    earlierLoaded.current = true;
-    setShownFrom((n) => Math.max(0, n - PAGE));
-  };
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (el && heightBeforeLoad.current !== null) el.scrollTop += el.scrollHeight - heightBeforeLoad.current;
-    heightBeforeLoad.current = null;
-  }, [shownFrom]);
-  // 冷启动提醒：不管是刚载入的历史会话、还是开着的标签闲置了很久，只看「发送这一刻」缓存是否已过期。
-  // coldAck：用户已确认过的那次 lastActive（确认后不再拦）；coldArmed：已拦过一次，再按发送就放行
-  const [coldAck, setColdAck] = useState<number | null>(null);
-  const [coldArmed, setColdArmed] = useState(false);
-  // 闲置时没有任何重新渲染，定时刷一下，让提醒在缓存过期后自己出现
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 30_000);
-    return () => clearInterval(t);
-  }, []);
-  /** 现在发消息会冷启动计费时，返回会重新写入缓存的上下文大小；否则 null */
-  const coldTokens = (): number | null => {
-    const ctx = state.usage.contextUsed ?? 0;
-    const at = state.lastActive;
-    if (state.running || !at || coldAck === at || ctx <= COLD_WARN_TOKENS) return null;
-    return Date.now() - at > CACHE_TTL_MS ? ctx : null;
-  };
-  /** 云端预测的下一句（--prompt-suggestions）：发消息、换会话时清掉 */
-  const [suggestion, setSuggestion] = useState<string | null>(null);
-  /** 打字不丢预测：输入框清空后静默一会儿再显示（同命令行），删字过程中不闪 */
-  const [suggestQuiet, setSuggestQuiet] = useState(false);
-  const quietTimer = useRef(0);
-  const quietSuggestion = () => {
-    clearTimeout(quietTimer.current);
-    setSuggestQuiet(true);
-    quietTimer.current = window.setTimeout(() => setSuggestQuiet(false), SUGGEST_QUIET_MS);
-  };
-  useEffect(() => () => clearTimeout(quietTimer.current), []);
+  const { coldArmed, setColdArmed, setColdAck, coldTokens, ackCold, priceModel } = useColdStart({ hostId: host.id, state, model, write });
+  const { suggestion, setSuggestion, suggestQuiet, quietSuggestion } = useSuggestion();
   /** 只在输入框空着、没在回复、没弹补全、没选技能时显示（预测不是给选中的技能写的，Tab、Enter 都不接） */
   const shownSuggestion = () =>
     suggestion && !suggestQuiet && !skill && !input && !images.length && !pastes.length && !state.running && !completion ? suggestion : null;
-  /** 估价用的模型：云端实际在用的，进程还没起来就用本窗格选的 */
-  const priceModel = state.model ?? (model || null);
-  /** 用户确认按冷启动发出：开始实测这一轮。进程已在跑就先查一次额度当「发送前」（新进程启动时本来就会查） */
-  const ackCold = () => {
-    const ctx = coldTokens()!;
-    const est = coldEstimate(ctx, priceModel);
-    setColdAck(state.lastActive);
-    startCold(host.id, state.sessionId, ctx, priceModel, { idleMin: Math.round((Date.now() - state.lastActive!) / 60_000), est });
-    write(usageRequest());
-  };
   const resumeSeq = useRef(0);
   /** 窗格已关闭：迟到的回执不再切会话、起进程 */
   const closedRef = useRef(false);
@@ -1247,7 +773,7 @@ export function ChatView(props: Props) {
 
   /** 「新对话」按钮：本窗格还空着（没发过消息）或 inPlace（Shift+点击）就在这里开始，否则新开标签，免得打断当前对话 */
   const newChat = (inPlace: boolean) => {
-    const dir = listDir.trim() || "~";
+    const dir = list.listDir.trim() || "~";
     const empty = !state.sessionId && !state.running && !state.items.some((i) => i.kind === "user");
     if (inPlace || empty) switchTo(emptyState, dir);
     else propsRef.current.onNewChat(dir);
@@ -1322,8 +848,7 @@ export function ChatView(props: Props) {
   /** 直接发一条文字消息（常用命令按钮用，不动输入框） */
   const sendText = async (text: string) => {
     setShowCommands(false);
-    setAutoWait(null);
-    setLimitAsk(null);
+    cancelWait();
     lastResult.current = null;
     // 直接点的命令（如提醒卡上的 /compact）算用户已知情
     if (coldTokens() !== null) ackCold();
@@ -1357,26 +882,7 @@ export function ChatView(props: Props) {
       setUploading(false);
     }
   };
-
-  // 从资源管理器拖文件进来：Tauri 拦截系统拖放并给出本机路径，落在哪个对话窗格就传给哪个
-  const [dropHover, setDropHover] = useState(false);
-  const uploadRef = useRef(uploadPaths);
-  uploadRef.current = uploadPaths;
-  useEffect(() => {
-    const inPane = (p: { x: number; y: number }) => {
-      const el = document.elementFromPoint(p.x / devicePixelRatio, p.y / devicePixelRatio);
-      return !!el && !!paneRef.current?.contains(el);
-    };
-    const un = getCurrentWebview().onDragDropEvent(({ payload: d }) => {
-      if (d.type === "leave") return setDropHover(false);
-      const hit = inPane(d.position);
-      setDropHover(d.type !== "drop" && hit);
-      if (d.type === "drop" && hit) uploadRef.current(d.paths);
-    });
-    return () => {
-      un.then((f) => f());
-    };
-  }, []);
+  const dropHover = useFileDrop(paneRef, (paths) => uploadPaths(paths));
 
   /** 分叉：先说明并确认，再新开标签带着当前消息在新会话里接着聊；本窗格的会话和正在进行的回答都不动 */
   const fork = async () => {
@@ -1497,36 +1003,6 @@ export function ChatView(props: Props) {
     [catalog],
   );
 
-  /** 会话列表里就地重命名：value 为空恢复原标题 */
-  const renameSession = (id: string, value: string) => {
-    const title = value.trim();
-    // 以本机存的最新一份为准：其他窗格可能改过别的会话，不能用本窗格的旧副本覆盖
-    const next = { ...loadTitles() };
-    if (title) next[id] = title;
-    else delete next[id];
-    setTitles(next);
-    // 改的是当前打开的会话：标签名跟着变
-    if (id === state.sessionId) propsRef.current.onTitle(title || basename(cwd));
-    try {
-      localStorage.setItem(TITLES_KEY, JSON.stringify(next));
-    } catch {
-      // 存不下就只在本次运行里生效
-    }
-    // 通知其他对话窗格（同主机、别的主机都一样，标题按会话 id 存）
-    window.dispatchEvent(new CustomEvent(TITLES_EVENT, { detail: { id, title, titles: next } }));
-  };
-
-  // 别的窗格重命名了会话：列表跟着变；改的正是本窗格打开的会话时，标签名也跟着变
-  useEffect(() => {
-    const onRenamed = (e: Event) => {
-      const d = (e as CustomEvent<{ id: string; title: string; titles: Record<string, string> }>).detail;
-      setTitles(d.titles);
-      if (d.id === sessionIdRef.current) propsRef.current.onTitle(d.title || basename(cwd));
-    };
-    window.addEventListener(TITLES_EVENT, onRenamed);
-    return () => window.removeEventListener(TITLES_EVENT, onRenamed);
-  }, [cwd]);
-
   const deleteSession = async (s: ChatSession) => {
     const ok = await ask(`删除云端会话「${titles[s.sessionId] ?? s.title}」？\n会删除云主机上的会话文件，终端里也无法再 --resume，不可恢复。`, {
       title: "删除会话",
@@ -1535,12 +1011,12 @@ export function ChatView(props: Props) {
     });
     if (!ok) return;
     // 本地直接收起这一行，不重扫列表（重扫要把上百个会话文件再读一遍，很慢还会闪）
-    setRemoving((r) => new Set(r).add(s.sessionId));
+    list.setRemoving((r) => new Set(r).add(s.sessionId));
     const anim = new Promise((r) => setTimeout(r, 260));
     try {
       await api.chatDelete(host.id, s.file);
     } catch (e) {
-      setRemoving((r) => {
+      list.setRemoving((r) => {
         const n = new Set(r);
         n.delete(s.sessionId);
         return n;
@@ -1559,17 +1035,10 @@ export function ChatView(props: Props) {
       else switchTo(emptyState, cwdRef.current);
     } else abandonLoad(s.sessionId);
     await anim;
-    setSessions((list) => {
-      if (!list) return list;
-      const next = list.filter((x) => x.sessionId !== s.sessionId);
-      cacheSessions(host.id, listQuery.current.dir, next);
-      return next;
-    });
+    list.dropSession(s.sessionId);
   };
   /** 新标签打开历史会话时的首次载入：并进唤醒屏（先读历史、再唤醒），不再叠一层载入遮罩 */
   const firstLoad = loadingSession && loadingSession === props.initialSession ? loadingSession : null;
-  /** 正在播放删除动画的会话 */
-  const [removing, setRemoving] = useState<Set<string>>(() => new Set());
 
   // ---- 对话内搜索 ----
   const srch = useChatSearch(state.items, scrollRef, shownFrom, setShownFrom);
@@ -1648,7 +1117,6 @@ export function ChatView(props: Props) {
     else setReveal(pick.key);
   };
 
-
   // 对话窗格里的快捷键（尽量和 IDEA 一致）；全局的在 App 里
   const onPaneKeyDown = (e: React.KeyboardEvent | KeyboardEvent) => {
     const mod = modKey(e);
@@ -1658,16 +1126,12 @@ export function ChatView(props: Props) {
     let run: (() => void) | null = null;
     if (plain && k === "f") run = openSearch;
     else if (e.key === "F3" && search) run = () => stepMatch(e.shiftKey);
-    else if (plain && k === "e")
-      run = () => {
-        setPicker({ q: "", index: 0 });
-        if (sessions === null) loadSessions();
-      };
+    else if (plain && k === "e") run = () => list.openPicker("");
     else if (e.altKey && !mod && e.key === "1") run = () => setShowSessions(!showSessions);
     else if (mod && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) run = () => jumpAsk(e.key === "ArrowUp");
     else if (plain && !typing && e.key === "End") run = toBottom;
     else if (plain && !typing && e.key === "Home" && state.items.length) run = () => setReveal(state.items[0].key);
-    else if (mod && e.altKey && k === "n") run = () => switchTo(emptyState, listDir.trim() || "~");
+    else if (mod && e.altKey && k === "n") run = () => switchTo(emptyState, list.listDir.trim() || "~");
     if (!run) return;
     e.preventDefault();
     run();
@@ -1738,7 +1202,7 @@ export function ChatView(props: Props) {
       e.preventDefault();
       send(hint ?? input);
     }
-    if (e.key === "Escape" && state.running) interrupt();
+    if (e.key === "Escape" && state.running) q.interrupt();
   };
 
   // 粘贴截图作为图片输入；大段文字折叠成卡片
@@ -1760,40 +1224,13 @@ export function ChatView(props: Props) {
     }
   };
 
-  const grouped = useMemo(() => {
-    const q = sessionFilter.trim().toLowerCase();
-    const map = new Map<string, ChatSession[]>();
-    for (const s of sessions ?? []) {
-      const title = titles[s.sessionId] ?? s.title;
-      if (q && !`${title} ${s.cwd}`.toLowerCase().includes(q)) continue;
-      map.set(s.cwd, [...(map.get(s.cwd) ?? []), s]);
-    }
-    return [...map.entries()];
-  }, [sessions, sessionFilter, titles]);
-
-  /** 目录下拉的建议：主机默认目录 + 云端 Claude 最近用过的目录 */
-  const dirOptions = useMemo(
-    () => [...new Set([host.dir, ...(recentDirs ?? [])].filter((d): d is string => !!d))].map((d) => ({ value: d })),
-    [host.dir, recentDirs],
-  );
-
-  /** /resume 选择框里的候选：按标题（含本机重命名）和目录过滤，列表本身已按时间倒序 */
-  const pickerItems = useMemo(() => {
-    if (!picker) return [];
-    const q = picker.q.trim().toLowerCase();
-    return (sessions ?? [])
-      .filter((s) => !q || `${titles[s.sessionId] ?? s.title} ${s.cwd}`.toLowerCase().includes(q))
-      .slice(0, 50);
-  }, [picker?.q, sessions, titles]);
-
   const pickSession = (s: ChatSession) => {
-    setPicker(null);
+    list.setPicker(null);
     openSession(s, false, false);
     inputRef.current?.focus();
   };
 
   const keys = sendKeyLabels();
-
 
   return (
     <FileLinkContext.Provider value={fileLinks}>
@@ -1813,117 +1250,60 @@ export function ChatView(props: Props) {
       ) : (
         <ConnectScreen show={booting} ok={bootOk.current} host={host} robot label="正在唤醒 Claude" detail={<code>{cwd}</code>} progress="启动云端 Claude Code" />
       )}
-      {showMcp && (
-        <McpPanel
-          servers={state.mcpServers}
-          tools={state.tools}
-          loading={!state.sessionId && state.mcpServers.length === 0}
-          pending={mcpPending}
-          onReconnect={(n) => mcpAction(n)}
-          onToggle={(n, enabled) => mcpAction(n, enabled)}
-          onClose={() => setShowMcp(false)}
-        />
-      )}
-      {panel === "usage" && (
-        <UsagePanel
-          data={panelData("usage")}
-          tz={tz}
-          onRefresh={() => refreshPanel("usage")}
-          onSend={(t) => {
-            setPanel(null);
-            sendText(t);
-          }}
-          onOpenMcp={() => {
-            setPanel(null);
-            openMcp();
-          }}
-          onClose={() => setPanel(null)}
-        />
-      )}
-      {panel === "context" && (
-        <ContextPanel
-          data={panelData("context")}
-          running={state.running}
-          onRefresh={() => refreshPanel("context")}
-          onCompact={() => {
-            setPanel(null);
-            sendText("/compact");
-          }}
-          onClose={() => setPanel(null)}
-        />
-      )}
-      {panel === "model" && (
-        <ModelPanel
-          models={state.models}
-          model={model}
-          applied={state.native.applied}
-          onModel={changeModel}
-          onEffort={changeEffort}
-          onClose={() => setPanel(null)}
-        />
-      )}
-      {panel === "status" && <StatusPanel state={state} cwd={cwd} mode={mode} mcpServers={state.mcpServers} onClose={() => setPanel(null)} />}
-      {panel === "output-style" && (
-        <OutputStylePanel
-          hostId={host.id}
-          cwd={cwd}
-          styles={state.native.outputStyles}
-          current={state.native.outputStyle}
-          onPick={(s) => applyFlag("outputStyle", s)}
-          onClose={() => setPanel(null)}
-        />
-      )}
-      {panel === "agents" && (
-        <AgentsPanel
-          agents={state.native.agents}
-          onDraft={(t) => {
-            setPanel(null);
-            setInput(t);
-            inputRef.current?.focus();
-          }}
-          onClose={() => setPanel(null)}
-        />
-      )}
-      {panel === "config" && <ConfigPanel hostId={host.id} cwd={cwd} onClose={() => setPanel(null)} />}
-      {picker && (
+      <ChatPanels
+        p={panels}
+        state={state}
+        hostId={host.id}
+        cwd={cwd}
+        mode={mode}
+        model={model}
+        tz={tz}
+        onSendText={sendText}
+        onChangeModel={changeModel}
+        onDraft={(t) => {
+          setInput(t);
+          inputRef.current?.focus();
+        }}
+      />
+      {list.picker && (
         <SessionPicker
-          q={picker.q}
-          index={picker.index}
-          onChange={setPicker}
-          items={pickerItems}
+          q={list.picker.q}
+          index={list.picker.index}
+          onChange={list.setPicker}
+          items={list.pickerItems}
           loading={sessions === null}
           titles={titles}
           tz={tz}
           onPick={pickSession}
-          onClose={() => setPicker(null)}
+          onClose={() => list.setPicker(null)}
         />
       )}
       {showSessions && (
         <SessionSidebar
-          listDir={listDir}
-          onListDir={setListDir}
-          dirOptions={dirOptions}
-          dirsLoading={recentDirs === null}
-          onShowDir={showDir}
+          listDir={list.listDir}
+          onListDir={list.setListDir}
+          dirOptions={list.dirOptions}
+          dirsLoading={list.recentDirs === null}
+          onShowDir={list.showDir}
           onNewChat={newChat}
-          filter={sessionFilter}
-          onFilter={setSessionFilter}
+          filter={list.sessionFilter}
+          onFilter={list.setSessionFilter}
           sessions={sessions}
-          failed={sessionsFailed}
-          allDirs={allDirs}
-          grouped={grouped}
+          failed={list.sessionsFailed}
+          allDirs={list.allDirs}
+          grouped={list.grouped}
           activeId={loadingSession ? loadingSession.sessionId : state.sessionId}
           loadingId={loadingSession?.sessionId ?? null}
-          removing={removing}
+          removing={list.removing}
           titles={titles}
           tz={tz}
           onOpen={openSession}
           onResumeInTerminal={resumeInTerminal}
-          onRename={renameSession}
+          onRename={list.renameSession}
           onDelete={deleteSession}
           onRefresh={() => loadSessions()}
           onAllDirs={() => {
-            setAllDirs(true);
+            list.setAllDirs(true);
             loadSessions(null);
           }}
           onClose={() => setShowSessions(false)}
@@ -1938,39 +1318,24 @@ export function ChatView(props: Props) {
             </div>
           </div>
         )}
-        <div className="chat-toolbar">
-          <button
-            className={`icon sessions-toggle ${showSessions ? "" : "off"}`}
-            title={kbd(showSessions ? "收起会话列表（Alt+1）" : "展开会话列表（Alt+1），Ctrl+E 快速打开最近会话")}
-            aria-pressed={showSessions}
-            onClick={() => setShowSessions(!showSessions)}
-          >
-            ☰
-          </button>
-          <span className="chat-cwd" title={cwd}>
-            {cwd}
-          </span>
-          <Combo
-            className="chat-model"
-            value={model}
-            placeholder={state.model ?? "默认模型"}
-            onChange={setModel}
-            onBlur={(v) => changeModel(v.trim())}
-            title="模型（留空为默认）"
-            options={(state.models.length ? state.models : MODELS.filter(Boolean).map((m) => ({ value: m, label: m }))).map((m) => ({
-              value: m.value,
-              hint: m.label && m.label !== m.value ? String(m.label) : undefined,
-            }))}
-          />
-          {state.mcpServers.length > 0 && (
-            <button
-              className={`mcp-badge ${state.mcpServers.some((m) => m.status !== "connected" && m.status !== "disabled") ? "warn" : ""}`}
-              title="查看 MCP 服务器（/mcp）"
-              onClick={openMcp}
-            >
-              MCP {state.mcpServers.filter((m) => m.status === "connected").length}/{state.mcpServers.length}
-            </button>
-          )}
+        <ChatToolbar
+          showSessions={showSessions}
+          onToggleSessions={() => setShowSessions(!showSessions)}
+          cwd={cwd}
+          model={model}
+          activeModel={state.model}
+          models={state.models}
+          onModelInput={setModel}
+          onModelCommit={changeModel}
+          mcpServers={state.mcpServers}
+          onOpenMcp={openMcp}
+          searching={!!search}
+          onSearch={() => setSearch((s) => s ?? { q: "", index: 0 })}
+          canExport={state.items.length > 0}
+          onExport={exportMarkdown}
+          canFork={!!state.sessionId}
+          onFork={fork}
+        >
           <CommandsMenu
             open={showCommands}
             onOpen={setShowCommands}
@@ -1989,28 +1354,7 @@ export function ChatView(props: Props) {
               inputRef.current?.focus();
             }}
           />
-          <button
-            className={`act-btn${search ? " on" : ""}`}
-            title={kbd("搜索对话（Ctrl+F，F3 / Shift+F3 下一个 / 上一个）")}
-            onClick={() => setSearch((s) => s ?? { q: "", index: 0 })}
-          >
-            <i>⌕</i>
-            <span>搜索</span>
-          </button>
-          <button className="act-btn" title="把当前对话导出为 Markdown 文件" disabled={!state.items.length} onClick={exportMarkdown}>
-            <i>⇩</i>
-            <span>导出</span>
-          </button>
-          <button
-            className="act-btn"
-            title={state.sessionId ? "分叉：新开标签，在新会话里接着当前对话聊，原会话不变（会先确认）" : "发过消息后才能分叉"}
-            disabled={!state.sessionId}
-            onClick={fork}
-          >
-            <i>⑂</i>
-            <span>分叉</span>
-          </button>
-        </div>
+        </ChatToolbar>
         <ChatSearchBar s={srch} />
 
         <div
@@ -2019,19 +1363,9 @@ export function ChatView(props: Props) {
         >
         <div className="chat-resize left" title="拖动调整对话宽度 · 双击恢复默认" onPointerDown={startResize} onDoubleClick={resetWidth} />
         <div className="chat-resize right" title="拖动调整对话宽度 · 双击恢复默认" onPointerDown={startResize} onDoubleClick={resetWidth} />
-        <div
-          className="chat-messages"
-          ref={scrollRef}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-            if (nearBottom.current) setBehind(false);
-            setAway(el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight / 2);
-            if (el.scrollTop < 40) loadEarlier();
-          }}
-        >
+        <div className="chat-messages" ref={scrollRef} onScroll={scroll.onScroll}>
           {shownFrom > 0 && (
-            <button className="load-earlier" onClick={loadEarlier}>
+            <button className="load-earlier" onClick={scroll.loadEarlier}>
               ↑ 加载更早的消息（还有 {shownFrom} 条）
             </button>
           )}
@@ -2105,14 +1439,14 @@ export function ChatView(props: Props) {
             <div className="chat-working">
               <span className="spinner" /> Claude 正在工作…
               {lastUserAt(state.items) && <Elapsed since={lastUserAt(state.items)!} />}
-              <button className="link" onClick={interrupt}>
+              <button className="link" onClick={q.interrupt}>
                 中断（Esc）
               </button>
             </div>
           )}
         </div>
         <ChatMinimap scrollRef={scrollRef} items={state.items} shownFrom={shownFrom} matches={matches} onJump={setReveal} />
-        {behind && (
+        {scroll.behind && (
           <div className="jump-latest-wrap">
             <button className="jump-latest" onClick={toBottom}>
               <span className="jump-arrow" aria-hidden="true">
@@ -2122,7 +1456,7 @@ export function ChatView(props: Props) {
             </button>
           </div>
         )}
-        {!behind && away && (
+        {!scroll.behind && scroll.away && (
           <button className="to-bottom" title="回到底部" onClick={toBottom}>
             ↓
           </button>
@@ -2144,27 +1478,27 @@ export function ChatView(props: Props) {
             onViewImage={(src) => setViewImage({ src, list: images })}
           />
           {completion && <CompletionMenu completion={completion} onAccept={accept} />}
-          {limitAsk && !state.running && (
+          {q.limitAsk && !state.running && (
             <LimitAskCard
-              reset={limitAsk.reset}
-              windows={limitAsk.windows}
-              switchTo={switchTarget(limitAsk.windows)}
+              reset={q.limitAsk.reset}
+              windows={q.limitAsk.windows}
+              switchTo={switchTarget(q.limitAsk.windows)}
               queued={queue.length}
               tz={tz}
-              onChoose={chooseAtLimit}
+              onChoose={q.chooseAtLimit}
             />
           )}
-          {autoWait && (
+          {q.autoWait && (
             <AutoWaitNotice
-              reset={autoWait.reset}
-              at={autoWait.at}
+              reset={q.autoWait.reset}
+              at={q.autoWait.at}
               queued={queue.length}
               tz={tz}
-              onRetry={() => autoGoRef.current()}
-              onCancel={() => setAutoWait(null)}
+              onRetry={() => q.autoGoRef.current()}
+              onCancel={() => q.setAutoWait(null)}
             />
           )}
-          {!autoWait && coldTokens() !== null && (
+          {!q.autoWait && coldTokens() !== null && (
             <ColdNotice
               tokens={coldTokens()!}
               idleMs={Date.now() - state.lastActive!}
@@ -2182,12 +1516,12 @@ export function ChatView(props: Props) {
           {queue.length > 0 && (
             <ChatQueue
               items={queue}
-              paused={queuePaused}
+              paused={q.queuePaused}
               onChange={setQueue}
               running={state.running}
-              onEditing={setQueueEditing}
-              onSteer={steerQueued}
-              onSendNow={sendNow}
+              onEditing={q.setQueueEditing}
+              onSteer={q.steerQueued}
+              onSendNow={q.sendNow}
               onResume={() => {
                 // 用户手动恢复：不再按上一轮的额度用完拦（自己判断额度已恢复）
                 lastResult.current = null;
