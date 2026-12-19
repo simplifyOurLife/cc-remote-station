@@ -1,6 +1,6 @@
 [package]
 name = "cc-workstation"
-version = "0.10.1"
+version = "0.10.2"
 description = "SSH workstation tuned for remote Claude Code"
 authors = ["qiyifeng"]
 license = "MIT"

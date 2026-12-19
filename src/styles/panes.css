@@ -97,6 +97,9 @@
   flex: 1;
   min-height: 0;
   padding: 8px 0 0 10px;
+  /* xterm 的 FitAddon 按父元素算出来的 height/width 定行列数：全局 border-box 时那个值含内边距，
+     会多算出 8px 高、10px 宽，剩余空间不到 8px 时（如最大化后）最后一行被窗口底边切掉。这里只按内容区算 */
+  box-sizing: content-box;
 }
 .terminal-banner {
   position: absolute;
