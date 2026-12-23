@@ -108,13 +108,15 @@
   left: 50%;
   top: 14px;
   transform: translateX(-50%);
+  /* 从中线定位时可用宽度只剩一半，不写这句分屏里会提前折行 */
+  width: max-content;
   display: flex;
   gap: 12px;
   align-items: center;
   padding: 8px 16px;
   background: var(--deck-2);
   border: 1px solid var(--cyan);
-  max-width: 80%;
+  max-width: calc(100% - 24px);
   overflow: hidden;
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut-sm)), calc(100% - var(--cut-sm)) 100%, 0 100%);
 }

@@ -16,6 +16,8 @@ export interface Host {
   tmux: boolean;
   /** 主机上装了 Claude Code；false 时只当 SSH 主机用：不提供对话，也不转发 MCP */
   claude: boolean;
+  /** 用远程桌面：主机菜单里才显示入口 */
+  desktop?: boolean;
   /** 允许该主机上的 Claude Code 经反向转发使用本机 MCP */
   mcp: boolean;
   /** 打开应用就建立端口映射；否则第一次连这台主机时再建 */
@@ -422,6 +424,17 @@ export const api = {
   hostDelete: (id: string) => invoke<void>("host_delete", { id }),
   terminalOpen: (hostId: string, cols: number, rows: number, opts: OpenOptions, onData: Channel<ArrayBuffer>) =>
     invoke<string>("terminal_open", { hostId, cols, rows, ...opts, onData }),
+  /** 远程桌面：port 是正在运行的 VNC 会话，没有为 null */
+  desktopStatus: (hostId: string) =>
+    invoke<{ port: number | null; installed: boolean; apt: boolean; freeMb: number }>("desktop_status", { hostId }),
+  /** 启动桌面，密码自动生成并存到系统凭据管理器 */
+  desktopStart: (hostId: string, width: number, height: number) => invoke<void>("desktop_start", { hostId, width, height }),
+  desktopStop: (hostId: string) => invoke<void>("desktop_stop", { hostId }),
+  desktopPassword: (hostId: string) => invoke<string | null>("desktop_password", { hostId }),
+  desktopPasswordSave: (hostId: string, password: string) => invoke<void>("desktop_password_save", { hostId, password }),
+  desktopResetPassword: (hostId: string) => invoke<void>("desktop_reset_password", { hostId }),
+  /** 连上 VNC 会话；写入、关闭用 terminalWrite / terminalClose */
+  desktopOpen: (hostId: string, port: number, onData: Channel<ArrayBuffer>) => invoke<string>("desktop_open", { hostId, port, onData }),
   terminalWrite: (id: string, data: Uint8Array) =>
     invoke<void>("terminal_write", { id, data: Array.from(data) }),
   terminalResize: (id: string, cols: number, rows: number) =>

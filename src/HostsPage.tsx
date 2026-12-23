@@ -42,6 +42,7 @@ interface Props {
   onTerminal: (h: Host) => void;
   onChat: (h: Host) => void;
   onSessions: (h: Host) => void;
+  onDesktop: (h: Host) => void;
   onSetupClaude: (h: Host) => void;
   /** 单独配置这台主机用哪些 MCP 工具 */
   onTools: (h: Host) => void;
@@ -167,6 +168,12 @@ export function HostsPage(p: Props) {
                 <div className="menu-item" onClick={() => p.onEdit(h)}>
                   编辑主机
                 </div>
+                {h.desktop && (
+                  <div className="menu-item" onClick={() => p.onDesktop(h)}>
+                    <span>远程桌面</span>
+                    <span className="muted menu-hint">在标签页里打开主机的图形桌面</span>
+                  </div>
+                )}
                 {h.tmux && (
                   <div className="menu-item" onClick={() => p.onSessions(h)}>
                     <span>保持的会话</span>

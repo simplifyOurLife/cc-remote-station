@@ -121,10 +121,18 @@
   color: var(--ink);
 }
 /* 状态行 + 等待指令光标 */
+/* 窄窗格里整项换到下一行，不在词中间断开 */
+.chat-ready-status > *,
+.chat-ready-caps > * {
+  flex-shrink: 0;
+  max-width: 100%;
+}
 .chat-ready-status {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   margin-top: 22px;
   font: 12.5px var(--font-mono);
   color: var(--dim);
@@ -159,8 +167,10 @@
 }
 .chat-ready-caps {
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   font-family: var(--font-mono);
   color: var(--dim);
 }
@@ -314,6 +324,8 @@
 /* 你的角色标：你 + 兜帽黑客头像，靠右对齐在气泡发光边的上方 */
 /* 你的消息发送时间：暗色小字，不抢品红角色标的风头 */
 .msg-time {
+  flex-shrink: 0;
+  white-space: nowrap;
   margin-right: 4px;
   font-weight: 400;
   letter-spacing: 0.04em;

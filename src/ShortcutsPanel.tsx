@@ -35,6 +35,10 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
     ],
   },
   {
+    title: "远程桌面",
+    items: [["Ctrl+Alt+Enter", "进入 / 退出全屏"]],
+  },
+  {
     title: "终端",
     items: [
       ["Ctrl+Shift+D / E", "向右 / 向下分屏"],

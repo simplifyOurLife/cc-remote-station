@@ -1,4 +1,5 @@
 mod chat;
+mod desktop;
 mod forward;
 mod hosts;
 mod mcp;
@@ -457,6 +458,54 @@ async fn terminal_open(
     let dir = state.hosts.get(&host_id)?.dir;
     let tx = terminal::open(app, id.clone(), conn.clone(), cols, rows, session.as_deref(), dir.as_deref(), on_data).await?;
     state.terminals.lock().unwrap().insert(id.clone(), TermHandle { tx, conn, session });
+    Ok(id)
+}
+
+#[tauri::command]
+async fn desktop_status(state: State<'_, AppState>, host_id: String) -> CmdResult<desktop::Status> {
+    let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
+    Ok(desktop::status(&conn).await?)
+}
+
+#[tauri::command]
+async fn desktop_start(state: State<'_, AppState>, host_id: String, width: u16, height: u16) -> CmdResult<()> {
+    let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
+    if let Some(password) = desktop::start(&conn, width, height).await? {
+        hosts::secret_set(&hosts::vnc_key(&host_id), &password)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn desktop_stop(state: State<'_, AppState>, host_id: String) -> CmdResult<()> {
+    let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
+    Ok(desktop::stop(&conn).await?)
+}
+
+#[tauri::command]
+fn desktop_password(host_id: String) -> CmdResult<Option<String>> {
+    Ok(hosts::secret_get(&hosts::vnc_key(&host_id))?)
+}
+
+#[tauri::command]
+fn desktop_password_save(host_id: String, password: String) -> CmdResult<()> {
+    Ok(hosts::secret_set(&hosts::vnc_key(&host_id), &password)?)
+}
+
+#[tauri::command]
+async fn desktop_reset_password(state: State<'_, AppState>, host_id: String) -> CmdResult<()> {
+    let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
+    let password = desktop::reset_password(&conn).await?;
+    Ok(hosts::secret_set(&hosts::vnc_key(&host_id), &password)?)
+}
+
+/// 连上主机的 VNC 会话；写入、关闭用 terminal_write / terminal_close
+#[tauri::command]
+async fn desktop_open(app: AppHandle, state: State<'_, AppState>, host_id: String, port: u16, on_data: Channel<InvokeResponseBody>) -> CmdResult<String> {
+    let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let tx = desktop::open(app, id.clone(), conn.clone(), port, on_data).await?;
+    state.terminals.lock().unwrap().insert(id.clone(), TermHandle { tx, conn, session: None });
     Ok(id)
 }
 
@@ -1617,6 +1666,13 @@ pub fn run() {
             update::update_check,
             update::update_install,
             terminal_open,
+            desktop_status,
+            desktop_start,
+            desktop_stop,
+            desktop_password,
+            desktop_password_save,
+            desktop_reset_password,
+            desktop_open,
             ssh_prompt_answer,
             terminal_write,
             terminal_resize,

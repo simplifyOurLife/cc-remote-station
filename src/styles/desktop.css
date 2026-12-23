@@ -1,0 +1,202 @@
+/* 远程桌面窗格：底子和各种状态画面用 .terminal-pane 那套 */
+/* 工具内全屏：盖住标题栏、导航和标签栏，仍在弹窗（z-index 10 起）下面 */
+.desktop-pane.full {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+}
+.desktop-icon {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: square;
+}
+/* 标签栏右侧：桌面的操作在前，分屏只留图标 */
+.desktop-tools {
+  display: flex;
+  gap: 6px;
+  padding-right: 8px;
+  margin-right: 2px;
+  border-right: 1px solid var(--wire);
+}
+.tab-tools.on-desktop > button.act-btn span {
+  display: none;
+}
+button.act-btn.risky:hover:not(:disabled) {
+  color: var(--red);
+  border-color: var(--red);
+  background: rgb(255 84 112 / 0.08);
+  text-shadow: 0 0 6px rgb(255 84 112 / 0.5);
+}
+/* 全屏时顶部的小条：进来先露一会儿，之后缩成一道细边，鼠标移到顶部中间再滑出 */
+.desktop-full-bar {
+  position: absolute;
+  z-index: 13;
+  top: 0;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 8px;
+  background: var(--deck);
+  border: 1px solid var(--wire);
+  border-top: none;
+  border-bottom: 2px solid var(--cyan);
+  transform: translate(-50%, calc(-100% + 5px));
+  transition: transform 0.18s ease-out;
+  animation: desktop-bar-peek 2.6s ease-in;
+}
+.desktop-full-bar:hover,
+.desktop-full-bar:focus-within {
+  transform: translate(-50%, 0);
+  animation: none;
+}
+@keyframes desktop-bar-peek {
+  0%,
+  88% {
+    transform: translate(-50%, 0);
+  }
+}
+.desktop-full-name {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--cyan);
+}
+.desktop-screen {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+/* 跟随窗口换分辨率：旧画面压暗虚化，新画面到齐后再清晰回来 */
+.desktop-screen > div {
+  transition: filter 0.35s ease-out;
+}
+.desktop-screen.sizing > div {
+  filter: blur(3px) brightness(0.6) saturate(0.8);
+  transition-duration: 0.15s;
+}
+.desktop-sizing {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease-out, visibility 0s 0.3s;
+}
+.desktop-sizing.on {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.15s;
+}
+/* 四角取景框向内收，表示画面正在对齐窗口 */
+.desktop-sizing.on::before {
+  --c: var(--cyan);
+  content: "";
+  position: absolute;
+  inset: 16px;
+  background:
+    linear-gradient(var(--c) 0 0) 0 0 / 34px 2px,
+    linear-gradient(var(--c) 0 0) 0 0 / 2px 34px,
+    linear-gradient(var(--c) 0 0) 100% 0 / 34px 2px,
+    linear-gradient(var(--c) 0 0) 100% 0 / 2px 34px,
+    linear-gradient(var(--c) 0 0) 0 100% / 34px 2px,
+    linear-gradient(var(--c) 0 0) 0 100% / 2px 34px,
+    linear-gradient(var(--c) 0 0) 100% 100% / 34px 2px,
+    linear-gradient(var(--c) 0 0) 100% 100% / 2px 34px;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 0 5px rgb(45 226 255 / 0.7));
+  animation: desktop-sizing-frame 1.4s ease-in-out infinite alternate;
+}
+@keyframes desktop-sizing-frame {
+  to {
+    inset: 26px;
+    opacity: 0.55;
+  }
+}
+/* 不加底框，靠一圈柔和的暗晕衬出文字 */
+.desktop-sizing-info {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 60px 110px;
+  font-family: var(--font-mono);
+  background: radial-gradient(closest-side, rgb(5 3 14 / 0.8), transparent);
+}
+.desktop-sizing-info b {
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: #effeff;
+  text-shadow: 0 0 14px rgb(45 226 255 / 0.65);
+}
+/* 细进度线：一段光来回滑动 */
+.desktop-sizing-info i {
+  width: 200px;
+  height: 2px;
+  background:
+    linear-gradient(90deg, transparent, var(--cyan) 40%, var(--magenta)) 0 0 / 70px 2px no-repeat,
+    rgb(45 226 255 / 0.18);
+  animation: desktop-sizing-line 0.9s ease-in-out infinite alternate;
+}
+@keyframes desktop-sizing-line {
+  to {
+    background-position: 130px 0, 0 0;
+  }
+}
+.desktop-sizing-info span {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: rgb(214 236 255 / 0.8);
+}
+/* 启动窗口里的「流畅度建议」 */
+.desktop-tips-open {
+  margin-right: auto;
+}
+.dialog.desktop-tips {
+  width: 600px;
+  overflow-y: auto;
+}
+.desktop-tips ol {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0 0;
+  padding-left: 20px;
+}
+.desktop-tips li::marker {
+  color: var(--cyan);
+}
+.desktop-tips li p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.desktop-tips pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  font: 12px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+  background: var(--deck-2);
+  border-left: 2px solid var(--wire-hi);
+}
+/* 标签、分屏标题里的显示器图标 */
+.desktop-kind {
+  display: block;
+  flex-shrink: 0;
+}
+.pane-bar-kind .desktop-kind {
+  display: inline-block;
+  vertical-align: -2px;
+}

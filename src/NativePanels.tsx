@@ -70,7 +70,9 @@ function Meter({ label, pct, value, note, tone }: { label: ReactNode; pct: numbe
   const cls = tone ?? (pct >= 90 ? "bad" : pct >= 70 ? "warn" : "ok");
   return (
     <div className={`meter ${cls}`}>
-      <span className="meter-label">{label}</span>
+      <span className="meter-label" title={typeof label === "string" ? label : undefined}>
+        {label}
+      </span>
       <span className="meter-bar">
         <i style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
       </span>

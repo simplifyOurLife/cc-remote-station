@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cc-remote-station · 让云端 Claude 操作你的电脑</title>
-<meta name="description" content="让云端 Claude 操作你的电脑：Claude Code 跑在云主机上，照样能读写本机文件、执行命令、用剪贴板和本机 MCP。全程走 SSH，权限由你决定。开源免费，支持 Windows 与 macOS。">
+<meta name="description" content="让云端 Claude 操作你的电脑：Claude Code 跑在云主机上，照样能读写本机文件、执行命令、用剪贴板和本机 MCP。全程走 SSH，权限由你决定，路径和身份信息先脱敏再发出。开源免费，支持 Windows 与 macOS。">
 <meta property="og:title" content="cc-remote-station · 让云端 Claude 操作你的电脑">
 <meta property="og:description" content="Claude Code 跑在云主机上，照样能读写本机文件、执行命令、用剪贴板和本机 MCP">
 <meta name="theme-color" content="#0a0817">
@@ -261,6 +261,16 @@ h2 { margin: 8px 0 14px; font-size: clamp(28px, 4.5vw, 40px); line-height: 1.2; 
 .mode.list b { color: var(--cyan); }
 .mode.all b { color: var(--mint); }
 
+/* 隐私：本机原文与发给云端的对照 */
+.compare { margin-bottom: 18px; border: 1px solid var(--wire-hi); background: var(--deck); font-family: var(--font-mono); font-size: 13.5px; }
+.compare > div { display: grid; grid-template-columns: 1fr 1fr; }
+.compare > div + div { border-top: 1px solid var(--wire); }
+.compare span { padding: 10px 18px; min-width: 0; overflow-wrap: anywhere; }
+.compare span + span { border-left: 1px solid var(--wire); color: var(--mint); }
+.compare .head { font-size: 12px; letter-spacing: 0.08em; background: var(--void); }
+.compare .head span { color: var(--dim); }
+@media (max-width: 600px) { .compare { font-size: 11.5px; } .compare span { padding: 8px 10px; } }
+
 /* 步骤 */
 .steps { counter-reset: s; display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
 .steps li { counter-increment: s; position: relative; padding: 18px 20px 18px 74px; background: var(--deck); border: 1px solid var(--wire); }
@@ -270,12 +280,13 @@ h2 { margin: 8px 0 14px; font-size: clamp(28px, 4.5vw, 40px); line-height: 1.2; 
 
 /* 下载 */
 .download { text-align: center; }
-.dl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 340px)); justify-content: center; gap: 18px; margin-top: 30px; }
-@media (max-width: 640px) { .dl-grid { grid-template-columns: 1fr; } }
+.dl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 340px)); justify-content: center; gap: 18px; margin-top: 30px; }
+@media (max-width: 860px) { .dl-grid { grid-template-columns: minmax(0, 460px); } }
 .dl { display: block; padding: 26px 22px; text-align: left; color: var(--ink); background: var(--deck); border: 1px solid var(--wire-hi); clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%); transition: border-color 0.2s, box-shadow 0.2s; }
 .dl:hover { text-shadow: none; border-color: var(--magenta); box-shadow: inset 0 0 30px rgb(255 61 154 / 0.12); }
 .dl .os { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; }
 .dl .os svg { width: 24px; height: 24px; fill: var(--cyan); }
+.dl .os small { font-size: 14px; font-weight: 500; color: var(--dim); }
 .dl .file { margin: 8px 0 10px; font-family: var(--font-mono); font-size: 12.5px; color: var(--cyan); word-break: break-all; }
 .dl .note { font-size: 13.5px; color: var(--dim); }
 .dl .go { display: inline-block; margin-top: 14px; font-family: var(--font-mono); font-size: 13px; color: var(--magenta); }
@@ -323,6 +334,9 @@ footer .grow { flex: 1; }
     <div class="nav-links">
       <a href="#mcp">本机能力</a>
       <a href="#security">权限</a>
+      <a href="#privacy">隐私</a>
+      <a href="#chat">对话</a>
+      <a href="#desktop">桌面</a>
       <a href="#features">特性</a>
       <a href="#start">上手</a>
       <a href="#download">下载</a>
@@ -409,6 +423,54 @@ footer .grow { flex: 1; }
   </div>
 </section>
 
+<section id="privacy">
+  <div class="wrap">
+    <div class="kicker reveal">// privacy gateway</div>
+    <h2 class="reveal">发给云端之前，先在本机脱敏</h2>
+    <p class="sub reveal">内置能力返回的结果都先过隐私网关，云端 Claude 看到的是代号；它传回代号时，本机自动换回真实值，不影响干活。默认开启，每一项都能单独关。</p>
+    <div class="compare reveal">
+      <div class="head"><span>你电脑上</span><span>发给云端</span></div>
+      <div><span>D:\work\shop\src\a.ts</span><span>[shop]\src\a.ts</span></div>
+      <div><span>DESKTOP-8F2K\zhangsan</span><span>[@pc]\[@user]</span></div>
+      <div><span>IPv4 192.168.1.23</span><span>IPv4 [@ip]</span></div>
+    </div>
+    <div class="grid">
+      <div class="card amb reveal"><div class="ico">◈</div><h3>敏感文件先问你</h3><p>读 .env、私钥这类文件前在本机弹窗确认，规则可以自己加。</p></div>
+      <div class="card amb reveal"><div class="ico">⊘</div><h3>令牌不外带</h3><p>云端执行的命令拿不到名字里带 TOKEN、PASSWORD、API_KEY 这类的环境变量。</p></div>
+      <div class="card amb reveal"><div class="ico">▨</div><h3>图片去元数据</h3><p>看图前去掉拍摄时间、设备型号和 GPS 定位。</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="chat">
+  <div class="wrap">
+    <div class="kicker reveal">// chat</div>
+    <h2 class="reveal">不只是终端，还有图形对话</h2>
+    <p class="sub reveal">聊天界面直连云端 Claude Code：Markdown 渲染、工具调用卡片、权限审批、历史会话续聊，文件拖进来或粘贴就上传。</p>
+    <div class="grid">
+      <div class="card reveal"><div class="ico">❖</div><h3>子代理看得见</h3><p>实时显示调用次数和用时，点开看它做的每一步，后台运行的也能看。</p></div>
+      <div class="card reveal"><div class="ico">↪</div><h3>插话与排队</h3><p>回答到一半可以直接插话，不打断；也可以先排着队，答完按顺序发。</p></div>
+      <div class="card reveal"><div class="ico">❝</div><h3>引用追问</h3><p>选中对话或文件里的几行，带着路径和行号去追问。</p></div>
+      <div class="card mag reveal"><div class="ico">±</div><h3>本轮改动审查</h3><p>每轮回复下面列出改过的文件，逐个看改动、按行写意见，整理好发回给 Claude。</p></div>
+      <div class="card mag reveal"><div class="ico">▧</div><h3>文件预览</h3><p>点对话里的文件路径，右侧直接打开云主机上的文件，带行号和语法高亮。</p></div>
+      <div class="card mag reveal"><div class="ico">%</div><h3>额度心里有数</h3><p>5 小时 / 7 天额度一直显示；隔久了再聊会先提醒要多耗多少，额度恢复后可以自动接着做。</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="desktop">
+  <div class="wrap">
+    <div class="kicker reveal">// remote desktop</div>
+    <h2 class="reveal">云主机的桌面，也在标签页里</h2>
+    <p class="sub reveal">要在云主机上开浏览器、看网页效果，或者用只有图形界面的工具？直接在标签页里打开它的桌面，不用另装 VNC 客户端。</p>
+    <div class="grid">
+      <div class="card reveal"><div class="ico">⊞</div><h3>不开端口</h3><p>桌面只监听云主机本机，画面走 SSH 加密通道；密码自动生成，存在系统凭据里。</p></div>
+      <div class="card reveal"><div class="ico">↓</div><h3>没装也能带你装</h3><p>自动检测环境，按提示装好桌面和中文字体。自动安装支持 Ubuntu / Debian。</p></div>
+      <div class="card reveal"><div class="ico">⤢</div><h3>跟随窗口</h3><p>分辨率随窗口大小调整，不留黑边，也能全屏。关标签只是断开，桌面里的程序继续跑。</p></div>
+    </div>
+  </div>
+</section>
+
 <section id="features">
   <div class="wrap">
     <div class="kicker reveal">// features</div>
@@ -418,7 +480,7 @@ footer .grow { flex: 1; }
       <div class="card mag reveal"><div class="ico">◆</div><h3>17 个内置能力</h3><p>文件读写搜索、看图、执行命令、剪贴板、桌面通知、打开文件，每个都能单独开关。</p></div>
       <div class="card amb reveal"><div class="ico">◇</div><h3>改动可恢复</h3><p>写入、修改、删除前自动备份，删除或移动文件弹通知，每次调用都留记录。</p></div>
       <div class="card mag reveal"><div class="ico">▦</div><h3>共享其他 MCP</h3><p>把你本机或局域网已有的 MCP 服务一起转发给云端，可从 Claude Desktop / Cursor 一键导入。</p></div>
-      <div class="card reveal"><div class="ico">❯</div><h3>图形对话</h3><p>聊天界面直连云端 CC：Markdown 渲染、工具调用卡片、权限审批、历史会话续聊。</p></div>
+      <div class="card reveal"><div class="ico">⇄</div><h3>跳板机与代理</h3><p>支持跳板机，也能给主机单独设 SOCKS5 或 HTTP 代理；端口转发断了自动恢复。</p></div>
       <div class="card reveal"><div class="ico">▤</div><h3>多标签 · tmux 接回</h3><p>每台主机同时开多个终端和对话，可分屏；断网、重启后云端会话还在，点一下接回去。</p></div>
       <div class="card reveal"><div class="ico">⚡</div><h3>预测回显</h3><p>高延迟线路下按键立即上屏，不用等服务端回显，打字不再发黏。</p></div>
     </div>
@@ -450,10 +512,16 @@ footer .grow { flex: 1; }
         <div class="note">Windows 10 / 11。未做代码签名，SmartScreen 提示时点「更多信息 → 仍要运行」。</div>
         <span class="go">→ 下载安装包</span>
       </a>
-      <a class="dl reveal" id="dl-mac" href="https://github.com/simplifyOurLife/cc-remote-station/releases/latest">
-        <div class="os"><svg><use href="#apple"/></svg>macOS</div>
-        <div class="file" id="file-mac">universal.dmg</div>
-        <div class="note">macOS 11+，Intel 与 Apple 芯片通用。未公证，首次打开请右键 → 打开。</div>
+      <a class="dl reveal" id="dl-mac-arm" href="https://github.com/simplifyOurLife/cc-remote-station/releases">
+        <div class="os"><svg><use href="#apple"/></svg>macOS <small>Apple 芯片</small></div>
+        <div class="file" id="file-mac-arm">aarch64.dmg</div>
+        <div class="note">macOS 11+，M 系列芯片。未公证，首次打开请右键 → 打开。</div>
+        <span class="go">→ 下载安装包</span>
+      </a>
+      <a class="dl reveal" id="dl-mac-intel" href="https://github.com/simplifyOurLife/cc-remote-station/releases">
+        <div class="os"><svg><use href="#apple"/></svg>macOS <small>Intel</small></div>
+        <div class="file" id="file-mac-intel">x64.dmg</div>
+        <div class="note">macOS 11+，Intel 芯片。不确定是哪种，点苹果菜单 →「关于本机」查看。</div>
         <span class="go">→ 下载安装包</span>
       </a>
     </div>
@@ -524,26 +592,31 @@ document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
 // 读取最新版本，把下载按钮直接指向安装包；读不到就保持指向发布页
 const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
 if (isMac) {
+  // 浏览器分不出 Mac 是哪种芯片，主按钮跳到下载区让用户自己选
   document.querySelector("#cta-main use").setAttribute("href", "#apple");
+  document.getElementById("cta-main").href = "#download";
+  document.getElementById("cta-label").textContent = "下载 macOS 版";
 }
 fetch("https://api.github.com/repos/simplifyOurLife/cc-remote-station/releases/latest")
   .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
   .then((rel) => {
     document.getElementById("ver").textContent = `最新版本 ${rel.tag_name}`;
-    const win = rel.assets.find((a) => a.name.endsWith("-setup.exe"));
-    const mac = rel.assets.find((a) => a.name.endsWith(".dmg"));
-    if (win) {
-      document.getElementById("dl-win").href = win.browser_download_url;
-      document.getElementById("file-win").textContent = win.name;
-    }
-    if (mac) {
-      document.getElementById("dl-mac").href = mac.browser_download_url;
-      document.getElementById("file-mac").textContent = mac.name;
-    }
-    const main = isMac ? mac : win;
-    if (main) {
-      document.getElementById("cta-main").href = main.browser_download_url;
-      document.getElementById("cta-label").textContent = `下载 ${isMac ? "macOS" : "Windows"} 版 ${rel.tag_name}`;
+    const link = (id, suffix) => {
+      const asset = rel.assets.find((a) => a.name.endsWith(suffix));
+      const card = document.getElementById(`dl-${id}`);
+      if (asset) card.href = asset.browser_download_url;
+      else card.querySelector(".go").textContent = "→ 这一版暂缺，查看其他版本";
+      document.getElementById(`file-${id}`).textContent = asset ? asset.name : `${rel.tag_name} 没有这个安装包`;
+      return asset;
+    };
+    const win = link("win", "_x64-setup.exe");
+    link("mac-arm", "_aarch64.dmg");
+    link("mac-intel", "_x64.dmg");
+    if (isMac) {
+      document.getElementById("cta-label").textContent = `下载 macOS 版 ${rel.tag_name}`;
+    } else if (win) {
+      document.getElementById("cta-main").href = win.browser_download_url;
+      document.getElementById("cta-label").textContent = `下载 Windows 版 ${rel.tag_name}`;
     }
   })
   .catch(() => {

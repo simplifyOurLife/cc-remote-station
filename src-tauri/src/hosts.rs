@@ -25,6 +25,9 @@ pub struct Host {
     /// 主机上装了 Claude Code；没装的只当 SSH 主机用，不提供对话和 MCP 转发
     #[serde(default = "yes")]
     pub claude: bool,
+    /// 用远程桌面：主机菜单里才显示入口
+    #[serde(default)]
+    pub desktop: bool,
     /// 允许该主机上的 Claude Code 经反向转发使用本机 MCP 服务
     #[serde(default)]
     pub mcp: bool,
@@ -272,6 +275,7 @@ impl HostStore {
         let before = self.list()?;
         let rest: Vec<Host> = before.iter().filter(|h| h.id != id).cloned().collect();
         self.write(&rest)?;
+        let _ = secret_delete(&vnc_key(id));
         Ok((before, secret_delete(id).err()))
     }
 
@@ -300,6 +304,11 @@ pub fn check_jump_chain(all: &[Host], host: &Host) -> Result<()> {
         next = all.iter().find(|h| h.id == id).and_then(|h| h.jump.as_deref());
     }
     Ok(())
+}
+
+/// 这台主机的 VNC 密码在凭据管理器里的键
+pub fn vnc_key(id: &str) -> String {
+    format!("vnc:{id}")
 }
 
 fn entry(id: &str) -> Result<keyring::Entry> {

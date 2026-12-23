@@ -442,6 +442,7 @@ button.mcp-badge.warn:hover:not(:disabled) {
 }
 .native-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
 }
@@ -454,7 +455,8 @@ button.mcp-badge.warn:hover:not(:disabled) {
 .meter {
   --c: var(--cyan);
   display: grid;
-  grid-template-columns: 130px 1fr 52px 140px;
+  /* 说明列要放得下「12/26 16:00 重置 · 3 天 23 小时后」；数值列平时等宽，金额较长时撑开 */
+  grid-template-columns: 130px 1fr minmax(52px, max-content) 200px;
   align-items: center;
   gap: 10px;
   font-size: 13px;

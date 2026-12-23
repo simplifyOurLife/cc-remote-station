@@ -290,6 +290,15 @@ impl Conn {
         }
     }
 
+    /// 连云主机自己的 127.0.0.1:port（远程桌面用）
+    pub async fn open_tcp(&self, port: u16) -> Result<russh::Channel<client::Msg>> {
+        let open = self.handle.channel_open_direct_tcpip("127.0.0.1", port.into(), "127.0.0.1", 0);
+        tokio::time::timeout(OPEN_TIMEOUT, open)
+            .await
+            .context("云主机无响应")?
+            .with_context(|| format!("连不上云主机的 {port} 端口（服务没在监听，或 SSH 禁止了端口转发）"))
+    }
+
     /// 在独立通道上执行一条非交互命令，可选喂 stdin
     pub async fn exec(self: &Arc<Self>, cmd: &str, stdin: Option<&[u8]>) -> Result<ExecOutput> {
         let mut ch = self.open_channel().await?;

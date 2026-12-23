@@ -28,9 +28,9 @@ pub struct TermHandle {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ExitEvent {
-    id: String,
-    exit_code: Option<u32>,
+pub struct ExitEvent {
+    pub id: String,
+    pub exit_code: Option<u32>,
 }
 
 /// 在已有连接上开一个带 PTY 的终端通道。远端输出原样（二进制）推给前端 xterm.js，

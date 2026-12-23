@@ -136,6 +136,9 @@ button {
   border: 1px solid var(--wire);
   padding: 5px 12px;
   cursor: pointer;
+  /* 横排里空间不够时，按钮不被压到逐字折行；多行的卡片式按钮照常在标点、空格处换行 */
+  word-break: keep-all;
+  overflow-wrap: break-word;
   /* 按钮文字不被拖选/双击选中 */
   user-select: none;
   transition: border-color 0.12s, color 0.12s, background 0.12s, box-shadow 0.15s, transform 0.08s, filter 0.12s;
@@ -601,6 +604,11 @@ code {
 .row {
   display: flex;
   gap: 10px;
+}
+/* 一排操作按钮：保持一行字，让旁边的说明文字去换行 */
+:is(.row, .dialog-actions, .native-actions, .cold-actions, .link-alert-actions, .host-actions, .hosts-tools, .si-bar, .env-fix, .update-toast, .terminal-banner) > button:not(.select) {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .grow {
   flex: 1;

@@ -295,6 +295,8 @@ button.select:focus-visible {
 .select-popup {
   position: fixed;
   z-index: 60;
+  width: max-content;
+  max-width: calc(100vw - 16px);
   overflow-y: auto;
   padding: 4px;
   background: var(--deck-2);
@@ -331,9 +333,13 @@ button.select:focus-visible {
   content: "✓";
 }
 .select-option-label {
-  flex: 1;
+  flex: 1 0 auto;
 }
+/* 整个窗口都放不下时才截断 */
 .select-option-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
 }
 

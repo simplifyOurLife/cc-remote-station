@@ -199,6 +199,9 @@
 .host-dir .muted {
   font-family: var(--font-ui);
 }
+.host-traits > * {
+  white-space: nowrap;
+}
 .host-traits {
   display: flex;
   flex-wrap: wrap;
@@ -697,6 +700,7 @@ button.host-mcp:hover:not(:disabled) {
 /* 继续历史会话且缓存已过期：输入框上方的琥珀色提醒 */
 .cold-notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
@@ -766,7 +770,7 @@ button.host-mcp:hover:not(:disabled) {
 }
 /* 额度用完时当场选怎么办：竖排选项，↑↓ 高亮、Enter 确定（同 CLI 的选项菜单） */
 .cold-notice.limit-ask {
-  flex-direction: column;
+  flex-flow: column nowrap;
   align-items: stretch;
   gap: 4px;
   outline: none;
@@ -787,6 +791,10 @@ button.host-mcp:hover:not(:disabled) {
   align-items: baseline;
   padding: 3px 6px;
   cursor: pointer;
+}
+.limit-options li > b,
+.limit-caret {
+  flex-shrink: 0;
 }
 .limit-options li.active {
   background: rgb(255 193 77 / 0.12);
@@ -812,10 +820,15 @@ button.host-mcp:hover:not(:disabled) {
   flex: 1;
   min-width: 0;
 }
+/* 窄窗格（分屏）里按钮换到文字下面，不把文字挤成一条 */
+.cold-notice:not(.limit-ask) > .cold-text {
+  flex-basis: min(320px, 100%);
+}
 .cold-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  flex-shrink: 0;
+  margin-left: auto;
 }
 
 /* 写入 Claude：作用域选择 + 逐项现状 */
@@ -826,6 +839,7 @@ button.host-mcp:hover:not(:disabled) {
 }
 .seg button {
   flex: 1;
+  word-break: normal;
   display: flex;
   flex-direction: column;
   align-items: flex-start;

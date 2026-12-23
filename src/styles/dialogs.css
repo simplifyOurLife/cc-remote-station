@@ -390,7 +390,13 @@ button.rel-item.active {
   gap: 10px;
   margin: 4px 0 8px;
 }
+/* 左边的标题不被下拉框（默认宽 100%）挤成两行 */
+.host-command-mode > span {
+  flex-shrink: 0;
+}
 .host-command-mode .select {
+  flex: 1;
+  width: auto;
   min-width: 260px;
 }
 .ssh-prompt-server {
@@ -420,6 +426,7 @@ button.rel-item.active {
 }
 .dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   align-items: center;
   gap: 8px;
@@ -656,7 +663,7 @@ button.rel-item.active {
 }
 .he-opts {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 .host-edit .he-opt {
@@ -738,6 +745,15 @@ button.rel-item.active {
   margin-bottom: 4px;
   background: var(--void);
   border-left: 2px solid var(--wire-hi);
+}
+/* 路径、规则太长时自己折行，不挤旁边的主机名和按钮 */
+.root-list li > code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.root-list li > .small,
+.root-list li > button {
+  flex-shrink: 0;
 }
 /* 保持会话列表（TmuxDialog）：左边信息长时换行，按钮区不被挤成竖排 */
 .tmux-actions {

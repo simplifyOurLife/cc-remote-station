@@ -15,8 +15,11 @@ export interface Option<T extends string = string> {
 
 const MAX_HEIGHT = 280;
 
-/** 计算弹出列表位置：默认在下方，下方放不下且上方更宽裕时翻到上方 */
-function usePopupPosition(anchor: React.RefObject<HTMLElement | null>, open: boolean) {
+/**
+ * 计算弹出列表位置：默认在下方，下方放不下且上方更宽裕时翻到上方；带长说明的列表比框宽，右边放不下就往左移。
+ * count 是选项数，变了重新量宽度
+ */
+function usePopupPosition(anchor: React.RefObject<HTMLElement | null>, list: React.RefObject<HTMLElement | null>, open: boolean, count: number) {
   const [style, setStyle] = useState<CSSProperties>({});
   useLayoutEffect(() => {
     if (!open || !anchor.current) return;
@@ -25,7 +28,7 @@ function usePopupPosition(anchor: React.RefObject<HTMLElement | null>, open: boo
       const below = window.innerHeight - r.bottom - 8;
       const up = below < 160 && r.top > below;
       setStyle({
-        left: Math.min(r.left, window.innerWidth - Math.max(r.width, 180) - 8),
+        left: Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, list.current?.offsetWidth ?? 180) - 8)),
         minWidth: r.width,
         maxHeight: Math.min(MAX_HEIGHT, (up ? r.top : below) - 8),
         ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
@@ -34,7 +37,7 @@ function usePopupPosition(anchor: React.RefObject<HTMLElement | null>, open: boo
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
-  }, [open, anchor]);
+  }, [open, anchor, list, count]);
   return style;
 }
 
@@ -126,7 +129,7 @@ export function Select<T extends string>(p: {
   const [active, setActive] = useState(-1);
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const style = usePopupPosition(btn, open);
+  const style = usePopupPosition(btn, list, open, p.options.length);
   const close = () => setOpen(false);
   useDismiss([btn, list], open, close);
 
@@ -201,12 +204,12 @@ export function Combo(p: {
   const input = useRef<HTMLInputElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const style = usePopupPosition(wrap, open);
   const close = () => setOpen(false);
   useDismiss([wrap, list], open, close);
 
   const q = p.value.trim().toLowerCase();
   const shown = typed && q ? p.options.filter((o) => `${o.value} ${o.hint ?? ""}`.toLowerCase().includes(q)) : p.options;
+  const style = usePopupPosition(wrap, list, open, shown.length);
   const pick = (v: string) => {
     p.onChange(v);
     close();

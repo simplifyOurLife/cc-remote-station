@@ -278,7 +278,10 @@
 .skill-loading {
   padding: 12px 10px;
 }
-/* 菜单项右侧的说明：太长就截断 */
+/* 菜单项右侧的说明：太长就截断，不挤左边的名称 */
+.menu-item:has(> .menu-hint) > :first-child {
+  flex-shrink: 0;
+}
 .menu-hint {
   min-width: 0;
   overflow: hidden;

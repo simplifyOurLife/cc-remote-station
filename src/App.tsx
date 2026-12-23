@@ -5,6 +5,8 @@ import { listen } from "@tauri-apps/api/event";
 import { Entry, fileChangeAlert } from "./ActivityPanel";
 import { McpGroup, McpPage } from "./McpPage";
 import { ChatView } from "./ChatView";
+import { DesktopIcon } from "./DesktopIcon";
+import { DesktopView } from "./DesktopView";
 import { ChatFork } from "./chatConfig";
 import { api, ChatSession, ConnState, errorText, forwardState, Host, hostToolbox, McpHostStatus, resumeCommand, Settings } from "./api";
 import { HostForm } from "./HostForm";
@@ -28,10 +30,13 @@ import { ShortcutsPanel } from "./ShortcutsPanel";
 import { ContextMenuHost, openMenu } from "./ContextMenu";
 import "./styles/index.css";
 
+type PaneKind = "chat" | "desktop";
+const kindName = (kind?: PaneKind) => (kind === "chat" ? "对话" : kind === "desktop" ? "远程桌面" : "终端");
+
 interface Pane {
   key: string;
-  /** 图形对话窗格；缺省为终端 */
-  kind?: "chat";
+  /** 图形对话、远程桌面窗格；缺省为终端 */
+  kind?: PaneKind;
   /** 接回已有 tmux 会话时的会话名 */
   session?: string;
   /** 终端窗格：连上后自动执行的命令 */
@@ -94,6 +99,7 @@ function saveTabs(tabs: Tab[]) {
           const s = paneSession(p);
           return s ? [{ key: p.key, kind: "chat", chatSession: s, chatId: s.sessionId }] : [];
         }
+        if (p.kind === "desktop") return [{ key: p.key, kind: p.kind }];
         // 接管会话的终端：tmux 里的 claude 重启后还在跑，占用要接着记；普通终端已随连接结束
         return [{ key: p.key, session: p.session, resumedId: t.host.tmux || p.session ? p.resumedId : undefined }];
       }),
@@ -188,6 +194,8 @@ export default function App() {
   const [access, setAccess] = useState<Settings | null>(null);
   const [hasOpened, setHasOpened] = useState(loadOpened);
   const [showSnippets, setShowSnippets] = useState(false);
+  /** 标签栏右侧给远程桌面放按钮的位置 */
+  const [deskTools, setDeskTools] = useState<HTMLElement | null>(null);
   const [showNewTab, setShowNewTab] = useState(false);
   const newTabBtn = useRef<HTMLButtonElement>(null);
   const tabStrip = useRef<HTMLDivElement>(null);
@@ -345,7 +353,7 @@ export default function App() {
   const markClosing = (closing: Tab[], paneKey?: string) => {
     for (const t of closing)
       for (const p of t.panes) {
-        if (p.kind === "chat" || (paneKey && p.key !== paneKey)) continue;
+        if (p.kind || (paneKey && p.key !== paneKey)) continue;
         if (t.dormant) {
           // 恢复后没点开过的终端没有窗格可卸载：直接结束远端的 tmux 会话
           const name = tmuxSession(t.host, { session: p.session, paneKey: p.key });
@@ -453,7 +461,7 @@ export default function App() {
   const openTab = (
     host: Host,
     session?: string,
-    kind?: "chat",
+    kind?: PaneKind,
     chatSession?: ChatSession,
     command?: string,
     chatDir?: string,
@@ -615,14 +623,14 @@ export default function App() {
       { label: "恢复关掉的标签", hint: kbd("Ctrl+Shift+T"), disabled: !closedTabs.current.length, onClick: reopenTab },
       "sep",
       {
-        label: t.panes[0].kind === "chat" ? "同主机再开一个对话" : "同主机再开一个终端",
-        hint: t.panes[0].kind === "chat" ? kbd("Ctrl+Alt+N") : kbd("Alt+F12"),
+        label: `同主机再开一个${kindName(t.panes[0].kind)}`,
+        hint: t.panes[0].kind === "desktop" ? undefined : t.panes[0].kind === "chat" ? kbd("Ctrl+Alt+N") : kbd("Alt+F12"),
         onClick: () => openTab(t.host, undefined, t.panes[0].kind),
       },
     ]);
   };
 
-  const splitPane = (tabKey: string, dir: "row" | "col", kind?: "chat") => {
+  const splitPane = (tabKey: string, dir: "row" | "col", kind?: PaneKind) => {
     const pane: Pane = { key: newKey(), kind };
     patchTab(tabKey, (t) => ({
       dir,
@@ -717,6 +725,7 @@ export default function App() {
   }, [activeKey, tabs.length, page]);
 
   const activeTab = tabs.find((t) => t.key === activeKey);
+  const onDesktop = activeTab?.panes.find((p) => p.key === activeTab.activePane)?.kind === "desktop";
 
   // 全局快捷键（捕获阶段，抢在 xterm 之前）：只用 F 键 / Ctrl+Alt / Ctrl+Shift / Alt+方向 这类不占 shell 的组合
   const globalKeys = useRef<(e: KeyboardEvent) => boolean>(() => false);
@@ -757,7 +766,7 @@ export default function App() {
     "cc-remote-station",
     { hosts: "主机", workspace: "工作区", toolbox: "MCP 工具箱", settings: "设置" }[page],
     ...(page === "workspace" && activeTab
-      ? [`${activeTab.host.name} · ${activeTab.panes.find((p) => p.key === activeTab.activePane)?.kind === "chat" ? "对话" : "终端"}`]
+      ? [`${activeTab.host.name} · ${kindName(activeTab.panes.find((p) => p.key === activeTab.activePane)?.kind)}`]
       : []),
   ];
 
@@ -865,6 +874,7 @@ export default function App() {
             onDelete={remove}
             onTerminal={(h) => openTab(h)}
             onChat={(h) => openTab(h, undefined, "chat")}
+            onDesktop={(h) => openTab(h, undefined, "desktop")}
             onSessions={(h) => setDialog({ kind: "tmux", host: h })}
             onSetupClaude={setupClaude}
             onTools={(h) => setDialog({ kind: "mcp", host: h, tab: "fwd" })}
@@ -946,9 +956,9 @@ export default function App() {
                   {running ? (
                     <span className="spinner tab-spinner" />
                   ) : (
-                    // 用图标区分，省掉「对话 / 终端」两个字：小机器人 = 对话，>_ = 终端
-                    <span className={`tab-kind ${t.panes[0].kind}`} title={t.panes[0].kind === "chat" ? "对话" : "终端"}>
-                      {t.panes[0].kind === "chat" ? <Logo size={14} /> : ">_"}
+                    // 用图标区分，省掉类型文字：小机器人 = 对话，显示器 = 远程桌面，>_ = 终端
+                    <span className={`tab-kind ${t.panes[0].kind}`} title={kindName(t.panes[0].kind)}>
+                      {t.panes[0].kind === "chat" ? <Logo size={14} /> : t.panes[0].kind === "desktop" ? <DesktopIcon /> : ">_"}
                     </span>
                   )}
                   <span className="tab-title">
@@ -1003,7 +1013,8 @@ export default function App() {
               </div>
             </div>
             {activeKey && (
-              <div className="tab-tools">
+              <div className={`tab-tools${onDesktop ? " on-desktop" : ""}`}>
+                {onDesktop && <div className="desktop-tools" ref={setDeskTools} />}
                 <button className="act-btn" title={kbd("向右分屏一个终端（Ctrl+Shift+D）")} onClick={() => splitPane(activeKey, "row")}>
                   <i>‖</i>
                   <span>右分屏</span>
@@ -1018,7 +1029,8 @@ export default function App() {
                     <span>并排对话</span>
                   </button>
                 )}
-                <div>
+                {/* 桌面里没有命令行可发 */}
+                <div hidden={onDesktop}>
                   <button
                     ref={snippetsBtn}
                     className={`act-btn${showSnippets ? " on" : ""}`}
@@ -1073,7 +1085,7 @@ export default function App() {
                         onAuxClick={(e) => e.button === 1 && askClosePane(t, p)}
                         title="中键点击关闭这个窗格"
                       >
-                        <span className="pane-bar-kind">{p.kind === "chat" ? "◆ 对话" : "▸ 终端"}</span>
+                        <span className="pane-bar-kind">{p.kind === "chat" ? "◆" : p.kind === "desktop" ? <DesktopIcon size={14} /> : "▸"} {kindName(p.kind)}</span>
                         <span className="pane-bar-index">#{idx + 1}</span>
                         <div className="grow" />
                         {p.kind !== "chat" && (
@@ -1088,7 +1100,7 @@ export default function App() {
                         )}
                         <button
                           className="icon pane-close"
-                          title={p.kind === "chat" ? "关闭这个对话窗格" : kbd("关闭这个终端窗格（Ctrl+Shift+W）")}
+                          title={p.kind ? `关闭这个${kindName(p.kind)}窗格` : kbd("关闭这个终端窗格（Ctrl+Shift+W）")}
                           onClick={() => askClosePane(t, p)}
                         >
                           ✕
@@ -1121,6 +1133,18 @@ export default function App() {
                       onResumeInTerminal={(s) => resumeInTerminal(t, p.key, s)}
                       onRunInTerminal={(cmd) => openTab(t.host, undefined, undefined, undefined, cmd)}
                       onEditHost={() => setDialog({ kind: "host", host: t.host })}
+                    />
+                  ) : p.kind === "desktop" ? (
+                    <DesktopView
+                      key={p.key}
+                      host={t.host}
+                      visible={page === "workspace" && t.key === activeKey}
+                      focused={p.key === t.activePane}
+                      onFocus={() => t.activePane !== p.key && patchTab(t.key, { activePane: p.key })}
+                      onConn={(st) => setConn(p.key, t.host.id, st)}
+                      onRunInTerminal={(cmd) => openTab(t.host, undefined, undefined, undefined, cmd)}
+                      onEditHost={() => setDialog({ kind: "host", host: t.host })}
+                      tools={deskTools}
                     />
                   ) : (
                     <TerminalView

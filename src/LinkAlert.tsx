@@ -35,6 +35,7 @@ export function LinkAlert({
   failure,
   exitCode,
   note,
+  title,
   onRetry,
   onEditHost,
 }: {
@@ -47,6 +48,8 @@ export function LinkAlert({
   exitCode?: number | null;
   /** 信息行末尾的补充说明 */
   note?: string;
+  /** 不是 SSH 连不上的失败（远程桌面）换个标题，也不给 SSH 的排查提示 */
+  title?: string;
   onRetry: () => void;
   onEditHost?: () => void;
 }) {
@@ -76,11 +79,11 @@ export function LinkAlert({
       </div>
     );
   const message = failure?.message ?? "";
-  const hint = linkHint(message, port);
+  const hint = title ? null : linkHint(message, port);
   return (
     <div className="link-alert fail" role="alert">
       <span className="link-alert-tag">✕ 连接失败</span>
-      <h3>连不上 {hostName}</h3>
+      <h3>{title ?? `连不上 ${hostName}`}</h3>
       <pre className="link-alert-msg">{message}</pre>
       {hint && <p className="link-alert-hint">{hint}</p>}
       <p className="link-alert-meta">
