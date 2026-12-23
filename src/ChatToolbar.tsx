@@ -1,21 +1,18 @@
-import { ChatState } from "./chatModel";
-import { MODELS } from "./chatConfig";
+import { ChatState, modelLabel } from "./chatModel";
 import { kbd } from "./platform";
-import { Combo } from "./Select";
 
 /** 对话窗格顶部工具条：会话列表开关、工作目录、模型、MCP 徽标、⌘ 菜单（children）、搜索 / 导出 / 分叉 */
 export function ChatToolbar(props: {
   showSessions: boolean;
   onToggleSessions: () => void;
   cwd: string;
-  /** 本窗格选的模型（输入中） */
+  /** 本窗格选的模型，空为默认 */
   model: string;
-  /** 云端实际在用的模型，留空时作占位 */
+  /** 云端实际在用的模型 */
   activeModel: string | null;
   models: ChatState["models"];
-  onModelInput: (m: string) => void;
-  /** 失焦时生效 */
-  onModelCommit: (m: string) => void;
+  /** 打开模型面板 */
+  onOpenModel: () => void;
   mcpServers: ChatState["mcpServers"];
   onOpenMcp: () => void;
   searching: boolean;
@@ -27,6 +24,7 @@ export function ChatToolbar(props: {
   children?: React.ReactNode;
 }) {
   const { showSessions, mcpServers } = props;
+  const active = props.activeModel && modelLabel(props.models, props.activeModel);
   return (
     <div className="chat-toolbar">
       <button
@@ -40,18 +38,14 @@ export function ChatToolbar(props: {
       <span className="chat-cwd" title={props.cwd}>
         {props.cwd}
       </span>
-      <Combo
-        className="chat-model"
-        value={props.model}
-        placeholder={props.activeModel ?? "默认模型"}
-        onChange={props.onModelInput}
-        onBlur={(v) => props.onModelCommit(v.trim())}
-        title="模型（留空为默认）"
-        options={(props.models.length ? props.models : MODELS.filter(Boolean).map((m) => ({ value: m, label: m }))).map((m) => ({
-          value: m.value,
-          hint: m.label && m.label !== m.value ? String(m.label) : undefined,
-        }))}
-      />
+      <button
+        className="select chat-model"
+        title={`选择模型和思考强度（/model）${props.activeModel ? `\n当前生效：${props.activeModel}` : ""}`}
+        onClick={props.onOpenModel}
+      >
+        <span className="select-value">{props.model ? modelLabel(props.models, props.model) : active ? `默认 · ${active}` : "默认模型"}</span>
+        <span className="select-chevron" aria-hidden="true" />
+      </button>
       {mcpServers.length > 0 && (
         <button
           className={`mcp-badge ${mcpServers.some((m) => m.status !== "connected" && m.status !== "disabled") ? "warn" : ""}`}

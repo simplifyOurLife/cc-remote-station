@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { api } from "./api";
-import { lineCount, pasteName, quoteTitle, SlashCommand } from "./chatModel";
+import { SlashCommand } from "./chatModel";
 import { LOCAL_COMMANDS } from "./chatConfig";
-import { SKILL_ICON, SkillChip } from "./Skills";
+import { SKILL_ICON } from "./Skills";
 
 export interface Completion {
   items: string[];
@@ -104,79 +104,5 @@ export function CompletionMenu({ completion, onAccept }: { completion: Completio
         </div>
       ))}
     </div>
-  );
-}
-
-/** 输入框上方：选中的技能、引用、粘贴的大段文字卡片、待发的图片 */
-export function InputAttachments(p: {
-  skill: string | null;
-  onRemoveSkill: () => void;
-  /** 引用的内容：发送时放在你的话前面 */
-  quotes: string[];
-  onQuotes: (quotes: string[]) => void;
-  pastes: string[];
-  onPastes: (pastes: string[]) => void;
-  /** 点粘贴卡片：放回输入框编辑 */
-  onEditPaste: (text: string) => void;
-  images: string[];
-  onImages: (images: string[]) => void;
-  onViewImage: (src: string) => void;
-}) {
-  const { pastes, images, quotes } = p;
-  // 引用单独一列：每段一行细条，多了滚动，不和附件卡片挤在一起
-  const quoteList = quotes.length > 0 && (
-    <div className="quote-list">
-      {quotes.length > 1 && (
-        <div className="quote-list-head muted">
-          {quotes.length} 段引用
-          <button className="link" onClick={() => p.onQuotes([])}>
-            全部移除
-          </button>
-        </div>
-      )}
-      {quotes.map((text, i) => (
-        <div key={`q${i}`} className="quote-chip" title={`${text.slice(0, 600)}${text.length > 600 ? "\n…" : ""}`}>
-          <span className="quote-chip-mark">❝</span>
-          <span className="quote-chip-text">{quoteTitle(text)}</span>
-          {lineCount(text) > 1 && <span className="quote-chip-lines muted">{lineCount(text)} 行</span>}
-          <button className="icon" title="移除这条引用" onClick={() => p.onQuotes(quotes.filter((_, j) => j !== i))}>
-            ×
-          </button>
-        </div>
-      ))}
-    </div>
-  );
-  if (!images.length && !pastes.length && !p.skill) return quoteList || null;
-  return (
-    <>
-    {quoteList}
-    <div className="chat-attachments">
-      {p.skill && <SkillChip name={p.skill} onRemove={p.onRemoveSkill} />}
-      {pastes.map((text, i) => (
-        <div key={`p${i}`} className="paste-chip">
-          <span
-            title={`${text.slice(0, 600)}${text.length > 600 ? "\n…" : ""}\n\n点击放回输入框编辑`}
-            onClick={() => {
-              p.onEditPaste(text);
-              p.onPastes(pastes.filter((_, j) => j !== i));
-            }}
-          >
-            📄 {pasteName(i)} <span className="muted">· {lineCount(text)} 行</span>
-          </span>
-          <button className="icon" title="移除" onClick={() => p.onPastes(pastes.filter((_, j) => j !== i))}>
-            ×
-          </button>
-        </div>
-      ))}
-      {images.map((src, i) => (
-        <div key={i} className="chat-thumb">
-          <img src={src} title="点击查看大图" onClick={() => p.onViewImage(src)} />
-          <button className="icon" onClick={() => p.onImages(images.filter((_, j) => j !== i))}>
-            ×
-          </button>
-        </div>
-      ))}
-    </div>
-    </>
   );
 }

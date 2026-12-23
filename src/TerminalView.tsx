@@ -34,6 +34,9 @@ const RETRY_DELAYS = [1, 2, 5, 10, 30];
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** 终端窗格对应的远端 tmux 会话名；没用 tmux 为 null。窗格 key 不变（含重启后恢复的）就接回同一个 */
+export const tmuxSession = (host: Host, p: { session?: string; paneKey: string }) => p.session ?? (host.tmux ? `ccws-${p.paneKey.slice(0, 8)}` : null);
+
 /** 父组件通过它往窗格里发文字（快捷命令）或拿焦点 */
 export interface PaneControl {
   send: (text: string) => void;
@@ -69,7 +72,7 @@ interface Props {
 }
 
 export function TerminalView(props: Props) {
-  const { host, paneKey, visible, focused, prefs } = props;
+  const { host, visible, focused, prefs } = props;
   const boxRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -106,7 +109,7 @@ export function TerminalView(props: Props) {
   const [remember, setRemember] = useState(true);
   const [secretInput, setSecretInput] = useState("");
   const [search, setSearch] = useState<string | null>(null);
-  const session = props.session ?? (host.tmux ? `ccws-${paneKey.slice(0, 8)}` : null);
+  const session = tmuxSession(host, props);
 
   // xterm 实例跟随组件生命周期，重连时复用同一块屏幕
   useEffect(() => {
@@ -163,17 +166,20 @@ export function TerminalView(props: Props) {
       term.clearSelection();
       return true;
     };
-    // 优先粘文本；剪贴板里只有图片时传到远端，插入图片路径交给 Claude Code 读取
+    // 优先粘文本；剪贴板里是复制的文件或图片时传到远端，插入远端路径交给 Claude Code 读取
     const paste = async () => {
       const text = await readText().catch(() => "");
       if (text) return term.paste(text);
       const id = idRef.current;
       if (!id) return;
       try {
+        const files = await api.clipboardFiles();
+        for (const f of files) term.paste((await api.chatUpload(host.id, f)) + " ");
+        if (files.length) return;
         const path = await api.terminalPasteImage(id);
         if (path) term.paste(path + " ");
       } catch (e) {
-        term.write(`\r\n\x1b[31m[粘贴图片失败：${errorText(e)}]\x1b[0m\r\n`);
+        term.write(`\r\n\x1b[31m[粘贴失败：${errorText(e)}]\x1b[0m\r\n`);
       }
     };
     // 强制重绘：缩一列再还原，远端收到两次 SIGWINCH 会整屏重画，清掉 TUI 残影

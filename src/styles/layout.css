@@ -204,9 +204,14 @@
   border-left-color: var(--magenta);
 }
 .rail-icon {
+  flex-shrink: 0;
   width: 18px;
-  text-align: center;
-  color: var(--cyan);
+  height: 18px;
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .rail-label {
   flex: 1;
@@ -216,6 +221,8 @@
   white-space: nowrap;
 }
 .rail-count {
+  flex-shrink: 0;
+  white-space: nowrap;
   min-width: 18px;
   padding: 0 5px;
   font-size: 11px;
@@ -273,7 +280,7 @@
   background: linear-gradient(90deg, var(--cyan), transparent);
 }
 
-/* 收起后的窄条：只留机器人、页面图标、计数和提醒点，页面名用悬停提示看 */
+/* 收起后的窄条：只留机器人、页面图标（下面带小字页面名）、计数和提醒点 */
 .rail.collapsed {
   width: 56px;
   padding: 0 6px 10px;
@@ -283,17 +290,24 @@
   padding: 16px 0 10px;
 }
 .rail.collapsed .rail-brand-text,
-.rail.collapsed .rail-label {
+.rail.collapsed .rail-needs-text {
   display: none;
+}
+.rail.collapsed .rail-label {
+  flex: none;
+  font-size: 10.5px;
+  line-height: 1.2;
 }
 .rail.collapsed .rail-item {
   position: relative;
+  flex-direction: column;
   justify-content: center;
-  padding: 10px 0;
+  gap: 4px;
+  padding: 9px 0 7px;
 }
 .rail.collapsed .rail-icon {
-  width: auto;
-  font-size: 15px;
+  width: 20px;
+  height: 20px;
 }
 .rail.collapsed .rail-count {
   position: absolute;
@@ -307,7 +321,7 @@
 .rail.collapsed .rail-item .tab-dot,
 .rail.collapsed .rail-item .mcp-dot {
   position: absolute;
-  bottom: 5px;
+  top: 6px;
   right: 6px;
   margin: 0;
 }

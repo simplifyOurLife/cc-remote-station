@@ -2,6 +2,7 @@ import { useContext, useState } from "react";
 import { agentInfo, isAgentTool, toolSummary } from "./chatModel";
 import type { AgentTask, PermissionRequest, SubAgent, ToolResult } from "./chatModel";
 import { FileLinkContext, PreviewTarget } from "./fileLinks";
+import { kbd } from "./platform";
 import { SKILL_ICON, SkillCardBody } from "./Skills";
 import { AgentProgress, agentLabel, SubAgentContext } from "./SubAgentPanel";
 
@@ -167,11 +168,15 @@ export function ToolCard({
 
 export function PermissionCard({
   req,
+  keys,
   onDecide,
 }: {
   req: PermissionRequest;
+  /** 快捷键作用在这张卡上，按钮上标出来 */
+  keys: boolean;
   onDecide: (decision: "allow" | "always" | "deny") => void;
 }) {
+  const hint = (k: string) => keys && <small className="key-hint">{kbd(k)}</small>;
   return (
     <div className="permission-card">
       <div className="permission-title">
@@ -180,12 +185,12 @@ export function PermissionCard({
       {req.reason && <div className="muted">{req.reason}</div>}
       <ToolInput name={req.toolName} input={req.input} />
       <div className="dialog-actions">
-        <button onClick={() => onDecide("deny")}>拒绝</button>
+        <button onClick={() => onDecide("deny")}>拒绝{hint("Alt+N")}</button>
         {req.suggestions && req.suggestions.length > 0 && (
-          <button onClick={() => onDecide("always")}>本次会话都允许</button>
+          <button onClick={() => onDecide("always")}>本次会话都允许{hint("Alt+A")}</button>
         )}
         <button className="primary" onClick={() => onDecide("allow")}>
-          允许
+          允许{hint("Alt+Y")}
         </button>
       </div>
     </div>

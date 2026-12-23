@@ -1,5 +1,5 @@
 import { Block, ChatState, Item, itemText } from "./chatModel";
-import { ChatMessage, isToolOnly, ToolGroup } from "./ChatParts";
+import { ChatMessage, isToolOnly, TeamCard, ToolGroup } from "./ChatParts";
 import { FileChange } from "./review";
 import { copyText } from "./copy";
 import { HostTz } from "./hostTime";
@@ -60,6 +60,7 @@ export function ChatItemList(p: {
   const renderItem = (item: Item, showRole: boolean) => {
     const hit = matches.includes(item.key) ? (item.key === currentMatch ? " search-current" : " search-hit") : "";
     if (item.kind === "system") {
+      if (item.team) return <TeamCard key={item.key} itemKey={item.key} hit={hit} msgs={item.team} tz={p.tz} />;
       return (
         <div key={item.key} data-key={item.key} className={`chat-system ${item.tone}${hit}`}>
           {item.text}

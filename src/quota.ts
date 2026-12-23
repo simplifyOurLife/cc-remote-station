@@ -188,6 +188,14 @@ export function hotCompactPct(ctx: number, model: string | null): number {
   return ((ctx * 0.05 + 10_000) * per100k(model).v) / 1e5;
 }
 
+/**
+ * 缓存过期后 /compact 大约占百分之几。实测（2026-12 Opus，100k 闲置后压缩）压缩请求不把历史写进缓存，
+ * 按基础输入价计 = 1 小时写入价的一半；+ 约 4k 摘要输出（折合 1 万写入）。约为直接发消息的一半
+ */
+export function coldCompactPct(ctx: number, model: string | null): number {
+  return ((ctx * 0.5 + 10_000) * per100k(model).v) / 1e5;
+}
+
 export function pctText(p: number): string {
   return p < 1 ? "不到 1%" : `${Math.round(p)}%`;
 }

@@ -24,6 +24,79 @@
 .chat-system.error {
   padding-left: 12px;
 }
+/* 队友（Agent Teams）发来的消息：每人一行，左边是队友的颜色，点开看全文 */
+.team-card {
+  align-self: center;
+  max-width: min(var(--chat-width, 900px), 100% - 16px);
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12.5px;
+}
+.team-row {
+  border-left: 2px solid var(--team);
+  background: linear-gradient(90deg, color-mix(in srgb, var(--team) 10%, transparent), transparent 60%);
+}
+.team-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 10px;
+  color: var(--dim);
+}
+.team-head.more {
+  cursor: pointer;
+}
+.team-head.more:hover {
+  color: var(--ink);
+}
+.team-name {
+  flex: none;
+  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-weight: 700;
+  color: var(--team);
+}
+.team-chip {
+  flex: none;
+  padding: 0 6px;
+  font-size: 10.5px;
+  line-height: 1.6;
+  border: 1px solid var(--wire-hi);
+  border-radius: 3px;
+}
+.team-row.failed .team-chip {
+  color: var(--red);
+  border-color: var(--red);
+}
+.team-row.message .team-chip {
+  color: var(--team);
+  border-color: var(--team);
+}
+.team-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.team-row.failed .team-summary {
+  color: #ffc9d3;
+}
+.team-toggle {
+  flex: none;
+  width: 1em;
+  text-align: center;
+}
+.team-body {
+  padding: 2px 12px 8px 12px;
+  color: var(--ink);
+}
+.team-reason {
+  margin-bottom: 4px;
+  color: var(--red);
+}
 /* 对话里的错误行：标签和连接失败卡片一样用中文 */
 .chat-system.error::before {
   content: "✕ 出错";
@@ -611,51 +684,6 @@
   justify-content: flex-end;
   gap: 8px;
 }
-.chat-attachments {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.chat-thumb {
-  position: relative;
-}
-.chat-thumb img {
-  height: 56px;
-  border: 1px solid var(--wire-hi);
-}
-.chat-thumb button {
-  position: absolute;
-  top: -7px;
-  right: -7px;
-  min-width: 20px;
-  min-height: 20px;
-  padding: 0;
-  font-size: 12px;
-  background: var(--deck-3);
-}
-/* 粘贴的大段文字：输入框上方的卡片 */
-.paste-chip {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 56px;
-  padding: 0 4px 0 10px;
-  font-size: 12px;
-  border: 1px solid var(--wire-hi);
-  background: var(--deck-2);
-}
-.paste-chip > span {
-  cursor: pointer;
-}
-.paste-chip > span:hover {
-  color: var(--cyan);
-}
-.paste-chip button {
-  min-width: 20px;
-  min-height: 20px;
-  padding: 0;
-  font-size: 12px;
-}
 /* 技能标签（Skills.tsx SkillChip）：输入框上方选中的技能、消息开头的「/技能名」。洋红 = 你选的 */
 .skill-chip {
   display: inline-flex;
@@ -686,9 +714,6 @@
   padding: 0;
   font-size: 12px;
 }
-.chat-attachments > .skill-chip {
-  align-self: center;
-}
 .user-skill {
   margin-bottom: 4px;
 }
@@ -706,53 +731,6 @@
   padding: 8px 10px;
   overflow: auto;
   border-top: 1px solid var(--wire);
-}
-/* 引用（输入框上方）：单独一列细条，每段一行，超过约 4 段滚动 */
-.quote-list {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  max-height: 150px;
-  overflow-y: auto;
-}
-.quote-list-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 11.5px;
-}
-.quote-chip {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 28px;
-  padding: 0 4px 0 10px;
-  font-size: 12px;
-  border-left: 2px solid var(--cyan);
-  background: linear-gradient(90deg, rgb(45 226 255 / 0.07), transparent 70%), var(--deck-2);
-}
-.quote-chip-mark {
-  color: var(--cyan);
-}
-/* 只截断摘要，行数和关闭按钮不让挤 */
-.quote-chip-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.quote-chip-lines,
-.quote-chip button {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-.quote-chip button {
-  min-width: 20px;
-  min-height: 20px;
-  padding: 0;
-  font-size: 12px;
 }
 /* 消息里的引用：在你的话上面，长的折叠 */
 .quote-block {
@@ -778,6 +756,10 @@
   margin-top: 6px;
   border: 1px solid var(--wire-hi);
   background: var(--deck-2);
+}
+.paste-block.file-line {
+  padding: 4px 10px;
+  font-size: 12px;
 }
 .paste-block summary {
   padding: 4px 10px;

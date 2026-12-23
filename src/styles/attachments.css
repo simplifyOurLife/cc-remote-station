@@ -1,0 +1,134 @@
+/* 输入框上方随下一条消息发出的内容（InputAttachments.tsx）：一类一行，左边标签对齐 */
+.attach-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: min(280px, 35vh);
+  overflow-y: auto;
+}
+.attach-row {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.attach-label {
+  font-size: 12px;
+  line-height: 28px;
+  white-space: nowrap;
+  color: var(--dim);
+}
+.attach-label b {
+  margin-left: 5px;
+  font-weight: normal;
+  color: var(--cyan);
+}
+button.attach-clear {
+  align-self: start;
+  height: 28px;
+  font-size: 12px;
+}
+.attach-line {
+  display: flex;
+  min-width: 0;
+}
+.attach-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+/* 等宽格子，一行放几个随宽度定 */
+.attach-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+  gap: 4px 6px;
+}
+.attach-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.attach-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 4px 0 6px;
+  font-size: 12px;
+  white-space: nowrap;
+  border: 1px solid var(--wire);
+  background: var(--deck-2);
+}
+.attach-item:hover {
+  border-color: var(--wire-hi);
+}
+.attach-quote {
+  border-left: 2px solid var(--cyan);
+}
+.attach-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.attach-edit {
+  cursor: pointer;
+}
+.attach-edit:hover {
+  color: var(--cyan);
+}
+.attach-ext {
+  flex: 0 0 36px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  text-transform: uppercase;
+  color: var(--cyan);
+  background: rgb(45 226 255 / 0.1);
+}
+/* 没传上去的：标红，悬停看原因 */
+.attach-failed,
+.attach-failed:hover {
+  border-color: var(--red);
+}
+.attach-failed .attach-ext {
+  color: var(--red);
+  background: rgb(255 84 112 / 0.12);
+}
+button.attach-remove {
+  flex-shrink: 0;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0;
+  font-size: 12px;
+}
+/* 截图统一裁成方块，点开看原图；移除按钮在图内，悬停或键盘聚焦时出现 */
+.attach-image {
+  position: relative;
+  width: 52px;
+  height: 52px;
+}
+.attach-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  cursor: zoom-in;
+  border: 1px solid var(--wire);
+}
+.attach-image:hover img {
+  border-color: var(--cyan);
+}
+.attach-image .attach-remove {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  opacity: 0;
+  background: var(--deck-3);
+}
+.attach-image:hover .attach-remove,
+.attach-image .attach-remove:focus-visible {
+  opacity: 1;
+}

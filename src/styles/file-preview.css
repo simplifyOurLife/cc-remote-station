@@ -1,7 +1,11 @@
 /* ---------- 文件预览抽屉 ---------- */
+.chat-main:has(~ .file-preview) {
+  min-width: min(400px, 45%);
+}
 .file-preview {
   position: relative;
-  flex-shrink: 0;
+  /* 放不下时抽屉让宽度，对话区保底（见下） */
+  flex-shrink: 1;
   min-width: 300px;
   max-width: 80%;
   display: flex;

@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { ask } from "./modal";
 import { hud } from "./copy";
 import { api, ChatCacheInfo, errorText } from "./api";
-import { limitAction, promptSuggestionsOn, sendKey, setLimitAction, setPromptSuggestions, setSendKey } from "./prefs";
+import { coldNoticeOn, limitAction, promptSuggestionsOn, sendKey, setColdNotice, setLimitAction, setPromptSuggestions, setSendKey } from "./prefs";
 import { Select } from "./Select";
 import { SetRow } from "./SetRow";
 
@@ -14,6 +14,7 @@ export function ChatPrefsPanel({ onSaved }: { onSaved: () => void }) {
   const [suggest, setSuggest] = useState(promptSuggestionsOn);
   const [limit, setLimit] = useState(limitAction);
   const [key, setKey] = useState(sendKey);
+  const [cold, setCold] = useState(coldNoticeOn);
   return (
     <section className="page-card host-form">
       <h3>偏好</h3>
@@ -42,6 +43,21 @@ export function ChatPrefsPanel({ onSaved }: { onSaved: () => void }) {
           onChange={(e) => {
             setSuggest(e.target.checked);
             setPromptSuggestions(e.target.checked);
+            onSaved();
+          }}
+        />
+      </SetRow>
+      <SetRow
+        label="冷启动提醒"
+        hint="缓存过期（闲置超过 1 小时）后继续上下文超过 5 万 token 的会话时，先给出提醒卡：预计额度消耗、可先压缩成摘要（约省一半）或新开会话，第一次按发送会被拦下。关掉后直接发送，不再提醒"
+      >
+        <input
+          type="checkbox"
+          className="set-switch"
+          checked={cold}
+          onChange={(e) => {
+            setCold(e.target.checked);
+            setColdNotice(e.target.checked);
             onSaved();
           }}
         />

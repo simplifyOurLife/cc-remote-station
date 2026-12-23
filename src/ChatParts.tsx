@@ -1,7 +1,7 @@
 /** 对话窗格里的展示组件：角色标、单条消息、就绪屏、冷启动/等额度提示卡 */
 import { useContext, useEffect, useRef, useState } from "react";
 import { ChatSession, Host, PermissionMode } from "./api";
-import { agentInfo, ChatState, isAgentTool, Item, lineCount, quoteTitle, splitPastes } from "./chatModel";
+import { agentInfo, ChatState, fileName, isAgentTool, Item, lineCount, quoteTitle, splitPastes, TeamMsg } from "./chatModel";
 import { duration, idleText } from "./chatShared";
 import { MODES, WINDOWS } from "./ChatStatus";
 import { hostDateTime, hostShortTime, HostTz, tzLabel } from "./hostTime";
@@ -77,6 +77,11 @@ function UserText({ text }: { text: string }) {
         <QuoteBlock key={`q${i}`} text={q} />
       ))}
       {s.text && <div className="user-text">{s.text}</div>}
+      {s.files.map((path, i) => (
+        <div key={`f${i}`} className="paste-block file-line" title={path}>
+          📎 {fileName(path)}
+        </div>
+      ))}
       {s.pastes.map((p, i) => (
         <details key={i} className="paste-block">
           <summary>
@@ -86,6 +91,69 @@ function UserText({ text }: { text: string }) {
         </details>
       ))}
     </>
+  );
+}
+
+/** CLI 给队友分的颜色名 → 界面色 */
+const TEAM_COLORS: Record<string, string> = {
+  blue: "#5ab4ff",
+  green: "#4ade80",
+  purple: "#b98cff",
+  yellow: "#facc15",
+  orange: "#ff9f43",
+  red: "#ff5470",
+  pink: "#ff6ec7",
+  cyan: "#22d3ee",
+};
+const TEAM_STATUS: Record<TeamMsg["status"], string> = { message: "来信", idle: "空闲", failed: "失败" };
+
+/** 正文第一行（去掉 Markdown 记号），收起时当标题 */
+function firstLine(text?: string): string | undefined {
+  const line = text?.split("\n").find((l) => l.trim());
+  return line?.replace(/^[\s#>*-]+|[*`]/g, "").trim() || undefined;
+}
+
+/** 队友（Agent Teams）发来的消息：每人一行，点开看全文；替代原样显示的 XML/JSON 和英文提示 */
+export function TeamCard(p: { itemKey: string; hit: string; msgs: TeamMsg[]; tz: HostTz | null }) {
+  return (
+    <div data-key={p.itemKey} className={`team-card${p.hit}`}>
+      {p.msgs.map((m, i) => (
+        <TeamRow key={i} m={m} tz={p.tz} />
+      ))}
+    </div>
+  );
+}
+
+function TeamRow({ m, tz }: { m: TeamMsg; tz: HostTz | null }) {
+  const [open, setOpen] = useState(false);
+  // 空闲通知里的 summary 是它最后发给别人的那条（「[to backend] …」），标题优先用这次的结果
+  const head =
+    (m.status === "failed" ? m.reason : m.status === "message" ? (m.summary ?? firstLine(m.text)) : firstLine(m.text)) ??
+    m.summary ??
+    "已空闲，等待指派";
+  const more = !!m.text?.trim();
+  return (
+    <div className={`team-row ${m.status}${open ? " open" : ""}`} style={{ "--team": TEAM_COLORS[m.color ?? ""] ?? "var(--cyan)" } as React.CSSProperties}>
+      <div className={`team-head${more ? " more" : ""}`} onClick={more ? () => setOpen(!open) : undefined}>
+        <span className="team-name">{m.from}</span>
+        <span className="team-chip">{TEAM_STATUS[m.status]}</span>
+        <span className="team-summary" title={m.summary}>
+          {head}
+        </span>
+        {m.at && (
+          <span className="msg-time" title={hostDateTime(m.at / 1000, tz)}>
+            {hostShortTime(m.at / 1000, tz)}
+          </span>
+        )}
+        {more && <span className="team-toggle">{open ? "▾" : "▸"}</span>}
+      </div>
+      {open && m.text && (
+        <div className="team-body">
+          {m.status === "failed" && m.reason && <div className="team-reason">{m.reason}</div>}
+          <Markdown text={m.text} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -411,9 +479,14 @@ export function ColdNotice(p: {
   heavy: boolean;
   armed: boolean;
   est: { pct: number; measured: number };
+  /** 先压缩预计占百分之几 */
+  compactPct: number;
+  /** 输入框里有没有待发的内容：有就是「压缩后发送」 */
+  hasDraft: boolean;
   onCompact: () => void;
   onNew: () => void;
   onAck: () => void;
+  onNever: () => void;
 }) {
   return (
     <div className={`cold-notice${p.armed ? " armed" : ""}${p.heavy ? " heavy" : ""}`}>
@@ -427,17 +500,25 @@ export function ColdNotice(p: {
               : "按默认系数估算（Opus 约每 10 万 token 3.5%），只算第一次调用重建缓存。实测几次冷启动后会更准"
           }
         >
-          （重新激活预计约消耗 5 小时额度的 <b>{pctText(p.est.pct)}</b>，之后按任务正常消耗）
+          （直接发送预计约消耗 5 小时额度的 <b>{pctText(p.est.pct)}</b>，之后按任务正常消耗）
         </span>
-        。发送消息或执行 /compact 都会按完整上下文重新计费一次。只是追问一两句就直接发；还要继续很多轮，先 /compact
-        更省；不需要旧上下文的话，新开会话不消耗额度。
+        。
+        <span title="压缩请求不把历史写进缓存，按基础输入价计费，约为重建缓存的一半；之后每轮都在小上下文上跑">
+          先压缩成摘要约 <b>{pctText(p.compactPct)}</b>
+        </span>
+        ，之后每轮也更省，但细节只剩摘要；不需要旧上下文的话，新开会话不消耗额度。
         {p.armed && <div className="cold-armed">⚠ 消息还没发出。再按一次发送（Enter）就按冷启动计费发出去。</div>}
       </div>
       <div className="cold-actions">
-        <button onClick={p.onCompact}>/compact</button>
+        <button onClick={p.onCompact} title={p.hasDraft ? "先 /compact，压完自动发出输入框里的消息" : "执行 /compact；压缩期间发的消息会候补，压完自动发出"}>
+          {p.hasDraft ? "压缩后发送" : "压缩成摘要"}
+        </button>
         <button onClick={p.onNew}>新开会话</button>
         <button className="link" onClick={p.onAck}>
           知道了
+        </button>
+        <button className="link" onClick={p.onNever} title="以后直接发送，不再提醒；可在设置 → 对话里重新打开">
+          不再提醒
         </button>
       </div>
     </div>

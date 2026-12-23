@@ -20,7 +20,6 @@ export const HOT_COMPACT_TOKENS = 200_000;
 export const PAGE = 60;
 /** 输入框删空后，下一步预测隔这么久再出现 */
 export const SUGGEST_QUIET_MS = 2000;
-export const MODELS = ["", "opus", "sonnet", "haiku"];
 export const SESSIONS_KEY = "ccws.chatSessionsOpen";
 
 /** 分叉的起点：原会话 id 和截至分叉时的消息、目录、模型和权限模式 */

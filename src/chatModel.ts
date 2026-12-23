@@ -11,7 +11,64 @@ export type Item =
   | { kind: "user"; key: string; blocks: Block[]; at?: number; steer?: boolean }
   /** done：这条是一轮的最后一条回复时，这轮的结束时间和耗时（毫秒） */
   | { kind: "assistant"; key: string; messageId: string; blocks: Block[]; done?: { at: number; ms: number } }
-  | { kind: "system"; key: string; text: string; tone: "info" | "error" };
+  /** team：队友（Agent Teams）发来的消息，渲染成队友卡片；text 是给搜索/复制用的纯文字 */
+  | { kind: "system"; key: string; text: string; tone: "info" | "error"; team?: TeamMsg[] };
+
+/** 队友发来的一条：直接说的话（message），或空闲（idle）/失败（failed）通知 */
+export interface TeamMsg {
+  from: string;
+  color?: string;
+  status: "message" | "idle" | "failed";
+  /** 毫秒 */
+  at?: number;
+  summary?: string;
+  text?: string;
+  reason?: string;
+}
+
+const TEAM_MSG = /<teammate-message\b([^>]*)>([\s\S]*?)<\/teammate-message>/g;
+
+/**
+ * CLI 把队友消息塞成一条用户消息：「Another Claude session sent a message:」+ 若干 <teammate-message> + 一段英文安全提示。
+ * 正文是纯文字（属性里带 summary），或 idle_notification 的 JSON（idleReason=available/failed、result、failureReason）
+ */
+function teamMsgs(t: string): TeamMsg[] | null {
+  if (!/^(Another Claude session sent a message:|<teammate-message\b)/.test(t)) return null;
+  const attr = (a: string, n: string) => new RegExp(`\\b${n}="([^"]*)"`).exec(a)?.[1];
+  const msgs = [...t.matchAll(TEAM_MSG)].map(([, a, raw]): TeamMsg => {
+    const body = raw.trim();
+    const from = attr(a, "teammate_id") ?? "队友";
+    const color = attr(a, "color");
+    let j: any = null;
+    try {
+      if (body.startsWith("{")) j = JSON.parse(body);
+    } catch {
+      // 不是 JSON 就按文字显示
+    }
+    if (j?.type !== "idle_notification") return { from, color, status: "message", summary: attr(a, "summary"), text: body };
+    const at = Date.parse(j.timestamp);
+    return {
+      from: j.from ?? from,
+      color,
+      status: j.idleReason === "failed" ? "failed" : "idle",
+      at: isNaN(at) ? undefined : at,
+      summary: j.summary,
+      text: j.result,
+      reason: j.failureReason,
+    };
+  });
+  return msgs.length ? msgs : null;
+}
+
+/** 队友消息挨着上一张队友卡片就并进去 */
+function addTeam(s: ChatState, msgs: TeamMsg[]): ChatState {
+  const last = s.items[s.items.length - 1];
+  const merge = last?.kind === "system" && !!last.team;
+  const team = merge ? [...last.team!, ...msgs] : msgs;
+  const text = team.map((m) => `${m.from}：${m.reason ?? m.summary ?? m.text ?? ""}`).join("\n");
+  const item = { kind: "system" as const, key: merge ? last.key : key(), text, tone: "info" as const, team };
+  return { ...s, items: merge ? [...s.items.slice(0, -1), item] : [...s.items, item] };
+}
 
 export interface ToolResult {
   text: string;
@@ -178,9 +235,17 @@ function mergeCommands(cur: SlashCommand[], names: string[]): SlashCommand[] {
   return [...cur, ...names.filter((n) => !known.has(n)).map((name) => ({ name }))];
 }
 
+/** 代号或完整 id 对应的显示名（opus、claude-opus-5-6 → Opus 5.6），列表里没有就原样 */
+export const modelLabel = (models: ModelOption[], id: string) =>
+  models.find((m) => m.value !== "default" && (m.value === id || m.resolved === id))?.label ?? id;
+
 export interface ModelOption {
   value: string;
   label: string;
+  /** 别名（opus 等）实际指向的模型 id */
+  resolved?: string;
+  /** 旧型号：收在「更多模型」里 */
+  more?: boolean;
   description?: string;
   efforts?: string[];
 }
@@ -198,6 +263,8 @@ export interface NativeInfo {
   agents: { name: string; description?: string; model?: string }[];
   /** 实际生效的模型和思考强度 */
   applied: { model?: string; effort?: string } | null;
+  /** 云端 settings.json 里配的默认模型，没配为空；中途换模型不影响它 */
+  configuredModel?: string;
   usage: Record<string, any> | null;
   context: Record<string, any> | null;
 }
@@ -356,6 +423,8 @@ function addUser(s: ChatState, content: any, at?: number, compactSummary?: boole
     const t = text.trim();
     const note = taskNote(t);
     if (note) return addTaskNote(s, note);
+    const team = teamMsgs(t);
+    if (team) return addTeam(s, team);
     const out = /^<local-command-(stdout|stderr)>([\s\S]*)<\/local-command-\1>$/.exec(t);
     if (out) {
       const msg = out[2].trim();
@@ -633,6 +702,8 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
             : {
                 value: m.value,
                 label: m.displayName ?? m.value,
+                resolved: m.resolvedModel,
+                more: !!m.overflow,
                 description: m.description,
                 efforts: m.supportsEffort && Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels : undefined,
               },
@@ -798,6 +869,7 @@ export const isLongPaste = (t: string) => t.length > 2000;
 
 const PASTED_RE = /<pasted_text name="([^"]*)">\n([\s\S]*?)\n<\/pasted_text>/g;
 const QUOTED_RE = /<quoted_text>\n([\s\S]*?)\n<\/quoted_text>/g;
+const FILE_RE = /<attached_file path="([^"]*)" \/>/g;
 
 /** 引用放在你的话前面（像回复邮件），一段一个 */
 export function withQuotes(text: string, quotes: string[]): string {
@@ -816,24 +888,40 @@ export function withPastes(text: string, pastes: string[]): string {
   return [text.trim() ? text : "", ...blocks].filter(Boolean).join("\n\n");
 }
 
-/** 拆成正文、粘贴块和引用，用于渲染卡片、重新编辑 */
-export function splitPastes(text: string): { text: string; pastes: { name: string; body: string }[]; quotes: string[] } {
+/** 上传到云主机的附件：消息里只带远端路径，Claude 用 Read 读 */
+export function withFiles(text: string, files: string[]): string {
+  return [text.trim() ? text : "", ...files.map((p) => `<attached_file path="${p}" />`)].filter(Boolean).join("\n\n");
+}
+
+/** 展示用文件名：远端路径的最后一段，去掉上传时加的时间戳前缀 */
+export const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/^\d{13}-/, "");
+
+/** 拆成正文、粘贴块、引用和附件，用于渲染卡片、重新编辑 */
+export function splitPastes(text: string): { text: string; pastes: { name: string; body: string }[]; quotes: string[]; files: string[] } {
   const pastes: { name: string; body: string }[] = [];
   const quotes: string[] = [];
+  const files: string[] = [];
   const rest = text
     .replace(QUOTED_RE, (_, body) => (quotes.push(body), ""))
     .replace(PASTED_RE, (_, name, body) => (pastes.push({ name, body }), ""))
+    .replace(FILE_RE, (_, path) => (files.push(path), ""))
     .trim();
-  return { text: rest, pastes, quotes };
+  return { text: rest, pastes, quotes, files };
 }
 
-/** 一行展示用：粘贴块压成「📄 文件名」，引用压成「❝ 第一行」 */
+/** 一行展示用：粘贴块压成「📄 文件名」，引用压成「❝ 第一行」，附件压成「📎 文件名」 */
 export const collapsePastes = (text: string) =>
-  text.replace(QUOTED_RE, (_, body) => `❝ ${quoteTitle(body)}`).replace(PASTED_RE, (_, name) => `📄 ${name}`);
+  text
+    .replace(QUOTED_RE, (_, body) => `❝ ${quoteTitle(body)}`)
+    .replace(PASTED_RE, (_, name) => `📄 ${name}`)
+    .replace(FILE_RE, (_, path) => `📎 ${fileName(path)}`);
 
-/** 复制用：去掉标记，粘贴的留原文，引用换成 Markdown 引用 */
+/** 复制用：去掉标记，粘贴的留原文，引用换成 Markdown 引用，附件留路径 */
 export const unwrapPastes = (text: string) =>
-  text.replace(QUOTED_RE, (_, body: string) => body.split("\n").map((l) => `> ${l}`).join("\n")).replace(PASTED_RE, (_, __, body) => body);
+  text
+    .replace(QUOTED_RE, (_, body: string) => body.split("\n").map((l) => `> ${l}`).join("\n"))
+    .replace(PASTED_RE, (_, __, body) => body)
+    .replace(FILE_RE, (_, path) => path);
 
 // ---- 发往云端的消息 ----
 
@@ -988,7 +1076,7 @@ function nativeResponse(s: ChatState, id: string, resp: any): ChatState | null {
   }
   if (id.startsWith(SETTINGS_PREFIX)) {
     if (!ok) return s;
-    return { ...s, native: { ...s.native, applied: data.applied ?? null, outputStyle: data.effective?.outputStyle ?? s.native.outputStyle } };
+    return { ...s, native: { ...s.native, applied: data.applied ?? null, configuredModel: data.effective?.model, outputStyle: data.effective?.outputStyle ?? s.native.outputStyle } };
   }
   if (id.startsWith(FLAGS_PREFIX)) return ok ? s : system(s, `设置未生效：${data.error}`, "error");
   return null;

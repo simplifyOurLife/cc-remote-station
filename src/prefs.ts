@@ -65,6 +65,23 @@ export function setPromptSuggestions(on: boolean) {
   }
 }
 
+/** 缓存过期后继续大会话时的冷启动提醒（存本机，默认开）：关了就不显示提醒卡、第一次发送也不拦 */
+const COLD_NOTICE_KEY = "ccws.coldNotice";
+export function coldNoticeOn(): boolean {
+  try {
+    return localStorage.getItem(COLD_NOTICE_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+export function setColdNotice(on: boolean) {
+  try {
+    localStorage.setItem(COLD_NOTICE_KEY, on ? "1" : "0");
+  } catch {
+    // 存不下就按默认
+  }
+}
+
 /**
  * 对话额度用完时怎么办（存本机）：ask 当场弹选项卡问（默认，同 CLI）/ wait 等重置后自动续跑（AUTO_RESUME_PROMPT）/ stop 停下。
  * 早先的开关存的是 "1"（自动继续），照旧算 wait

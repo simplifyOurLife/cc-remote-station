@@ -1336,11 +1336,22 @@ fn chat_cache_clear(state: State<AppState>) -> chat::CacheInfo {
     chat_cache_info(state)
 }
 
-/// 把用户在「打开」对话框里选的本机文件传到云主机，返回远端路径（对话附件用，Claude 用 Read 读取）
+/// 剪贴板里复制的文件（资源管理器里 Ctrl+C）的本机路径；不是文件时返回空
+#[tauri::command]
+fn clipboard_files() -> Vec<String> {
+    let files = arboard::Clipboard::new().and_then(|mut c| c.get().file_list());
+    files.unwrap_or_default().iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
+/// 把用户选中、拖入或粘贴的本机文件传到云主机，返回远端路径（对话附件用，Claude 用 Read 读取）
 #[tauri::command]
 async fn chat_upload(state: State<'_, AppState>, host_id: String, path: String) -> CmdResult<String> {
     let local = std::path::Path::new(&path);
-    let size = std::fs::metadata(local)?.len();
+    let meta = std::fs::metadata(local)?;
+    if meta.is_dir() {
+        return Err(anyhow!("不支持上传文件夹").into());
+    }
+    let size = meta.len();
     if size > 50 * 1024 * 1024 {
         return Err(anyhow!("文件过大（{} MB），上限 50MB", size / 1024 / 1024).into());
     }
@@ -1518,7 +1529,12 @@ pub fn run() {
     env_logger::init();
     #[cfg(target_os = "macos")]
     load_login_path();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // 再次打开时不起新实例，把已有窗口从托盘叫出来（须最先注册）。
+    // 开发版和安装版标识相同，只在 release 启用，免得 tauri dev 被已安装的那份拦下
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)));
+    builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_notification::init())
@@ -1644,6 +1660,7 @@ pub fn run() {
             chat_skills,
             chat_delete,
             chat_upload,
+            clipboard_files,
             file_preview,
             files_exist,
             file_diffs,

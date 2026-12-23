@@ -154,6 +154,61 @@ function inline(text: string) {
   return text.split(/(`[^`]+`)/).map((p, i) => (p.length > 2 && p.startsWith("`") && p.endsWith("`") ? <code key={i}>{p.slice(1, -1)}</code> : p));
 }
 
+/** 更新说明列表：升级弹窗和版本记录共用 */
+function NoteList({ notes }: { notes: NoteLine[] }) {
+  return (
+    <ol className="upd-notes">
+      {notes.length === 0 && <li className="upd-text muted">这个版本没有写更新说明。</li>}
+      {notes.map((n, i) =>
+        n.kind === "item" ? (
+          <li key={i} className="upd-item" style={{ "--i": i } as React.CSSProperties}>
+            <span className="upd-idx">{String(n.n).padStart(2, "0")}</span>
+            <span>{inline(n.text)}</span>
+          </li>
+        ) : n.kind === "head" ? (
+          <li key={i} className="upd-sub" style={{ "--i": i } as React.CSSProperties}>
+            {inline(n.text)}
+            {n.n ? <span className="upd-sub-n">· {n.n}</span> : null}
+          </li>
+        ) : (
+          <li key={i} className="upd-text" style={{ "--i": i } as React.CSSProperties}>
+            {inline(n.text)}
+          </li>
+        ),
+      )}
+    </ol>
+  );
+}
+
+/** 打包时 __RELEASES__ 每处引用都会换成一整份数据，只在这里引用一次 */
+const RELEASES = __RELEASES__;
+
+/** 「在线升级」里的版本记录，默认收起。左边选版本，右边看那一版改了什么；默认停在当前版本 */
+function ReleaseHistory({ current }: { current: string }) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const shown = RELEASES.find((r) => r.version === (picked ?? current)) ?? RELEASES[0];
+  if (!shown) return null;
+  return (
+    <details className="update-fold">
+      <summary>
+        版本记录 <span className="muted small">共 {RELEASES.length} 个版本</span>
+      </summary>
+      <div className="rel-history">
+        <div className="rel-list">
+          {RELEASES.map((r) => (
+            <button key={r.version} className={`rel-item${r === shown ? " active" : ""}`} onClick={() => setPicked(r.version)}>
+              <span className="rel-ver">v{r.version}</span>
+              {r.version === current && <span className="rel-current">当前</span>}
+              <span className="rel-date">{r.date}</span>
+            </button>
+          ))}
+        </div>
+        <NoteList key={shown.version} notes={parseNotes(shown.notes, shown.version)} />
+      </div>
+    </details>
+  );
+}
+
 /** 新版本详情：版本号、更新说明、下载进度；安装会重启应用 */
 export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; openTabs: number; onClose: () => void }) {
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
@@ -202,26 +257,7 @@ export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; op
           <span className="upd-rule" />
           {items > 0 && <span className="upd-count">{items} 项</span>}
         </div>
-        <ol className="upd-notes">
-          {notes.length === 0 && <li className="upd-text muted">这个版本没有写更新说明。</li>}
-          {notes.map((n, i) =>
-            n.kind === "item" ? (
-              <li key={i} className="upd-item" style={{ "--i": i } as React.CSSProperties}>
-                <span className="upd-idx">{String(n.n).padStart(2, "0")}</span>
-                <span>{inline(n.text)}</span>
-              </li>
-            ) : n.kind === "head" ? (
-              <li key={i} className="upd-sub" style={{ "--i": i } as React.CSSProperties}>
-                {inline(n.text)}
-                {n.n ? <span className="upd-sub-n">· {n.n}</span> : null}
-              </li>
-            ) : (
-              <li key={i} className="upd-text" style={{ "--i": i } as React.CSSProperties}>
-                {inline(n.text)}
-              </li>
-            ),
-          )}
-        </ol>
+        <NoteList notes={notes} />
         {installing ? (
           <div className="update-progress">
             <div className="upd-progress-head">
@@ -407,10 +443,11 @@ export function UpdatePanel({ updater, onShow }: { updater: Updater; onShow: () 
         <CheckButton checking={checking} onCheck={check} />
       </div>
       {status === "error" && !checking && <UpdateAlert key={checkedAt} title="检查更新失败" message={error} />}
+      <ReleaseHistory current={current} />
       {/* 大多数人用不到：默认收起，填过代理或检查失败时展开 */}
-      <details className="update-proxy" open={proxyOpen || status === "error"}>
+      <details className="update-fold" open={proxyOpen || status === "error"}>
         <summary>
-          下载代理 <span className="muted small">· {proxy.trim() ? proxy.trim() : "连不上 GitHub 时才需要"}</span>
+          下载代理 <span className="muted small">{proxy.trim() ? proxy.trim() : "连不上 GitHub 时才需要"}</span>
         </summary>
         <label>
           <input value={proxy} placeholder="留空跟随系统代理，如 http://127.0.0.1:7890" spellCheck={false} onChange={(e) => setProxy(e.target.value)} />

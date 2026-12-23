@@ -224,6 +224,55 @@
   padding: 4px 10px;
   color: var(--dim);
 }
+/* 「在线升级」里的版本记录：左版本列表、右更新说明，各自滚动 */
+.rel-history {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 18px;
+  height: min(360px, 50vh);
+}
+.rel-list {
+  overflow-y: auto;
+  border-right: 1px solid var(--wire);
+}
+button.rel-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 12px;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--dim);
+  background: none;
+  border: none;
+  border-left: 2px solid transparent;
+}
+button.rel-item:hover {
+  background: rgb(45 226 255 / 0.05);
+}
+button.rel-item.active {
+  color: #fff;
+  background: linear-gradient(90deg, rgb(45 226 255 / 0.14), transparent);
+  border-left-color: var(--cyan);
+}
+.rel-current {
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--cyan);
+  background: rgb(45 226 255 / 0.12);
+}
+.rel-date {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--dim);
+}
+.rel-history .upd-notes {
+  margin: 0;
+  max-height: none;
+}
 .upd-warn {
   display: flex;
   align-items: flex-start;

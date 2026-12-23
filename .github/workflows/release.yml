@@ -81,6 +81,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # checkout 只取当前提交；「版本记录」打包时要读全部标签的说明（vite.config.ts）
+      - name: 取全部版本标签
+        run: git fetch --force --depth=1 origin "refs/tags/v*:refs/tags/v*"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22

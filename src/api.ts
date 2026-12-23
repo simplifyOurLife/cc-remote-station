@@ -514,6 +514,7 @@ export const api = {
   /** dataUrl：data:image/...;base64,... */
   saveImage: (path: string, dataUrl: string) => invoke<void>("save_image", { path, dataUrl }),
   /** 把本机文件传到云主机，返回远端路径 */
+  clipboardFiles: () => invoke<string[]>("clipboard_files"),
   chatUpload: (hostId: string, path: string) => invoke<string>("chat_upload", { hostId, path }),
   /** 相对路径按 cwd 解析 */
   filePreview: (hostId: string, cwd: string, path: string) => invoke<FilePreviewData>("file_preview", { hostId, cwd, path }),

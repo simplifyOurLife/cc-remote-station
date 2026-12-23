@@ -36,6 +36,7 @@ import {
   PermissionRequest,
   splitPastes,
   unwrapPastes,
+  withFiles,
   withPastes,
   withQuotes,
   permissionAllow,
@@ -57,13 +58,15 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChatStatus, nextMode } from "./ChatStatus";
 import { PermissionCard } from "./ToolCard";
 import { kbd, modKey } from "./platform";
-import { coldEstimate, observeQuota } from "./quota";
-import { isSendKey, isSteerKey, promptSuggestionsOn, sendKeyLabels } from "./prefs";
+import { coldCompactPct, coldEstimate, observeQuota } from "./quota";
+import { isSendKey, isSteerKey, promptSuggestionsOn, sendKeyLabels, setColdNotice } from "./prefs";
 import { CACHE_TTL_MS, ChatFork, COLD_HEAVY_TOKENS, HOT_COMPACT_TOKENS, LOCAL_COMMANDS, NO_SKILL_FILES, PAGE, sameLines, STALE } from "./chatConfig";
 import { useChatWidth } from "./useChatWidth";
 import { useFileLinks } from "./useFileLinks";
 import { ChatSearchBar, useChatSearch } from "./ChatSearch";
-import { CompletionMenu, InputAttachments, useCompletion } from "./ChatInputParts";
+import { CompletionMenu, useCompletion } from "./ChatInputParts";
+import { Attached, attachedBy, FailedFile, InputAttachments, NO_ATTACHED } from "./InputAttachments";
+import type { PaneControl } from "./TerminalView";
 import { CommandsMenu } from "./CommandsMenu";
 import { ChatItemList } from "./ChatItemList";
 import { useChatProcess } from "./useChatProcess";
@@ -101,7 +104,11 @@ interface Props {
   /** 分叉：新开标签接着聊，本窗格的会话不动 */
   onFork: (fork: ChatFork) => void;
   /** 当前会话 id 变了：上报给标签页，用来发现同一会话已在别处打开 */
-  onSession: (sessionId: string | null) => void;
+  onSession: (sessionId: string | null, session: ChatSession | null) => void;
+  /** 还没发出的候补条数 */
+  onQueued: (n: number) => void;
+  /** 快捷命令填进输入框 */
+  onControl: (ctl: PaneControl | null) => void;
   /** 正在载入（含还在读本机缓存的）、预热进程的历史会话（界面还在原会话）：上报给标签页，在终端中继续时一并检查 */
   onWarming: (sessionIds: string[]) => void;
   /** 打开历史会话：已在别的窗格打开就切过去、newTab 时开新标签，这两种返回 true；返回 false 则在本窗格继续 */
@@ -209,7 +216,15 @@ export function ChatView(props: Props) {
   const { chatIdRef, early, genRef, startingRef, forkRef, ensureStarted, stopChat, write } = proc;
   const paneRef = useRef<HTMLDivElement>(null);
   const [showCommands, setShowCommands] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  // 已传到云主机、随下一条消息发出的附件（远端路径）
+  const [files, setFiles] = useState<string[]>([]);
+  // 进行中的上传批数：连着粘贴两次，先传完的那批不能把状态清掉
+  const [uploads, setUploads] = useState(0);
+  const uploading = uploads > 0;
+  /** 没传上去的文件（本机路径），附件行里标红，可重试 */
+  const [failedFiles, setFailedFiles] = useState<FailedFile[]>([]);
+  /** 远端路径 → 本机路径，用来认出重复上传的同一个文件 */
+  const uploadedFrom = useRef<Record<string, string>>({});
   const panels = useChatPanels({ proc, native: state.native, setState, startFailed });
   const { openPanel, refreshPanel, cancelPanels, applyFlag, changeEffort, openMcp } = panels;
 
@@ -256,7 +271,19 @@ export function ChatView(props: Props) {
     };
   }, []);
 
-  useEffect(() => propsRef.current.onSession(state.sessionId), [state.sessionId]);
+  useEffect(() => {
+    const id = state.sessionId;
+    const file = cacheFile.current;
+    propsRef.current.onSession(id, id && file ? { file, sessionId: id, cwd, title: basename(cwd), mtime: Math.floor(Date.now() / 1000) } : null);
+  }, [state.sessionId]);
+  useEffect(() => {
+    propsRef.current.onControl({
+      // 只填不发：快捷命令多是给 shell 写的，末尾的回车去掉
+      send: (text) => setInput((v) => `${v}${v && !/\s$/.test(v) ? " " : ""}${text.replace(/\r$/, "")}`),
+      focus: () => inputRef.current?.focus(),
+    });
+    return () => propsRef.current.onControl(null);
+  }, []);
 
   // 额度和上下文窗口一有更新就记下来（按主机）
   useEffect(() => {
@@ -315,6 +342,22 @@ export function ChatView(props: Props) {
       // 同上
     }
   }, [input]);
+
+  // 没发出的附件也按会话存，切走再切回来还在（switchTo 里取）
+  const attachKey = draftKey(host.id, state.sessionId ?? cwd);
+  const attachKeyRef = useRef(attachKey);
+  attachKeyRef.current = attachKey;
+  const attachSaved = useRef<{ key: string; gen: number } | null>(null);
+  useEffect(() => {
+    const prev = attachSaved.current;
+    attachSaved.current = { key: attachKey, gen: viewGen.current };
+    if (!prev) return; // 刚打开，还没有附件
+    // 没换会话而 key 变了：新对话拿到了会话 id，旧 key 下的那份作废
+    if (prev.key !== attachKey && prev.gen === viewGen.current) attachedBy.delete(prev.key);
+    if (skill || [images, pastes, files, quotes, failedFiles].some((l) => l.length))
+      attachedBy.set(attachKey, { skill, images, pastes, files, quotes, failed: failedFiles });
+    else attachedBy.delete(attachKey);
+  }, [attachKey, skill, images, pastes, files, quotes, failedFiles]);
 
   const scroll = useChatScroll({ running: state.running, permissionCount: state.permissions.length, visible });
   const { scrollRef, nearBottom, toBottom, shownFrom, setShownFrom } = scroll;
@@ -416,7 +459,7 @@ export function ChatView(props: Props) {
       if (latest) openSession(latest, false, false);
       else setState((s) => system(s, "没有可以继续的历史会话"));
     } else if (m[1] === "clear") {
-      switchTo(emptyState, cwd);
+      startNew(cwd);
     } else if (m[1] === "fork") {
       if (state.sessionId) fork();
       else setState((s) => system(s, "当前还没有会话，发一条消息后再分叉"));
@@ -458,15 +501,21 @@ export function ChatView(props: Props) {
     ackCold: () => ackCold(),
   });
   const { queue, setQueue, setQueuePaused, lastResult, cancelWait } = q;
+  useEffect(() => {
+    propsRef.current.onQueued(queue.length);
+    return () => propsRef.current.onQueued(0);
+  }, [queue.length]);
 
   /** text 缺省为输入框内容；输入框为空时按 Enter 发预测，就传预测文字。steer：回答进行中插进当前这一轮（不中断） */
   const send = async (typed = input, steer = false) => {
     const imgs = images;
-    const body = withQuotes(withPastes(typed, pastes), quotes);
+    // 附件还在传：先不发，免得消息出去了文件没带上
+    if (uploading) return;
+    const body = withQuotes(withFiles(withPastes(typed, pastes), files), quotes);
     // 选了技能：按「/技能名 内容」发，CLI 直接加载这个技能，不用 Claude 再去找
     const text = skill ? `/${skill}${body.trim() ? ` ${body}` : ""}` : body;
     if (!text.trim() && !imgs.length) return;
-    if (!skill && !imgs.length && !pastes.length && !quotes.length && runLocalCommand(text)) {
+    if (!skill && !imgs.length && !pastes.length && !files.length && !quotes.length && runLocalCommand(text)) {
       setInput("");
       setCompletion(null);
       return;
@@ -482,6 +531,7 @@ export function ChatView(props: Props) {
     setInput("");
     setImages([]);
     setPastes([]);
+    setFiles([]);
     setQuotes([]);
     setSkill(null);
     setCompletion(null);
@@ -554,13 +604,14 @@ export function ChatView(props: Props) {
     write(controlRequest({ subtype: "set_permission_mode", mode: m }));
   };
 
-  /** 模型输入框失焦时生效；进程未启动时只记下，启动时作为 --model 传入 */
+  /** 选了模型立即生效；进程未启动时只记下，启动时作为 --model 传入 */
   const lastModel = useRef("");
   const changeModel = (m: string) => {
     if (m === lastModel.current) return;
     lastModel.current = m;
     setModel(m);
-    write(controlRequest({ subtype: "set_model", model: m || "default" }));
+    // CLI 的 default 是官方默认，不看云端设置；切回默认时发设置里配的，和重新打开对话时一致
+    write(controlRequest({ subtype: "set_model", model: m || state.native.configuredModel || "default" }));
     write(settingsRequest());
   };
 
@@ -588,12 +639,17 @@ export function ChatView(props: Props) {
     setShownFrom(0);
     setColdArmed(false);
     setSuggestion(null);
-    // 输入框换成新会话的草稿；附带的图片、粘贴卡片和选中的技能不跟过去
+    // 输入框和附件换成新会话自己没发出的那份
     setInput(loadDraft(next.sessionId, nextCwd));
-    setImages([]);
-    setPastes([]);
-    setQuotes([]);
-    setSkill(null);
+    attachKeyRef.current = draftKey(host.id, next.sessionId ?? nextCwd);
+    const a = attachedBy.get(attachKeyRef.current) ?? NO_ATTACHED;
+    setImages(a.images);
+    setPastes(a.pastes);
+    setFiles(a.files);
+    setFailedFiles(a.failed);
+    setUploads(0);
+    setQuotes(a.quotes);
+    setSkill(a.skill);
     setQueue([]);
     setQueuePaused(false);
     q.setQueueEditing(null);
@@ -629,7 +685,7 @@ export function ChatView(props: Props) {
   const { suggestion, setSuggestion, suggestQuiet, quietSuggestion } = useSuggestion();
   /** 只在输入框空着、没在回复、没弹补全、没选技能时显示（预测不是给选中的技能写的，Tab、Enter 都不接） */
   const shownSuggestion = () =>
-    suggestion && !suggestQuiet && !skill && !input && !images.length && !pastes.length && !quotes.length && !state.running && !completion ? suggestion : null;
+    suggestion && !suggestQuiet && !skill && !input && !images.length && !pastes.length && !files.length && !quotes.length && !state.running && !completion ? suggestion : null;
   const resumeSeq = useRef(0);
   /** 窗格已关闭：迟到的回执不再切会话、起进程 */
   const closedRef = useRef(false);
@@ -762,14 +818,15 @@ export function ChatView(props: Props) {
     // 等待期间（上层在等关掉的终端回报）本窗格可能已开始载入、预热它：再核对一次
     if (s.sessionId === loadingIdRef.current || s.sessionId === early.current?.sessionId) return;
     const busy = !!state.sessionId || state.items.some((i) => i.kind === "user");
-    if (state.running || (careful && busy)) {
+    const loss = leaveLoss();
+    if (loss || (careful && busy)) {
       const name = titles[s.sessionId] ?? s.title;
       const r = await choose(
-        state.running
-          ? `当前对话还在回答中。在这个标签里打开「${name}」会中断这次回答（已经保存的部分不会丢）。\n\n可以改为在新标签里打开，让当前回答继续。`
+        loss
+          ? `在这个标签里打开「${name}」的话：\n${loss}\n\n可以改为在新标签里打开，当前对话不受影响。`
           : `在这个标签里换成「${name}」？当前对话不会丢，之后可以从左侧列表再打开。\n\n提示：Ctrl+点击或中键点击会直接在新标签打开，不弹这个提示。`,
-        state.running
-          ? { title: "切换会话", kind: "warning", okLabel: "中断并切换", altLabel: "新标签打开" }
+        loss
+          ? { title: "切换会话", kind: "warning", okLabel: "仍然切换", altLabel: "新标签打开" }
           : { title: "切换会话", okLabel: "在这里打开", altLabel: "新标签打开" },
       );
       if (r === "alt") propsRef.current.onOpenSession(s, true);
@@ -778,11 +835,27 @@ export function ChatView(props: Props) {
     resume(s);
   };
 
+  /** 现在离开当前对话会丢什么，没有为空串 */
+  const leaveLoss = () =>
+    [
+      state.running && "· 正在进行的回答会中断（已经保存的部分不会丢）",
+      queue.length > 0 && `· ${queue.length} 条还没发出的候补消息会丢掉`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+  /** 在本窗格换成新对话；会中断回答、丢候补时先问 */
+  const startNew = async (dir: string) => {
+    const loss = leaveLoss();
+    if (loss && !(await ask(`在这个标签里开始新对话的话：\n${loss}`, { title: "新对话", kind: "warning", okLabel: "仍然开始" }))) return;
+    switchTo(emptyState, dir);
+  };
+
   /** 「新对话」按钮：本窗格还空着（没发过消息）或 inPlace（Shift+点击）就在这里开始，否则新开标签，免得打断当前对话 */
   const newChat = (inPlace: boolean) => {
     const dir = list.listDir.trim() || "~";
     const empty = !state.sessionId && !state.running && !state.items.some((i) => i.kind === "user");
-    if (inPlace || empty) switchTo(emptyState, dir);
+    if (inPlace || empty) startNew(dir);
     else propsRef.current.onNewChat(dir);
   };
 
@@ -857,8 +930,8 @@ export function ChatView(props: Props) {
     setShowCommands(false);
     cancelWait();
     lastResult.current = null;
-    // 直接点的命令（如提醒卡上的 /compact）算用户已知情
-    if (coldTokens() !== null) ackCold();
+    // 直接点的命令（如提醒卡上的 /compact）算用户已知情；压缩按基础价计费，不记进冷启动实测（会拉低系数）
+    if (coldTokens() !== null) text === "/compact" ? setColdAck(state.lastActive) : ackCold();
     setColdArmed(false);
     setSuggestion(null);
     nearBottom.current = true;
@@ -866,28 +939,61 @@ export function ChatView(props: Props) {
     await post(text, []);
   };
 
-  /** 从本机选文件传到云主机，把远端路径插进输入框，由 Claude 用 Read 读取（支持图片、PDF、文本等） */
+  /** 缓存冷了先压缩（同官方「按摘要恢复」）：输入框里的内容排进候补，压完自动发出 */
+  const compactCold = () => {
+    if (uploading) return;
+    const body = withQuotes(withFiles(withPastes(input, pastes), files), quotes);
+    const text = skill ? `/${skill}${body.trim() ? ` ${body}` : ""}` : body;
+    if (text.trim() || images.length) {
+      setQueue((ql) => [...ql, queued(text, images)]);
+      setQueuePaused(false);
+      setInput("");
+      setImages([]);
+      setPastes([]);
+      setFiles([]);
+      setQuotes([]);
+      setSkill(null);
+      setCompletion(null);
+    }
+    sendText("/compact");
+  };
+
+  /** 从本机选文件传到云主机，作为附件卡片挂在输入框上方，发送时带远端路径让 Claude 用 Read 读取（支持图片、PDF、文本等） */
   const attachFiles = async () => {
     // 归属从点按钮那一刻算：选文件期间换了会话，选完也不传进新会话
     const gen = viewGen.current;
     const picked = await open({ multiple: true });
     uploadPaths(Array.isArray(picked) ? picked : picked ? [picked] : [], gen);
   };
-  /** gen：发起时的会话代次；上传期间（或选文件期间）换了会话，路径不写进新会话的草稿，也不抢焦点、不报错到新会话 */
+  /** gen：发起时的会话代次；选文件期间换了会话就不传。上传期间换了会话，传好的记到原会话名下，切回去能看到 */
   const uploadPaths = async (paths: string[], gen = viewGen.current) => {
     if (!paths.length || gen !== viewGen.current) return;
-    setUploading(true);
-    try {
-      const remote: string[] = [];
-      for (const p of paths) remote.push(await api.chatUpload(host.id, p));
-      if (gen !== viewGen.current) return;
-      setInput((v) => `${v}${v && !v.endsWith(" ") ? " " : ""}${remote.join(" ")} `);
-      inputRef.current?.focus();
-    } catch (e) {
-      if (gen === viewGen.current) setState((s) => system(s, `上传附件失败：${errorText(e)}`, "error"));
-    } finally {
-      setUploading(false);
+    const key = attachKeyRef.current;
+    const update = (files: (l: string[]) => string[], failed: (l: FailedFile[]) => FailedFile[]) => {
+      if (gen === viewGen.current || key === attachKeyRef.current) {
+        setFiles(files);
+        setFailedFiles(failed);
+      } else {
+        const a: Attached = attachedBy.get(key) ?? NO_ATTACHED;
+        attachedBy.set(key, { ...a, files: files(a.files), failed: failed(a.failed) });
+      }
+    };
+    setUploads((n) => n + 1);
+    setFailedFiles((l) => l.filter((x) => !paths.includes(x.path)));
+    // 逐个传、传好一个显示一个；失败的单独标出来可重试，不影响其他的
+    for (const p of paths) {
+      try {
+        const r = await api.chatUpload(host.id, p);
+        uploadedFrom.current[r] = p;
+        // 同一个本机文件又传了一次：换成新传的，不重复列
+        update((f) => [...f.filter((old) => uploadedFrom.current[old] !== p), r], (l) => l);
+      } catch (e) {
+        update((f) => f, (l) => [...l.filter((x) => x.path !== p), { path: p, error: errorText(e) }]);
+      }
     }
+    if (gen !== viewGen.current) return; // 换了会话时计数已清零（switchTo）
+    setUploads((n) => n - 1);
+    inputRef.current?.focus();
   };
   const dropHover = useFileDrop(paneRef, (paths) => uploadPaths(paths));
 
@@ -1110,10 +1216,15 @@ export function ChatView(props: Props) {
         ? [
             {
               label: "重新编辑",
-              onClick: () => {
+              onClick: async () => {
+                const dirty = input.trim() || skill || [images, pastes, files, quotes].some((l) => l.length);
+                if (dirty && !(await ask("输入框里还有没发出的内容，换成这条消息会覆盖掉。", { title: "重新编辑", okLabel: "覆盖" }))) return;
                 const s = splitPastes(text);
                 setInput(s.text);
+                setSkill(null);
+                setImages(item.blocks.flatMap((b) => (b.type === "image" ? [b.src] : [])));
                 setPastes(s.pastes.map((p) => p.body));
+                setFiles(s.files);
                 setQuotes(s.quotes);
                 inputRef.current?.focus();
               },
@@ -1141,6 +1252,8 @@ export function ChatView(props: Props) {
     else setReveal(pick.key);
   };
 
+  /** Alt+Y / A / N 作用的那个权限确认：最早的一个（提问和计划卡片要看内容，不给快捷键） */
+  const keyPermission = state.permissions.find((p) => p.toolName !== "AskUserQuestion" && p.toolName !== "ExitPlanMode");
   // 对话窗格里的快捷键（尽量和 IDEA 一致）；全局的在 App 里
   const onPaneKeyDown = (e: React.KeyboardEvent | KeyboardEvent) => {
     const mod = modKey(e);
@@ -1155,7 +1268,13 @@ export function ChatView(props: Props) {
     else if (mod && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) run = () => jumpAsk(e.key === "ArrowUp");
     else if (plain && !typing && e.key === "End") run = toBottom;
     else if (plain && !typing && e.key === "Home" && state.items.length) run = () => setReveal(state.items[0].key);
-    else if (mod && e.altKey && k === "n") run = () => switchTo(emptyState, list.listDir.trim() || "~");
+    else if (mod && e.altKey && k === "n") run = () => startNew(list.listDir.trim() || "~");
+    else if (keyPermission && e.altKey && !mod && !e.shiftKey && !e.repeat) {
+      // 按住不放的连发不算，免得把接着弹出的下一个也批了
+      if (e.code === "KeyY") run = () => decide(keyPermission, "allow");
+      else if (e.code === "KeyN") run = () => decide(keyPermission, "deny");
+      else if (e.code === "KeyA" && keyPermission.suggestions?.length) run = () => decide(keyPermission, "always");
+    }
     if (!run) return;
     e.preventDefault();
     run();
@@ -1188,6 +1307,29 @@ export function ChatView(props: Props) {
     viewGen,
   });
 
+  /** 正在用 ↑↓ 翻的历史提问；text 是填进输入框的那条，改过就不再翻 */
+  const recall = useRef<{ list: string[]; i: number; text: string } | null>(null);
+  /** 输入框空着按 ↑ 调出这个对话里发过的话，接着按 ↑↓ 前后翻，翻过最新的一条回到空。返回是否处理了 */
+  const recallAsk = (e: React.KeyboardEvent) => {
+    if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return false;
+    const up = e.key === "ArrowUp";
+    const cur = input && recall.current?.text === input ? recall.current : null;
+    if (!cur && (input || !up)) return false;
+    // 光标在中间时方向键照常移动光标
+    const el = inputRef.current!;
+    if (el.selectionStart !== el.selectionEnd || (el.selectionStart !== 0 && el.selectionStart !== input.length)) return false;
+    const list =
+      cur?.list ??
+      state.items
+        .flatMap((it) => (it.kind === "user" ? [splitPastes(itemText(it)).text] : []))
+        .filter((t, i, all) => t && t !== all[i - 1]);
+    const i = (cur?.i ?? list.length) + (up ? -1 : 1);
+    if (i < 0) return !!cur;
+    recall.current = i < list.length ? { list, i, text: list[i] } : null;
+    setInput(list[i] ?? "");
+    return true;
+  };
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     // Shift+Tab 轮换权限模式（和 Claude Code 命令行一样）
     if (e.key === "Tab" && e.shiftKey) {
@@ -1215,6 +1357,7 @@ export function ChatView(props: Props) {
       setInput(hint);
       return;
     }
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && recallAsk(e)) return e.preventDefault();
     // 回答进行中按插话键：插进当前这一轮，不排队、不中断
     if (state.running && isSteerKey(e)) {
       e.preventDefault();
@@ -1229,18 +1372,25 @@ export function ChatView(props: Props) {
     if (e.key === "Escape" && state.running) q.interrupt();
   };
 
-  // 粘贴截图作为图片输入；大段文字折叠成卡片
-  const onPaste = (e: React.ClipboardEvent) => {
-    const files = [...e.clipboardData.items].filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile());
-    if (!files.length) {
-      const text = e.clipboardData.getData("text/plain");
+  // 复制的文件上传成附件；截图作为图片输入；大段文字折叠成卡片
+  const onPaste = async (e: React.ClipboardEvent) => {
+    const items = [...e.clipboardData.items];
+    const text = e.clipboardData.getData("text/plain");
+    if (text && !items.some((i) => i.kind === "file")) {
       if (!isLongPaste(text)) return;
       e.preventDefault();
       setPastes((ps) => [...ps, text]);
       return;
     }
     e.preventDefault();
-    for (const f of files) {
+    // 事件里的内容过了这一拍就取不到，先拿出来
+    const shots = items.filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile());
+    const gen = viewGen.current;
+    // 网页拿不到本机路径：让后端看剪贴板里是不是复制的文件
+    const paths = await api.clipboardFiles().catch(() => []);
+    if (paths.length) return uploadPaths(paths, gen);
+    if (gen !== viewGen.current) return;
+    for (const f of shots) {
       if (!f) continue;
       const reader = new FileReader();
       reader.onload = () => setImages((imgs) => [...imgs, reader.result as string]);
@@ -1261,7 +1411,7 @@ export function ChatView(props: Props) {
     <SkillContext.Provider value={skillLinks}>
     <SubAgentContext.Provider value={openAgent}>
     <div ref={paneRef} className={`chat-pane terminal-pane ${focused ? "focused" : ""}`} onMouseDown={props.onFocus} onKeyDown={onPaneKeyDown}>
-      {dropHover && <div className="chat-drop">松开上传到云主机，路径插入输入框</div>}
+      {dropHover && <div className="chat-drop">松开上传到云主机，作为附件</div>}
       {firstLoad ? (
         <ConnectScreen
           show={booting}
@@ -1348,10 +1498,10 @@ export function ChatView(props: Props) {
           onToggleSessions={() => setShowSessions(!showSessions)}
           cwd={cwd}
           model={model}
-          activeModel={state.model}
+          // applied 在进程启动、换模型后就查；state.model 要等发出消息才更新，云端 CLI 升级后会停在旧的默认模型
+          activeModel={state.native.applied?.model ?? state.model}
           models={state.models}
-          onModelInput={setModel}
-          onModelCommit={changeModel}
+          onOpenModel={() => openPanel("model")}
           mcpServers={state.mcpServers}
           onOpenMcp={openMcp}
           searching={!!search}
@@ -1368,7 +1518,7 @@ export function ChatView(props: Props) {
             skillCount={catalog.length}
             skillNames={skillLinks.names}
             onCompact={() => sendText("/compact")}
-            onClear={() => switchTo(emptyState, cwd)}
+            onClear={() => startNew(cwd)}
             onPanel={openPanel}
             onSkills={() => {
               setShowSkills(true);
@@ -1458,7 +1608,7 @@ export function ChatView(props: Props) {
             ) : p.toolName === "ExitPlanMode" ? (
               <PlanCard key={p.requestId} req={p} onApprove={(m) => approvePlan(p, m)} onRevise={(f) => revisePlan(p, f)} />
             ) : (
-              <PermissionCard key={p.requestId} req={p} onDecide={(d) => decide(p, d)} />
+              <PermissionCard key={p.requestId} req={p} keys={p === keyPermission} onDecide={(d) => decide(p, d)} />
             ),
           )}
           {state.running && !state.permissions.length && (
@@ -1504,6 +1654,12 @@ export function ChatView(props: Props) {
             images={images}
             onImages={setImages}
             onViewImage={(src) => setViewImage({ src, list: images })}
+            files={files}
+            onFiles={setFiles}
+            uploading={uploading}
+            failed={failedFiles}
+            onFailed={setFailedFiles}
+            onRetry={(path) => uploadPaths([path])}
           />
           {completion && <CompletionMenu completion={completion} onAccept={accept} />}
           {q.limitAsk && !state.running && (
@@ -1533,9 +1689,16 @@ export function ChatView(props: Props) {
               heavy={coldTokens()! >= COLD_HEAVY_TOKENS}
               armed={coldArmed}
               est={coldEstimate(coldTokens()!, priceModel)}
-              onCompact={() => sendText("/compact")}
-              onNew={() => switchTo(emptyState, cwd)}
+              compactPct={coldCompactPct(coldTokens()!, priceModel)}
+              hasDraft={!!(input.trim() || images.length || pastes.length || files.length || quotes.length || skill)}
+              onCompact={compactCold}
+              onNew={() => startNew(cwd)}
               onAck={() => {
+                setColdAck(state.lastActive);
+                setColdArmed(false);
+              }}
+              onNever={() => {
+                setColdNotice(false);
                 setColdAck(state.lastActive);
                 setColdArmed(false);
               }}
@@ -1623,19 +1786,19 @@ export function ChatView(props: Props) {
                 onClose={() => setShowSkills(false)}
               />
             )}
-            <button title="从本机选择文件，上传到云主机后把路径插入输入框" disabled={uploading} onClick={attachFiles}>
+            <button title="从本机选择文件，上传到云主机作为附件（也可以拖进来或直接粘贴）" disabled={uploading} onClick={attachFiles}>
               {uploading ? "上传中…" : "⊕ 附件"}
             </button>
             {state.running && (
               <button
                 title={`插话（${keys.steer}）：不中断，插进正在进行的这一轮，Claude 在下一次工具调用前后看到`}
-                disabled={!input.trim() && !images.length && !pastes.length && !quotes.length && !skill}
+                disabled={uploading || (!input.trim() && !images.length && !pastes.length && !files.length && !quotes.length && !skill)}
                 onClick={() => send(input, true)}
               >
                 ↪ 插话
               </button>
             )}
-            <button className="primary" disabled={!input.trim() && !images.length && !pastes.length && !quotes.length && !skill} onClick={() => send()}>
+            <button className="primary" disabled={uploading || (!input.trim() && !images.length && !pastes.length && !files.length && !quotes.length && !skill)} onClick={() => send()}>
               {state.running ? "候补" : "发送"}
             </button>
           </div>

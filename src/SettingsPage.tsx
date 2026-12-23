@@ -12,7 +12,7 @@ const GROUPS: { id: SettingsGroup; icon: string; label: string; desc: string }[]
   { id: "terminal", icon: "❯", label: "终端", desc: "字体、配色和输入体验，改了立即作用到所有已打开的终端" },
   { id: "snippets", icon: "⚡", label: "快捷命令", desc: "工作区标签栏 ⚡ 菜单里的命令" },
   { id: "chat", icon: "◈", label: "对话", desc: "对话偏好和历史会话的本机缓存" },
-  { id: "about", icon: "ⓘ", label: "关于", desc: "版本、在线升级和快捷键" },
+  { id: "about", icon: "ⓘ", label: "关于", desc: "在线升级、版本记录和快捷键" },
 ];
 
 /** 设置页：左侧分组，右侧只显示当前分组；所有设置改了即时保存 */

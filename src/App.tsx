@@ -13,7 +13,7 @@ import { HostMcpDialog, McpTab } from "./HostMcpDialog";
 import { ImportDialog } from "./ImportDialog";
 import { Logo } from "./Logo";
 import { defaultPrefs, mergePrefs, UiPrefs } from "./prefs";
-import { PaneControl, TerminalView } from "./TerminalView";
+import { PaneControl, TerminalView, tmuxSession } from "./TerminalView";
 import { TmuxDialog } from "./TmuxDialog";
 import { TooltipLayer } from "./Tooltip";
 import { TitleBar } from "./TitleBar";
@@ -46,6 +46,12 @@ interface Pane {
   chatPrompt?: string;
   /** 对话窗格当前的会话 id（同一会话只允许开一处） */
   chatId?: string | null;
+  /** 当前会话的完整信息，恢复关掉的标签时按它重新打开；新对话还没发过消息时没有 */
+  chatLast?: ChatSession | null;
+  /** 已打开过会话（chatSession 不再作数，用户可能已换成新对话） */
+  opened?: boolean;
+  /** 这个窗格自己的标题（标签标题只跟当前窗格） */
+  title?: string;
   /** 对话窗格正在预热的历史会话 id（界面还在原会话） */
   warmIds?: string[];
   /** 终端窗格：由「在终端中继续」接管的会话 id，窗格关掉前这个会话不能再在别处打开 */
@@ -63,10 +69,64 @@ interface Tab {
   dir: "row" | "col";
   panes: Pane[];
   activePane: string;
+  /** 重启后恢复的、还没点开过：不挂载窗格、不连接 */
+  dormant?: boolean;
+}
+
+/** 窗格恢复时要打开的会话：当前的；还没载入成功过的取原本要打开的那个 */
+const paneSession = (p: Pane): ChatSession | null => {
+  const s = p.chatLast ?? (p.opened ? null : p.chatSession);
+  return s ? { ...s, title: p.title || s.title } : null;
+};
+
+const TABS_KEY = "ccws.tabs";
+type SavedTab = Pick<Tab, "title" | "dir"> & { hostId: string; panes: Pane[] };
+
+/** 记下打开着的标签，下次启动恢复。没发过消息的新对话不记（文字草稿另存） */
+function saveTabs(tabs: Tab[]) {
+  const list: SavedTab[] = tabs
+    .map((t) => ({
+      hostId: t.host.id,
+      title: t.title,
+      dir: t.dir,
+      panes: t.panes.flatMap((p): Pane[] => {
+        if (p.kind === "chat") {
+          const s = paneSession(p);
+          return s ? [{ key: p.key, kind: "chat", chatSession: s, chatId: s.sessionId }] : [];
+        }
+        // 接管会话的终端：tmux 里的 claude 重启后还在跑，占用要接着记；普通终端已随连接结束
+        return [{ key: p.key, session: p.session, resumedId: t.host.tmux || p.session ? p.resumedId : undefined }];
+      }),
+    }))
+    .filter((t) => t.panes.length);
+  try {
+    localStorage.setItem(TABS_KEY, JSON.stringify(list));
+  } catch {
+    // 存不下只是下次不恢复
+  }
+}
+
+function loadTabs(hosts: Host[]): Tab[] {
+  try {
+    const list: SavedTab[] = JSON.parse(localStorage.getItem(TABS_KEY) ?? "[]");
+    return list.flatMap(({ hostId, title, dir, panes }) => {
+      const host = hosts.find((h) => h.id === hostId);
+      return host ? [{ key: newKey(), host, title, dir, panes, attention: false, activePane: panes[0].key, dormant: true }] : [];
+    });
+  } catch {
+    return [];
+  }
 }
 
 /** 左侧导航的四个页面：每页只放一类事 */
 type Page = "hosts" | "workspace" | "toolbox" | "settings";
+/** 线条图标，轮廓各不相同：两层服务器、终端窗口、带提手的工具箱、调节滑杆 */
+const NAV_ICONS: Record<Page, string> = {
+  hosts: "M4 4h16v7H4zM4 13h16v7H4zM7.5 7.5h.01M7.5 16.5h.01M12 7.5h5M12 16.5h5",
+  workspace: "M3 4.5h18v15H3zM7 9l3.5 3L7 15M13 15h4.5",
+  toolbox: "M3 8h18v12H3zM8.5 8V4.5h7V8M3 13h7M14 13h7M10 11.5h4v3h-4z",
+  settings: "M4 7h9M17 7h3M17 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM4 17h3M11 17h9M11 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0z",
+};
 
 type Dialog =
   | { kind: "host"; host: Host | null }
@@ -111,6 +171,16 @@ export default function App() {
   const closingResumed = useRef(new Map<string, Promise<boolean>>());
   tabsRef.current = tabs;
   const [activeKey, setActiveKey] = useState<string | null>(null);
+  const activeKeyRef = useRef(activeKey);
+  activeKeyRef.current = activeKey;
+  /** 标签的使用顺序，最近用的在最后：关掉当前标签后回到上一个用过的 */
+  const recentTabs = useRef<string[]>([]);
+  if (activeKey && recentTabs.current[recentTabs.current.length - 1] !== activeKey)
+    recentTabs.current = [...recentTabs.current.filter((k) => k !== activeKey), activeKey];
+  /** 关掉的标签 / 窗格，Ctrl+Shift+T 从最后一个开始恢复 */
+  const closedTabs = useRef<{ hostId: string; panes: Pane[] }[]>([]);
+  /** 各对话窗格里还没发出的候补条数，关标签前据此提醒 */
+  const queuedPanes = useRef(new Map<string, number>());
   const [showKeys, setShowKeys] = useState(false);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [error, setError] = useState("");
@@ -170,9 +240,23 @@ export default function App() {
     const seq = ++hostsSeq.current;
     return api
       .hostsList()
-      .then((list) => seq === hostsSeq.current && setHosts(list))
+      .then((list) => {
+        if (seq !== hostsSeq.current) return;
+        setHosts(list);
+        // 第一次读到主机后恢复上次的标签；没读到之前不能存，免得把记录冲掉
+        if (tabsRestored.current) return;
+        tabsRestored.current = true;
+        const saved = loadTabs(list);
+        if (!saved.length) return;
+        setTabs((ts) => [...saved, ...ts]);
+        setPage((p) => (p === "hosts" ? "workspace" : p));
+      })
       .catch((e) => setError(errorText(e)));
   };
+  const tabsRestored = useRef(false);
+  useEffect(() => {
+    if (tabsRestored.current) saveTabs(tabs);
+  }, [tabs]);
   /** 后端已提交的新主机先同步合进列表（如导入）：重开导入弹窗时按它判断已存在，不必等刷新回来 */
   const addHosts = (added: Host[]) => {
     hostsSeq.current++;
@@ -206,11 +290,11 @@ export default function App() {
 
   const activate = (key: string) => {
     setActiveKey(key);
-    patchTab(key, { attention: false });
+    patchTab(key, { attention: false, dormant: false });
   };
 
-  const setPaneChatId = (tabKey: string, paneKey: string, chatId: string | null) =>
-    patchTab(tabKey, (t) => ({ panes: t.panes.map((p) => (p.key === paneKey ? { ...p, chatId } : p)) }));
+  const setPaneChatId = (tabKey: string, paneKey: string, chatId: string | null, chatLast: ChatSession | null) =>
+    patchTab(tabKey, (t) => ({ panes: t.panes.map((p) => (p.key === paneKey ? { ...p, chatId, chatLast, opened: p.opened || !!chatLast } : p)) }));
 
   /** 这台主机上占着这个会话的对话窗格（除 paneKey 外）：已显示它的，或正在载入（含读本机缓存）、预热它的。
    *  图形打开和终端交接共用，两边对「已在别处打开」的判断一致 */
@@ -261,7 +345,15 @@ export default function App() {
   const markClosing = (closing: Tab[], paneKey?: string) => {
     for (const t of closing)
       for (const p of t.panes) {
-        if (p.kind === "chat" || !p.resumedId || (paneKey && p.key !== paneKey)) continue;
+        if (p.kind === "chat" || (paneKey && p.key !== paneKey)) continue;
+        if (t.dormant) {
+          // 恢复后没点开过的终端没有窗格可卸载：直接结束远端的 tmux 会话
+          const name = tmuxSession(t.host, { session: p.session, paneKey: p.key });
+          const done = name ? api.tmuxKill(t.host.id, name).then(() => true, () => false) : Promise.resolve(true);
+          if (p.resumedId) closingResumed.current.set(handoffKey(t.host.id, p.resumedId), done);
+          continue;
+        }
+        if (!p.resumedId) continue;
         const hk = handoffKey(t.host.id, p.resumedId);
         closingResumed.current.set(
           hk,
@@ -436,31 +528,91 @@ export default function App() {
   ];
   const bodies = bodyOrder.current.map((k) => tabs.find((t) => t.key === k)!);
 
-  const closeTab = (key: string) => {
-    markClosing(tabsRef.current.filter((x) => x.key === key));
-    setTabs((t) => {
-      const rest = t.filter((x) => x.key !== key);
-      if (key === activeKey) setActiveKey(rest[rest.length - 1]?.key ?? null);
-      return rest;
-    });
+  const rememberClosed = (t: Tab, panes: Pane[]) => {
+    closedTabs.current = [...closedTabs.current, { hostId: t.host.id, panes }].slice(-20);
   };
 
-  /** 只留下 keep 里的标签；当前标签被关掉就切到 fallback */
-  const keepTabs = (keep: (t: Tab, i: number) => boolean, fallback: string) => {
-    markClosing(tabsRef.current.filter((t, i) => !keep(t, i)));
-    setTabs((ts) => {
-      const rest = ts.filter(keep);
-      if (!rest.some((t) => t.key === activeKey)) setActiveKey(fallback);
-      return rest;
-    });
+  /** 直接关掉这些标签。当前标签在内就切到 fallback，没给则回到上一个用过的，再没有就到相邻的 */
+  const dropTabs = (keys: string[], fallback?: string) => {
+    const cur = tabsRef.current;
+    const gone = cur.filter((t) => keys.includes(t.key));
+    markClosing(gone);
+    gone.forEach((t) => rememberClosed(t, t.panes));
+    const active = activeKeyRef.current;
+    if (active && keys.includes(active)) {
+      const rest = cur.filter((t) => !keys.includes(t.key));
+      const at = cur.slice(0, cur.findIndex((t) => t.key === active)).filter((t) => !keys.includes(t.key)).length;
+      // 相邻的里跳过还没点开过的，免得关个标签就连上别的
+      const near = [...rest.slice(at), ...rest.slice(0, at).reverse()].find((t) => !t.dormant);
+      const next = fallback ?? [...recentTabs.current].reverse().find((k) => rest.some((t) => t.key === k)) ?? near?.key;
+      if (next) activate(next);
+      else setActiveKey(null);
+    }
+    setTabs((ts) => ts.filter((t) => !keys.includes(t.key)));
+  };
+
+  /** 要关的窗格里有正在回答的、或还有候补没发的，先问一句；都没有就直接放行 */
+  const askingClose = useRef(false);
+  const confirmClose = async (panes: Pane[]) => {
+    const running = panes.filter((p) => runningPanes.has(p.key)).length;
+    const waiting = panes.reduce((n, p) => n + (queuedPanes.current.get(p.key) ?? 0), 0);
+    if (!running && !waiting) return true;
+    if (askingClose.current) return false; // 确认框还开着又按了一次
+    askingClose.current = true;
+    const lines = [
+      running && `${running > 1 ? `${running} 个对话` : "Claude"} 正在回答，关掉会中断（已经保存的部分不会丢）。`,
+      waiting && `还有 ${waiting} 条候补消息没发出，关掉就没了。`,
+    ].filter(Boolean);
+    const ok = await ask(lines.join("\n"), { title: "关闭对话", kind: "warning", okLabel: "仍然关闭" });
+    askingClose.current = false;
+    return ok;
+  };
+
+  const closeTabs = async (list: Tab[], fallback?: string) => {
+    if (await confirmClose(list.flatMap((t) => t.panes))) dropTabs(list.map((t) => t.key), fallback);
+  };
+  const closeTab = (key: string) => closeTabs(tabsRef.current.filter((t) => t.key === key));
+
+  /** 恢复最近关掉的标签：对话接回原会话，终端重新连一个（tmux 会话接回去） */
+  const reopenTab = async () => {
+    const c = closedTabs.current.pop();
+    const host = c && hosts.find((h) => h.id === c.hostId);
+    if (!host) return;
+    for (const p of c.panes) {
+      const s = paneSession(p);
+      if (!s) {
+        openTab(host, p.session, p.kind, undefined, undefined, p.chatDir);
+        continue;
+      }
+      // 刚关掉的进程可能还在收尾，等它退出再接着写同一个会话。chatWaitSession 会停掉写这个会话的进程，
+      // 已经在别处重新打开的不能调，直接交给 openChatSession 切过去
+      if (
+        !chatHolders(host.id, s.sessionId, "").length &&
+        !(await api.chatWaitSession(host.id, s.sessionId).catch(() => false)) &&
+        !(await ask("这个会话之前的对话进程没能确认已退出，现在打开可能两边同时写记录。仍然打开？", { title: "恢复标签", okLabel: "仍然打开" }))
+      )
+        continue;
+      await openChatSession(host, "", s, true);
+    }
+  };
+
+  /** 跳到在等你处理的标签和窗格；有多个就轮流 */
+  const jumpNeeds = () => {
+    const list = tabs.filter((t) => t.panes.some((p) => needsPanes.has(p.key)));
+    const t = list[(list.findIndex((x) => page === "workspace" && x.key === activeKey) + 1) % list.length];
+    if (!t) return;
+    activate(t.key);
+    if (!needsPanes.has(t.activePane)) patchTab(t.key, { activePane: t.panes.find((p) => needsPanes.has(p.key))!.key });
+    setPage("workspace");
   };
 
   const tabMenu = (e: React.MouseEvent, t: Tab) => {
     const idx = tabs.findIndex((x) => x.key === t.key);
     openMenu(e, [
       { label: "关闭", hint: kbd("Ctrl+F4"), onClick: () => closeTab(t.key) },
-      { label: "关闭其他标签", disabled: tabs.length < 2, onClick: () => keepTabs((x) => x.key === t.key, t.key) },
-      { label: "关闭右侧标签", disabled: idx === tabs.length - 1, onClick: () => keepTabs((_, i) => i <= idx, t.key) },
+      { label: "关闭其他标签", disabled: tabs.length < 2, onClick: () => closeTabs(tabs.filter((x) => x.key !== t.key), t.key) },
+      { label: "关闭右侧标签", disabled: idx === tabs.length - 1, onClick: () => closeTabs(tabs.slice(idx + 1), t.key) },
+      { label: "恢复关掉的标签", hint: kbd("Ctrl+Shift+T"), disabled: !closedTabs.current.length, onClick: reopenTab },
       "sep",
       {
         label: t.panes[0].kind === "chat" ? "同主机再开一个对话" : "同主机再开一个终端",
@@ -479,11 +631,19 @@ export default function App() {
     }));
   };
 
-  const closePane = (tab: Tab, paneKey: string) => {
-    if (tab.panes.length === 1) return closeTab(tab.key);
+  /** 直接关窗格，不问（已确认过，或终端自己退出） */
+  const closePane = ({ key }: Tab, paneKey: string) => {
+    const tab = tabsRef.current.find((t) => t.key === key);
+    const pane = tab?.panes.find((p) => p.key === paneKey);
+    if (!tab || !pane) return;
+    if (tab.panes.length === 1) return dropTabs([key]);
     markClosing([tab], paneKey);
+    rememberClosed(tab, [pane]);
     const rest = tab.panes.filter((p) => p.key !== paneKey);
-    patchTab(tab.key, { panes: rest, activePane: rest[rest.length - 1].key });
+    patchTab(key, { panes: rest, activePane: tab.activePane === paneKey ? rest[rest.length - 1].key : tab.activePane });
+  };
+  const askClosePane = async (tab: Tab, pane: Pane) => {
+    if (await confirmClose([pane])) closePane(tab, pane.key);
   };
 
   const sendSnippet = (command: string, run: boolean) => {
@@ -529,7 +689,7 @@ export default function App() {
       return !c;
     });
 
-  const navItem = (key: Page, icon: string, label: string, extra?: React.ReactNode) => (
+  const navItem = (key: Page, label: string, extra?: React.ReactNode) => (
     <button
       className={`rail-item ${page === key ? "active" : ""}`}
       aria-current={page === key ? "page" : undefined}
@@ -541,8 +701,11 @@ export default function App() {
         if (key === "workspace" && activeKey) patchTab(activeKey, { attention: false });
       }}
     >
-      <span className="rail-icon">{icon}</span>
-      <span className="rail-label">{label}</span>
+      <svg className="rail-icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path d={NAV_ICONS[key]} />
+      </svg>
+      {/* 收起后图标下面的小字，窄条只放得下三个字 */}
+      <span className="rail-label">{railCollapsed ? label.replace("MCP ", "") : label}</span>
       {extra}
     </button>
   );
@@ -572,6 +735,7 @@ export default function App() {
     else if (e.ctrlKey && e.key === "Tab") step(e.shiftKey ? -1 : 1);
     else if (e.altKey && !mod && !e.shiftKey && !typing && (e.key === "ArrowRight" || e.key === "ArrowLeft")) step(e.key === "ArrowRight" ? 1 : -1);
     else if (mod && e.key === "F4" && activeKey) closeTab(activeKey);
+    else if (mod && e.shiftKey && !e.altKey && k === "t") reopenTab();
     else if (e.altKey && e.key === "F12" && activeTab) openTab(activeTab.host);
     // 对话窗格里的 Ctrl+Alt+N 由对话自己处理（换新会话），这里只管其它地方：开新对话标签
     else if (mod && e.altKey && k === "n" && activeTab?.host.claude && !(e.target instanceof Element && e.target.closest(".chat-pane")))
@@ -618,31 +782,38 @@ export default function App() {
         >
           <span className="fold-chip">{railCollapsed ? "»" : "«"}</span>
         </button>
-        {navItem("hosts", "▣", "主机")}
+        {navItem("hosts", "主机")}
         {navItem(
           "workspace",
-          "▤",
           "工作区",
           <>
-            {tabs.length > 0 && <span className="rail-count">{tabs.length}</span>}
-            {!onboarding.hidden && onboarding.done < onboarding.total && (
+            {/* 一行放不下几个标：有待处理时只留它 */}
+            {!needsTabs && tabs.length > 0 && <span className="rail-count">{tabs.length}</span>}
+            {!needsTabs && !onboarding.hidden && onboarding.done < onboarding.total && (
               <span className="rail-count rail-onboard" title="上手清单进度；工作区没有标签时显示清单">
                 上手 {onboarding.done}/{onboarding.total}
               </span>
             )}
             {needsTabs > 0 ? (
-              <span className="rail-count rail-needs" title="有对话在等你处理（权限确认、提问或额度选项）">
-                待处理 {needsTabs}
+              <span
+                className="rail-count rail-needs"
+                title="有对话在等你处理（权限确认、提问或额度选项），点击跳过去"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  jumpNeeds();
+                }}
+              >
+                <span className="rail-needs-text">待处理 </span>
+                {needsTabs}
               </span>
             ) : (
               attention && <span className="tab-dot" title="有后台标签回答完了还没看" />
             )}
           </>,
         )}
-        {navItem("toolbox", "▦", "MCP 工具箱", mcpError && <span className="mcp-dot error" title="有主机的端口映射建立失败" />)}
+        {navItem("toolbox", "MCP 工具箱", mcpError && <span className="mcp-dot error" title="有主机的端口映射建立失败" />)}
         {navItem(
           "settings",
-          "⚙",
           "设置",
           updater.info && (
             <span
@@ -661,10 +832,11 @@ export default function App() {
         {updater.current && (
           <button
             className="rail-ver"
-            title="当前版本，点击到「设置 · 关于」检查更新"
+            title="当前版本，点击检查更新、查看版本记录"
             onClick={() => {
               setSettingsGroup("about");
               setPage("settings");
+              updater.check();
             }}
           >
             v{updater.current}
@@ -739,12 +911,12 @@ export default function App() {
               {tabs.map((t) => {
                 const running = t.panes.some((p) => runningPanes.has(p.key));
                 const needs = t.panes.some((p) => needsPanes.has(p.key));
-                const state = needs ? "\n在等你处理" : running ? "\nClaude 正在回答" : t.attention ? "\n回答完了，还没看" : "";
+                const state = t.dormant ? "\n上次打开的，点击后才连接" : needs ? "\n在等你处理" : running ? "\nClaude 正在回答" : t.attention ? "\n回答完了，还没看" : "";
                 return (
                 <div
                   key={t.key}
                   data-key={t.key}
-                  className={`tab ${t.key === activeKey ? "active" : ""} ${running ? "running" : ""} ${needs ? "needs" : ""} ${dragKey === t.key ? "dragging" : ""}`}
+                  className={`tab ${t.key === activeKey ? "active" : ""} ${running ? "running" : ""} ${needs ? "needs" : ""} ${t.dormant ? "dormant" : ""} ${dragKey === t.key ? "dragging" : ""}`}
                   title={`${t.host.name}${t.title ? ` ▸ ${t.title}` : ""}${state}\n拖动可调整顺序，中键点击关闭`}
                   onPointerDown={(e) => {
                     if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
@@ -850,7 +1022,7 @@ export default function App() {
                   <button
                     ref={snippetsBtn}
                     className={`act-btn${showSnippets ? " on" : ""}`}
-                    title="快捷命令：一键发送到当前终端（在「设置」里编辑）"
+                    title="快捷命令：一键发送到当前终端，对话里则填进输入框（在「设置」里编辑）"
                     onClick={() => setShowSnippets((s) => !s)}
                   >
                     <i>⚡</i>
@@ -882,7 +1054,7 @@ export default function App() {
             )}
           </nav>
           <div className="panes">
-            {bodies.map((t) => (
+            {bodies.filter((t) => !t.dormant).map((t) => (
               <div
                 key={t.key}
                 className={`tab-body ${t.dir}`}
@@ -898,7 +1070,7 @@ export default function App() {
                       <div
                         className="pane-bar"
                         onMouseDown={() => t.activePane !== p.key && patchTab(t.key, { activePane: p.key })}
-                        onAuxClick={(e) => e.button === 1 && closePane(t, p.key)}
+                        onAuxClick={(e) => e.button === 1 && askClosePane(t, p)}
                         title="中键点击关闭这个窗格"
                       >
                         <span className="pane-bar-kind">{p.kind === "chat" ? "◆ 对话" : "▸ 终端"}</span>
@@ -917,7 +1089,7 @@ export default function App() {
                         <button
                           className="icon pane-close"
                           title={p.kind === "chat" ? "关闭这个对话窗格" : kbd("关闭这个终端窗格（Ctrl+Shift+W）")}
-                          onClick={() => closePane(t, p.key)}
+                          onClick={() => askClosePane(t, p)}
                         >
                           ✕
                         </button>
@@ -930,7 +1102,7 @@ export default function App() {
                       visible={page === "workspace" && t.key === activeKey}
                       focused={p.key === t.activePane}
                       onFocus={() => t.activePane !== p.key && patchTab(t.key, { activePane: p.key })}
-                      onTitle={(title) => patchTab(t.key, { title })}
+                      onTitle={(title) => patchTab(t.key, (tab) => ({ title, panes: tab.panes.map((x) => (x.key === p.key ? { ...x, title } : x)) }))}
                       onAttention={() => (t.key !== activeKey || page !== "workspace") && patchTab(t.key, { attention: true })}
                       onRunning={(on) => setPaneRunning(p.key, on)}
                       onNeeds={(on) => setPaneNeeds(p.key, on)}
@@ -941,7 +1113,9 @@ export default function App() {
                       initialFork={p.chatFork}
                       initialInput={p.chatPrompt}
                       onFork={(f) => openTab(t.host, undefined, "chat", undefined, undefined, undefined, f)}
-                      onSession={(chatId) => setPaneChatId(t.key, p.key, chatId)}
+                      onSession={(chatId, last) => setPaneChatId(t.key, p.key, chatId, last)}
+                      onQueued={(n) => (n ? queuedPanes.current.set(p.key, n) : queuedPanes.current.delete(p.key))}
+                      onControl={(ctl) => (ctl ? controls.current.set(p.key, ctl) : controls.current.delete(p.key))}
                       onWarming={(warmIds) => patchTab(t.key, (tab) => ({ panes: tab.panes.map((x) => (x.key === p.key ? { ...x, warmIds } : x)) }))}
                       onOpenSession={(s, newTab) => openChatSession(t.host, p.key, s, newTab)}
                       onResumeInTerminal={(s) => resumeInTerminal(t, p.key, s)}
@@ -973,7 +1147,7 @@ export default function App() {
                 ))}
               </div>
             ))}
-            {tabs.length === 0 && (
+            {!activeTab && (
               <div className="placeholder launchpad-bg">
                 <Launchpad
                   hosts={hosts}

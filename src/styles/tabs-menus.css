@@ -69,6 +69,10 @@
 .spinner.tab-spinner {
   margin: 0 8px 0 6px;
 }
+/* 重启后恢复、还没点开的标签 */
+.tab.dormant:not(:hover) {
+  opacity: 0.55;
+}
 /* 正在拖动的标签 */
 .tab.dragging {
   opacity: 0.75;
@@ -108,6 +112,7 @@
 }
 .rail-count.rail-needs {
   width: auto;
+  cursor: pointer;
   color: var(--void);
   background: var(--amber);
   box-shadow: 0 0 8px rgb(255 193 77 / 0.6);

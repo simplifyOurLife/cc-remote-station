@@ -214,6 +214,7 @@ export function ChatPanels(props: {
           models={state.models}
           model={props.model}
           applied={state.native.applied}
+          configured={state.native.configuredModel}
           onModel={props.onChangeModel}
           onEffort={p.changeEffort}
           onClose={close}

@@ -315,8 +315,20 @@ button.select:focus-visible {
   background: var(--deck-3);
   border-left-color: var(--magenta);
 }
+.select-option.selected {
+  background: rgb(45 226 255 / 0.1);
+}
 .select-option.selected .select-option-label {
   color: var(--cyan);
+}
+/* 当前选中的打勾；其他项留同样的空位，右侧说明才对得齐 */
+.select-option[role="option"]::after {
+  content: "";
+  width: 12px;
+  color: var(--cyan);
+}
+.select-option.selected[role="option"]::after {
+  content: "✓";
 }
 .select-option-label {
   flex: 1;
@@ -456,6 +468,13 @@ button.select:focus-visible {
 .command-confirm-rule input {
   font-family: "JetBrains Mono", Consolas, Menlo, monospace;
 }
+/* 按钮上标的快捷键 */
+.key-hint {
+  margin-left: 7px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  opacity: 0.65;
+}
 /* 在线升级 */
 .rail-count.rail-update {
   width: auto;
@@ -488,14 +507,51 @@ textarea.has-suggestion::placeholder {
 .update-toast .muted {
   margin-left: 8px;
 }
-.update-proxy summary {
+/* 版本记录、下载代理：各占一条折叠行，分隔线隔开 */
+.update-fold {
+  border-top: 1px solid var(--wire);
+}
+.update-fold summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 8px;
   cursor: pointer;
   font-size: 13px;
+  list-style: none;
+  transition: background 0.15s;
 }
-.update-proxy[open] summary {
-  margin-bottom: 6px;
+.update-fold summary::-webkit-details-marker {
+  display: none;
+}
+.update-fold summary::before {
+  content: "";
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  margin: 0 4px 0 2px;
+  border: solid var(--cyan);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+  transition: transform 0.15s;
+}
+.update-fold[open] summary::before {
+  transform: rotate(135deg);
+}
+.update-fold summary:hover {
+  background: rgb(45 226 255 / 0.05);
+}
+.update-fold summary .muted {
+  margin-left: auto;
+}
+.update-panel .update-fold > :not(summary) {
+  margin: 4px 8px 16px;
+}
+.update-panel .update-alert {
+  margin: 0 0 18px;
 }
 .update-row {
+  margin-bottom: 18px;
   display: flex;
   align-items: center;
   gap: 12px;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChatState, usageRequest } from "./chatModel";
 import { CACHE_TTL_MS, COLD_WARN_TOKENS, SUGGEST_QUIET_MS } from "./chatConfig";
 import { coldEstimate, startCold } from "./quota";
+import { coldNoticeOn } from "./prefs";
 
 /**
  * 冷启动提醒：不管是刚载入的历史会话、还是开着的标签闲置了很久，只看「发送这一刻」缓存是否已过期。
@@ -21,7 +22,7 @@ export function useColdStart(o: { hostId: string; state: ChatState; model: strin
   const coldTokens = (): number | null => {
     const ctx = state.usage.contextUsed ?? 0;
     const at = state.lastActive;
-    if (state.running || !at || coldAck === at || ctx <= COLD_WARN_TOKENS) return null;
+    if (state.running || !at || coldAck === at || ctx <= COLD_WARN_TOKENS || !coldNoticeOn()) return null;
     return Date.now() - at > CACHE_TTL_MS ? ctx : null;
   };
   /** 估价用的模型：云端实际在用的，进程还没起来就用本窗格选的 */

@@ -174,7 +174,7 @@ export function ChatStatus({
         onClick={() => setMenu(!menu)}
       >
         <span className="mode-glyph">⏵⏵</span>
-        {cur.label}
+        <span className="mode-label">{cur.label}</span>
         <kbd>⇧Tab</kbd>
       </button>
       {menu && (

@@ -7,7 +7,7 @@ import { api, ClaudeConfig, errorText, PermissionMode } from "./api";
 import { Select } from "./Select";
 import { Loading } from "./Loading";
 import { RefreshButton } from "./RefreshButton";
-import { ChatState, McpServer, ModelOption, NativeInfo } from "./chatModel";
+import { ChatState, McpServer, modelLabel, ModelOption, NativeInfo } from "./chatModel";
 import { hostShortTime, HostTz, sameZoneAsLocal, tzLabel, tzShort } from "./hostTime";
 import { MODES } from "./ChatStatus";
 import { copyText } from "./copy";
@@ -385,12 +385,28 @@ export function ModelPanel(p: {
   /** 本窗格选的模型，空为默认 */
   model: string;
   applied: NativeInfo["applied"];
+  /** 云端 settings.json 里配的默认模型 */
+  configured?: string;
   onModel: (m: string) => void;
   onEffort: (e: string) => void;
   onClose: () => void;
 }) {
   const cur = p.model || "default";
-  const sel = p.models.find((m) => m.value === cur) ?? p.models.find((m) => m.value === "default");
+  // 选的是默认、云端又另外配了模型时，思考强度按实际用的那个列
+  const real = p.model || p.configured || "default";
+  const sel = p.models.find((m) => m.value === real || m.resolved === real) ?? p.models.find((m) => m.value === "default");
+  const main = p.models.filter((m) => !m.more);
+  const more = p.models.filter((m) => m.more);
+  const row = (m: ModelOption) => {
+    const isDefault = m.value === "default";
+    return (
+      <div key={m.value} className={`menu-item ${m.value === cur ? "selected" : ""}`} title={m.resolved ?? m.value} onClick={() => p.onModel(isDefault ? "" : m.value)}>
+        <span className="model-check">{m.value === cur ? "✓" : ""}</span>
+        <span className="model-name">{isDefault ? "默认" : m.label}</span>
+        <span className="muted model-desc">{isDefault && p.configured ? `${modelLabel(p.models, p.configured)} · 云端设置里配的` : m.description}</span>
+      </div>
+    );
+  };
   return (
     <Panel
       title={
@@ -403,13 +419,15 @@ export function ModelPanel(p: {
     >
       {!p.models.length && <Loading text="正在从云端 Claude 读取可选模型" />}
       <div className="picker-list">
-        {p.models.map((m) => (
-          <div key={m.value} className={`menu-item ${m.value === cur ? "selected" : ""}`} onClick={() => p.onModel(m.value === "default" ? "" : m.value)}>
-            <span className="model-name">{m.label}</span>
-            <code className="muted">{m.value}</code>
-            {m.description && <span className="muted menu-hint">{m.description}</span>}
-          </div>
-        ))}
+        {main.map(row)}
+        {/* 用 /model 指定的、列表里没有的 */}
+        {p.models.length > 0 && !p.models.some((m) => m.value === cur) && row({ value: cur, label: cur, description: "手动指定" })}
+        {more.length > 0 && (
+          <details open={more.some((m) => m.value === cur)}>
+            <summary className="model-more muted">更多模型（{more.length}）</summary>
+            {more.map(row)}
+          </details>
+        )}
       </div>
       {sel?.efforts?.length ? (
         <>

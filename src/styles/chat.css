@@ -315,9 +315,45 @@
   .chat-toolbar button.act-btn {
     padding: 3px 7px;
   }
+  /* 多了「趁热压缩」按钮，提前收起按键提示和倒计时 */
+  .chat-status:has(.hot-compact) :is(kbd, .q-reset) {
+    display: none;
+  }
 }
-.chat-model {
-  width: 140px;
+/* 输入框上方的状态栏保持一行：越窄收起越多，收起的悬停都能看到 */
+.mode-chip,
+.hot-compact {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@container (max-width: 620px) {
+  .chat-status {
+    column-gap: 10px;
+  }
+  .mode-chip kbd {
+    display: none;
+  }
+}
+@container (max-width: 560px) {
+  .q-reset {
+    display: none;
+  }
+}
+@container (max-width: 440px) {
+  .q-cost {
+    display: none;
+  }
+}
+@container (max-width: 380px) {
+  .mode-label {
+    display: none;
+  }
+}
+/* 宽度跟着模型名走，不截断；窄了先压缩左边的目录 */
+.select.chat-model {
+  flex: none;
+  width: auto;
+  max-width: 280px;
 }
 .chat-cwd {
   flex: 1;
@@ -580,11 +616,27 @@ button.mcp-badge.warn:hover:not(:disabled) {
   text-overflow: ellipsis;
 }
 .model-panel .menu-item {
+  justify-content: flex-start;
   gap: 10px;
 }
+.model-check {
+  flex: 0 0 14px;
+  color: var(--cyan);
+}
 .model-name {
-  flex-shrink: 0;
+  flex: 0 0 110px;
   color: #fff;
+}
+.model-panel .selected .model-name {
+  color: var(--cyan);
+}
+.model-desc {
+  flex: 1;
+  min-width: 0;
+}
+.model-more {
+  padding: 7px 10px;
+  cursor: pointer;
 }
 .effort-row {
   display: flex;

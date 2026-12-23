@@ -1,6 +1,6 @@
 [package]
 name = "cc-workstation"
-version = "0.10.2"
+version = "0.11.0"
 description = "SSH workstation tuned for remote Claude Code"
 authors = ["qiyifeng"]
 license = "MIT"
@@ -35,6 +35,8 @@ env_logger = "0.11.11"
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
 uuid = { version = "1.29.2", features = ["v4"] }
 tauri-plugin-clipboard-manager = "2"
+# 读剪贴板里复制的文件列表（剪贴板插件没有暴露；插件本身就依赖它）
+arboard = "3.7"
 tauri-plugin-notification = "2"
 png = "0.18.1"
 axum = "0.8.9"
@@ -55,6 +57,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 # HTTP 服务的 SSE 响应逐行改写后流式返回（axum 已引入，不增加体积）
 futures-util = { version = "0.3", default-features = false }
 tauri-plugin-updater = "2"
+# 只允许一个实例：再次双击时唤出已打开的窗口
+tauri-plugin-single-instance = "2"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 
