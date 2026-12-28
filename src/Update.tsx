@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, errorText, UpdateInfo, UpdateProgress } from "./api";
+import { isMac } from "./platform";
 
 const GLYPHS = "#%@!&$*<>/\\|=+?01アカサタナ";
 /** n 个随机乱码字符，检查更新按钮跳字用 */
@@ -26,8 +27,8 @@ export interface Updater {
   current: string;
   info: UpdateInfo | null;
   checking: boolean;
-  /** 上次检查的结果：未检查 / 已是最新 / 有新版本 / 出错 */
-  status: "idle" | "latest" | "found" | "error";
+  /** 上次检查的结果：未检查 / 已是最新 / 有新版本 / 有新版本但本机系统的安装包还没传上来 / 出错 */
+  status: "idle" | "latest" | "found" | "noPackage" | "error";
   error: string;
   /** 上次检查完成的时刻（HH:MM:SS） */
   checkedAt: string;
@@ -69,9 +70,9 @@ export function useUpdater(): Updater {
     const done = (async () => {
       let result: Updater["status"];
       try {
-        const found = await api.updateCheck(proxy);
+        const { info: found, noPackage } = await api.updateCheck(proxy);
         if (my === seq.current) setInfo(found);
-        result = found ? "found" : "latest";
+        result = found ? "found" : noPackage ? "noPackage" : "latest";
       } catch (e) {
         if (my === seq.current) setError(errorText(e));
         result = "error";
@@ -383,6 +384,7 @@ function CheckButton({ checking, onCheck }: { checking: boolean; onCheck: () => 
   const hud = result && {
     latest: { cls: "ok", text: "> UPLINK OK · 已是最新" },
     found: { cls: "found", text: "> NEW BUILD DETECTED" },
+    noPackage: { cls: "ok", text: "> 安装包准备中" },
     error: { cls: "fail", text: "> SIGNAL LOST ✕" },
     idle: null,
   }[result.status];
@@ -419,9 +421,11 @@ export function UpdatePanel({ updater, onShow }: { updater: Updater; onShow: () 
       ? { cls: "ok", text: `已是最新版本 · ${checkedAt}` }
       : status === "found" && info
         ? { cls: "found", text: `检测到新版本 v${info.version}${info.date ? ` · ${info.date} 发布` : ""}` }
-        : status === "error"
-          ? { cls: "fail", text: `检查失败 · ${checkedAt}` }
-          : { cls: "", text: "尚未检查" };
+        : status === "noPackage"
+          ? { cls: "scan", text: `有新版本，${isMac ? "Mac" : "Windows"} 安装包还没准备好，请过些时候再检查` }
+          : status === "error"
+            ? { cls: "fail", text: `检查失败 · ${checkedAt}` }
+            : { cls: "", text: "尚未检查" };
   return (
     <section className="page-card host-form update-panel">
       <h3>在线升级</h3>

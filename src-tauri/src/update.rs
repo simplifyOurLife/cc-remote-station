@@ -27,6 +27,14 @@ pub struct UpdateInfo {
     date: Option<String>,
 }
 
+/// 检查结果。no_package：有新版本，但发布源里还没有本机系统的安装包（各平台分开构建，可能晚到）
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checked {
+    info: Option<UpdateInfo>,
+    no_package: bool,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
@@ -46,7 +54,7 @@ fn updater(app: &AppHandle, proxy: &str) -> anyhow::Result<tauri_plugin_updater:
 }
 
 #[tauri::command]
-pub async fn update_check(app: AppHandle, pending: State<'_, Pending>, proxy: String) -> CmdResult<Option<UpdateInfo>> {
+pub async fn update_check(app: AppHandle, pending: State<'_, Pending>, proxy: String) -> CmdResult<Checked> {
     let seq = pending.seq.fetch_add(1, Ordering::SeqCst) + 1;
     // 出错也要记下序号（待安装的保持原样）：不然更早发起、晚返回的成功结果会盖掉
     let claim = || {
@@ -60,8 +68,11 @@ pub async fn update_check(app: AppHandle, pending: State<'_, Pending>, proxy: St
             return Err(e.into());
         }
     };
+    use tauri_plugin_updater::Error::{TargetNotFound, TargetsNotFound};
+    let no_package = matches!(checked, Err(TargetNotFound(_) | TargetsNotFound(_)));
     let update = match checked {
         Ok(u) => u,
+        Err(_) if no_package => None,
         // 连上了但发布源没给出版本清单（如 404：还没有正式发布的版本，草稿不算），对用户就是没有新版本
         Err(tauri_plugin_updater::Error::ReleaseNotFound) => None,
         Err(e) => {
@@ -83,7 +94,7 @@ pub async fn update_check(app: AppHandle, pending: State<'_, Pending>, proxy: St
     if seq > found.0 {
         *found = (seq, update);
     }
-    Ok(info)
+    Ok(Checked { info, no_package })
 }
 
 /// 下载并安装，完成后重启。Windows 上安装程序会自己结束本进程，所有终端和对话随之断开

@@ -7,6 +7,7 @@ import type RFB from "@novnc/novnc";
 import { api, CmdError, ConnState, errorText, Host } from "./api";
 import { ConnectScreen } from "./ConnectScreen";
 import { copyText } from "./copy";
+import { DesktopIcon } from "./DesktopIcon";
 import { LinkAlert, LinkFailure } from "./LinkAlert";
 import { ask, message } from "./modal";
 import { keychainName, kbd } from "./platform";
@@ -123,7 +124,8 @@ const XK_SHIFT = 0xffe1;
 type Status =
   /** ssh：正在连主机、检测；desktop：正在接入 VNC */
   | { kind: "connecting"; step: "ssh" | "desktop" }
-  | { kind: "connected" | "starting" | "stopped" }
+  /** stopped：桌面没在运行，显示启动窗口；off：用户刚点了停止，只安静说明，不弹启动窗口 */
+  | { kind: "connected" | "starting" | "stopped" | "stopping" | "off" }
   | { kind: "lost"; retryIn: number }
   /** 缺 VNC 或桌面环境 */
   | { kind: "missing"; apt: boolean; freeMb: number }
@@ -166,6 +168,8 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
   const typed = useRef<string | null>(null);
   const retries = useRef(0);
   const fails = useRef(0);
+  /** 用户点了停止：随之而来的断开是预期的，不报断线、不重连 */
+  const stopping = useRef(false);
   const reconnect = () => setAttempt((n) => n + 1);
   const showError = (message: string, title?: string) =>
     setStatus({ kind: "error", title, failure: { message, fails: ++fails.current, at: Date.now() } });
@@ -175,15 +179,17 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
     let rejected = false;
     let up = false;
     let timer = 0;
+    stopping.current = false;
     const sock = new SshSocket();
     socket.current = sock;
     if (!retries.current) setStatus({ kind: "connecting", step: "ssh" });
     const fail = (text: string, title?: string) => !gone && !rejected && showError(text, title);
     const retry = () => {
-      if (gone || rejected) return;
+      if (gone || rejected || stopping.current) return;
       const delay = RETRY_DELAYS[Math.min(retries.current++, RETRY_DELAYS.length - 1)];
       setStatus({ kind: "lost", retryIn: delay });
-      timer = window.setTimeout(reconnect, delay * 1000);
+      // 停止的确认框开着时断过线：这次重连已经排上了，停止后不能再触发
+      timer = window.setTimeout(() => !stopping.current && reconnect(), delay * 1000);
     };
     const unlisten = listen<{ id: string }>("terminal-exit", (e) => sock.is(e.payload.id) && sock.lost());
 
@@ -254,7 +260,7 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
 
   useEffect(() => {
     const k = status.kind;
-    onConn(k === "connected" ? "ok" : k === "error" || k === "lost" ? "error" : k === "stopped" || k === "missing" ? null : "wait");
+    onConn(k === "connected" ? "ok" : k === "error" || k === "lost" ? "error" : ["stopped", "stopping", "off", "missing"].includes(k) ? null : "wait");
   }, [status.kind]);
   useEffect(() => () => onConn(null), []);
 
@@ -397,10 +403,19 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
       okLabel: "停止桌面",
     });
     if (!ok) return;
+    stopping.current = true;
+    setStatus({ kind: "stopping" });
     try {
       await api.desktopStop(host.id);
-      reconnect();
+      retries.current = 0;
+      rfb.current?.disconnect();
+      setFull(false);
+      setStatus({ kind: "off" });
     } catch (e) {
+      stopping.current = false;
+      // 画面还连着就接着用，已经断了就重连看看桌面还在不在
+      if (rfb.current) setStatus({ kind: "connected" });
+      else reconnect();
       void message(errorText(e), { title: "没能停止桌面", kind: "error" });
     }
   };
@@ -459,7 +474,7 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
           <>
             <ToolButton icon="full" label="全屏" title={kbd("画面铺满整个工具窗口（Ctrl+Alt+Enter）")} disabled={!connected} onClick={() => setFull(true)} />
             {followButton}
-            <ToolButton icon="reload" label="重连" title="断开并重新连接，桌面里的程序不受影响" disabled={starting} onClick={reconnectNow} />
+            <ToolButton icon="reload" label="重连" title="断开并重新连接，桌面里的程序不受影响" disabled={starting || status.kind === "stopping"} onClick={reconnectNow} />
             <ToolButton icon="power" label="停止" title="结束云主机上的桌面，里面的程序都会关掉" danger disabled={!connected} onClick={stop} />
           </>,
           tools,
@@ -492,6 +507,19 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
         <div className="terminal-banner error">
           <span>连接已断开，{status.retryIn} 秒后自动重连</span>
           <button onClick={reconnectNow}>立即重连</button>
+        </div>
+      )}
+      {status.kind === "stopping" && (
+        <div className="desktop-off">
+          <span className="spinner" />
+          <p>正在停止桌面…</p>
+        </div>
+      )}
+      {status.kind === "off" && (
+        <div className="desktop-off">
+          <DesktopIcon size={48} />
+          <p>桌面已停止</p>
+          <button onClick={() => setStatus({ kind: "stopped" })}>重新启动</button>
         </div>
       )}
       {status.kind === "missing" &&

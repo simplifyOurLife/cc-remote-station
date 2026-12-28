@@ -191,6 +191,26 @@ button.act-btn.risky:hover:not(:disabled) {
   background: var(--deck-2);
   border-left: 2px solid var(--wire-hi);
 }
+/* 用户点了停止：盖住画面，安静说明正在停、已停止 */
+.desktop-off {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--dim);
+  background: var(--void);
+}
+.desktop-off p {
+  margin: 0;
+}
+.desktop-off .desktop-kind {
+  opacity: 0.45;
+  filter: grayscale(1);
+}
 /* 标签、分屏标题里的显示器图标 */
 .desktop-kind {
   display: block;

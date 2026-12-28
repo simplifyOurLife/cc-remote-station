@@ -1,6 +1,6 @@
 import { Block, ChatState, Item, itemText } from "./chatModel";
 import { ChatMessage, isToolOnly, TeamCard, ToolGroup } from "./ChatParts";
-import { FileChange } from "./review";
+import { TurnChanges } from "./review";
 import { copyText } from "./copy";
 import { HostTz } from "./hostTime";
 
@@ -48,11 +48,11 @@ export function ChatItemList(p: {
   matches: string[];
   currentMatch: string | null;
   /** 每一轮（按这轮最后一条回复的 key）改了哪些文件 */
-  changesByTurn: Map<string, FileChange[]>;
+  changesByTurn: Map<string, TurnChanges>;
   onMenu: (e: React.MouseEvent<HTMLElement>, item: Item) => void;
   /** 看大图：list 为左右切换的范围 */
   onImage: (src: string, list: string[]) => void;
-  onReview: (files: FileChange[]) => void;
+  onReview: (changes: TurnChanges) => void;
 }) {
   const { state, matches, currentMatch, changesByTurn } = p;
 
@@ -86,8 +86,8 @@ export function ChatItemList(p: {
         // 混合回复切出来的段 key 带 #序号，按整条回复找
         changes={item.kind === "assistant" && item.done ? changesByTurn.get(item.key.split("#")[0]) : undefined}
         onReview={() => {
-          const files = changesByTurn.get(item.key.split("#")[0]);
-          if (files) p.onReview(files);
+          const changes = changesByTurn.get(item.key.split("#")[0]);
+          if (changes) p.onReview(changes);
         }}
       />
     );

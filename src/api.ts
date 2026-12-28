@@ -452,8 +452,8 @@ export const api = {
     preconnectAt.set(hostId, now);
     invoke<void>("host_preconnect", { hostId }).catch(() => {});
   },
-  /** 检查新版本；proxy 为空走系统代理；没有新版本返回 null */
-  updateCheck: (proxy: string) => invoke<UpdateInfo | null>("update_check", { proxy }),
+  /** 检查新版本；proxy 为空走系统代理；没有新版本 info 为 null；noPackage：有新版本但还没有本机系统的安装包 */
+  updateCheck: (proxy: string) => invoke<{ info: UpdateInfo | null; noPackage: boolean }>("update_check", { proxy }),
   /** 下载并安装刚检查到的版本，完成后应用重启；version 是界面上显示的版本，和后端待安装的不一致时报错不装 */
   updateInstall: (version: string, onProgress: (p: UpdateProgress) => void) => {
     const ch = new Channel<UpdateProgress>();
@@ -535,6 +535,10 @@ export const api = {
   fileDownload: (hostId: string, cwd: string, path: string, dest: string) => invoke<void>("file_download", { hostId, cwd, path, dest }),
   /** 这些文件相对 git HEAD 的改动（相对路径按 cwd 解析），顺序和 paths 一致 */
   fileDiffs: (hostId: string, cwd: string, paths: string[]) => invoke<FileDiff[]>("file_diffs", { hostId, cwd, paths }),
+  /** 同上，本机的文件（云端经 MCP 用的路径写法）。内容已按隐私设置脱敏：审查意见会引用里面的行发给云端 */
+  localDiffs: (paths: string[]) => invoke<FileDiff[]>("local_diffs", { paths }),
+  /** 在资源管理器 / 访达里选中这个本机文件 */
+  localReveal: (path: string) => invoke<void>("local_reveal", { path }),
 };
 
 /** 一个文件相对 git HEAD 的改动；none = 不在 git 仓库里，missing = 文件不存在 */

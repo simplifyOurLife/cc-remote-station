@@ -4,7 +4,7 @@ import { FilePreview } from "./FilePreview";
 import { SelectionQuote } from "./SelectionQuote";
 import { ReviewPanel } from "./ReviewPanel";
 import { AgentBar, SubAgentContext, SubAgentPanel } from "./SubAgentPanel";
-import { FileChange, ReviewNote, turnChanges } from "./review";
+import { ReviewNote, TurnChanges, turnChanges } from "./review";
 import { FileLinkContext, PreviewTarget } from "./fileLinks";
 import { Loading } from "./Loading";
 import { ConnectScreen } from "./ConnectScreen";
@@ -1054,7 +1054,7 @@ export function ChatView(props: Props) {
     }
   }, []);
   /** 「本轮改动」审查抽屉：哪一轮的文件；和文件预览共用右侧，开一个收另一个 */
-  const [review, setReview] = useState<FileChange[] | null>(null);
+  const [review, setReview] = useState<TurnChanges | null>(null);
   /** 子代理抽屉：看的是哪次 Agent 调用 */
   const [agentView, setAgentView] = useState<string | null>(null);
   const openAgent = useCallback((id: string) => {
@@ -1067,15 +1067,15 @@ export function ChatView(props: Props) {
   const [notes, setNotes] = useState<ReviewNote[]>([]);
   /** 每一轮（按这轮最后一条回复的 key）改了哪些文件 */
   const changesByTurn = useMemo(() => {
-    const m = new Map<string, FileChange[]>();
+    const m = new Map<string, TurnChanges>();
     state.items.forEach((it, i) => {
       if (it.kind === "assistant" && it.done) {
-        const c = turnChanges(state.items, i, state.results);
-        if (c.length) m.set(it.key, c);
+        const c = turnChanges(state.items, i, { results: state.results, subs: state.subs });
+        if (c.files.length) m.set(it.key, c);
       }
     });
     return m;
-  }, [state.items, state.results]);
+  }, [state.items, state.results, state.subs]);
   const fileLinks = useFileLinks(host.id, cwd, setPreview);
 
   // ---- 技能：CLI 报的名单记到本机，新会话第一轮前也能认出技能 ----
@@ -1573,10 +1573,10 @@ export function ChatView(props: Props) {
             changesByTurn={changesByTurn}
             onMenu={msgMenu}
             onImage={(src, list) => setViewImage({ src, list })}
-            onReview={(files) => {
+            onReview={(changes) => {
               setPreview(null);
               setAgentView(null);
-              setReview(files);
+              setReview(changes);
             }}
           />
           {linkErr && (
@@ -1818,12 +1818,12 @@ export function ChatView(props: Props) {
         <ReviewPanel
           hostId={host.id}
           cwd={cwd}
-          files={review}
+          changes={review}
           notes={notes}
           onNotes={setNotes}
           onClose={() => setReview(null)}
           onSend={appendInput}
-          onOpenFile={(path) => setPreview({ path, edits: review.find((f) => f.path === path)?.edits })}
+          onOpenFile={(path) => setPreview({ path, edits: review.files.find((f) => !f.local && f.path === path)?.edits })}
         />
       )}
       {agentView && (

@@ -1,0 +1,239 @@
+/* ---------- 操作记录 → 分析 ---------- */
+
+.ana {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+/* 页面本身不滚（.settings-page.fill），分析内容自己滚 */
+.settings-page.fill .ana {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 8px;
+}
+.ana > * {
+  flex-shrink: 0;
+}
+.ana h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.ana-desc {
+  margin: -6px 0 8px;
+}
+.ana-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.ana-tile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: flex-start;
+  gap: 2px 8px;
+  padding: 10px 14px;
+  background: var(--deck-2);
+  box-shadow: inset 0 0 0 1px var(--wire);
+}
+.ana-tile span {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--dim);
+}
+.ana-tile b {
+  font-size: 22px;
+  font-weight: 600;
+  color: #fff;
+}
+.ana-tile small {
+  font-size: 12px;
+  color: var(--dim);
+}
+.ana-hints {
+  padding: 12px 14px;
+  background: rgb(255 193 77 / 0.06);
+  border-left: 2px solid var(--amber);
+}
+.ana-hints > div + div {
+  margin-top: 10px;
+}
+.ana-hints p {
+  margin: 0;
+}
+.ana-hints .link {
+  margin-left: 10px;
+}
+.ana-legend {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--dim);
+}
+.ana-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px 0 10px;
+}
+.ana i.ok {
+  background: var(--cyan);
+}
+.ana i.bad {
+  background: var(--red);
+}
+/* 趋势柱：整格都能悬停，柱子最宽 24px */
+.ana-trend {
+  position: relative;
+  display: flex;
+  padding-top: 18px;
+}
+.ana-trend::before {
+  content: "";
+  position: absolute;
+  inset: 18px 0 auto;
+  border-top: 1px dashed var(--wire);
+}
+.ana-max {
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 11px;
+  color: var(--dim);
+}
+.ana-col {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.ana-col:hover {
+  background: rgb(45 226 255 / 0.07);
+}
+.ana-stack {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 2px;
+  height: 110px;
+  border-bottom: 1px solid var(--wire-hi);
+}
+.ana-stack i {
+  width: calc(100% - 2px);
+  max-width: 24px;
+  min-height: 2px;
+}
+.ana-stack i:first-child {
+  border-radius: 3px 3px 0 0;
+}
+.ana-col > span {
+  display: flex;
+  justify-content: center;
+  height: 18px;
+  padding-top: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--dim);
+}
+.ana-tool {
+  display: grid;
+  grid-template-columns: minmax(110px, 170px) minmax(90px, 1fr) 96px 80px 72px 72px;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 400;
+  text-align: right;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--wire);
+}
+.ana-tool > :is(code, span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ana-tool > :nth-child(-n + 2) {
+  text-align: left;
+}
+.ana-th {
+  color: var(--dim);
+}
+.ana-tool .bad {
+  color: var(--red);
+}
+.ana-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ana-bar i {
+  flex-shrink: 0;
+  min-width: 2px;
+  height: 8px;
+  border-radius: 0 3px 3px 0;
+  background: var(--cyan);
+}
+.ana-bar b {
+  font-weight: 500;
+}
+/* 窄面板：收起两列耗时 */
+.ana-tools {
+  container-type: inline-size;
+}
+@container (max-width: 620px) {
+  .ana-tool {
+    grid-template-columns: minmax(90px, 130px) minmax(90px, 1fr) 90px 60px;
+  }
+  .ana-tool > :is(:nth-child(4), :nth-child(5)) {
+    display: none;
+  }
+}
+.ana-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 22px 28px;
+}
+.ana-cols > section {
+  min-width: 0;
+}
+.ana-rank {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: left;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--wire);
+}
+.ana-key {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 12px var(--font-mono);
+}
+.ana-rank .small {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ana-rank b {
+  min-width: 36px;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: right;
+}
+:is(button.ana-tool, .ana-rank):hover:not(:disabled) {
+  background: rgb(45 226 255 / 0.06);
+}

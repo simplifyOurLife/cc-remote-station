@@ -27,7 +27,9 @@ import { TRY_LOCAL_PROMPT, useOnboarding } from "./onboarding";
 import { UpdateDialog, UpdateToast, useUpdater } from "./Update";
 import { kbd, modKey } from "./platform";
 import { ShortcutsPanel } from "./ShortcutsPanel";
-import { ContextMenuHost, openMenu } from "./ContextMenu";
+import { ContextMenuHost, MenuItem, openMenu } from "./ContextMenu";
+import { PaneDividers, usePaneDrag } from "./PaneArrange";
+import { gridOf, insertPane, Layout, measure, movePane, rectStyle, removePane, restoreLayout, setRatio, SplitDir } from "./paneLayout";
 import "./styles/index.css";
 
 type PaneKind = "chat" | "desktop";
@@ -70,8 +72,10 @@ interface Tab {
   title: string;
   /** 后台响铃/通知过，切过去后清除 */
   attention: boolean;
-  /** 分屏方向：row 左右，col 上下（同一标签内统一方向） */
-  dir: "row" | "col";
+  /** 窗格怎么排 */
+  layout: Layout;
+  /** 当前窗格临时放大占满标签，其他的藏在后面继续跑 */
+  zoomed?: boolean;
   panes: Pane[];
   activePane: string;
   /** 重启后恢复的、还没点开过：不挂载窗格、不连接 */
@@ -85,7 +89,7 @@ const paneSession = (p: Pane): ChatSession | null => {
 };
 
 const TABS_KEY = "ccws.tabs";
-type SavedTab = Pick<Tab, "title" | "dir"> & { hostId: string; panes: Pane[] };
+type SavedTab = Pick<Tab, "title"> & { hostId: string; panes: Pane[]; layout?: Layout };
 
 /** 记下打开着的标签，下次启动恢复。没发过消息的新对话不记（文字草稿另存） */
 function saveTabs(tabs: Tab[]) {
@@ -93,7 +97,7 @@ function saveTabs(tabs: Tab[]) {
     .map((t) => ({
       hostId: t.host.id,
       title: t.title,
-      dir: t.dir,
+      layout: t.layout,
       panes: t.panes.flatMap((p): Pane[] => {
         if (p.kind === "chat") {
           const s = paneSession(p);
@@ -115,9 +119,11 @@ function saveTabs(tabs: Tab[]) {
 function loadTabs(hosts: Host[]): Tab[] {
   try {
     const list: SavedTab[] = JSON.parse(localStorage.getItem(TABS_KEY) ?? "[]");
-    return list.flatMap(({ hostId, title, dir, panes }) => {
+    return list.flatMap(({ hostId, title, layout, panes }) => {
       const host = hosts.find((h) => h.id === hostId);
-      return host ? [{ key: newKey(), host, title, dir, panes, attention: false, activePane: panes[0].key, dormant: true }] : [];
+      if (!host) return [];
+      const restored = restoreLayout(layout, panes.map((p) => p.key));
+      return [{ key: newKey(), host, title, layout: restored, panes, attention: false, activePane: panes[0].key, dormant: true }];
     });
   } catch {
     return [];
@@ -475,7 +481,7 @@ export default function App() {
       host,
       title: "",
       attention: false,
-      dir: "row",
+      layout: pane.key,
       panes: [pane],
       activePane: pane.key,
     };
@@ -630,13 +636,36 @@ export default function App() {
     ]);
   };
 
-  const splitPane = (tabKey: string, dir: "row" | "col", kind?: PaneKind) => {
+  /** 把 target 窗格（缺省为当前窗格）切一半给新窗格，其他窗格不动 */
+  const splitPane = (tabKey: string, dir: SplitDir, kind?: PaneKind, target?: string) => {
     const pane: Pane = { key: newKey(), kind };
     patchTab(tabKey, (t) => ({
-      dir,
+      layout: insertPane(t.layout, target ?? t.activePane, pane.key, dir === "row" ? "right" : "bottom"),
       panes: [...t.panes, pane],
       activePane: pane.key,
+      zoomed: false,
     }));
+  };
+  const toggleZoom = (tabKey: string, paneKey: string) =>
+    patchTab(tabKey, (t) => ({ activePane: paneKey, zoomed: t.panes.length > 1 && !t.zoomed }));
+  const paneDrag = usePaneDrag((tabKey, key, target, side) => patchTab(tabKey, (t) => ({ layout: movePane(t.layout, key, target, side) })));
+
+  /** 分屏菜单：标签栏的按钮、窗格标题栏的按钮和右键共用 */
+  const splitMenu = (e: React.MouseEvent, t: Tab, paneKey: string) => {
+    const multi = t.panes.length > 1;
+    openMenu(e, [
+      { label: "右侧开终端", hint: kbd("Ctrl+Shift+D"), onClick: () => splitPane(t.key, "row", undefined, paneKey) },
+      { label: "下方开终端", hint: kbd("Ctrl+Shift+E"), onClick: () => splitPane(t.key, "col", undefined, paneKey) },
+      ...(t.host.claude
+        ? ([
+            { label: "右侧开对话", onClick: () => splitPane(t.key, "row", "chat", paneKey) },
+            { label: "下方开对话", onClick: () => splitPane(t.key, "col", "chat", paneKey) },
+          ] satisfies MenuItem[])
+        : []),
+      "sep",
+      { label: "排成均匀网格", hint: "4 个即四宫格", disabled: !multi, onClick: () => patchTab(t.key, (x) => ({ layout: gridOf(x.layout), zoomed: false })) },
+      { label: t.zoomed ? "还原窗格" : "放大这个窗格", hint: "双击标题栏", disabled: !multi, onClick: () => toggleZoom(t.key, paneKey) },
+    ]);
   };
 
   /** 直接关窗格，不问（已确认过，或终端自己退出） */
@@ -648,7 +677,12 @@ export default function App() {
     markClosing([tab], paneKey);
     rememberClosed(tab, [pane]);
     const rest = tab.panes.filter((p) => p.key !== paneKey);
-    patchTab(key, { panes: rest, activePane: tab.activePane === paneKey ? rest[rest.length - 1].key : tab.activePane });
+    patchTab(key, (t) => ({
+      layout: removePane(t.layout, paneKey) ?? rest[0].key,
+      panes: rest,
+      activePane: tab.activePane === paneKey ? rest[rest.length - 1].key : tab.activePane,
+      zoomed: false,
+    }));
   };
   const askClosePane = async (tab: Tab, pane: Pane) => {
     if (await confirmClose([pane])) closePane(tab, pane.key);
@@ -1012,23 +1046,13 @@ export default function App() {
                 )}
               </div>
             </div>
-            {activeKey && (
+            {activeTab && (
               <div className={`tab-tools${onDesktop ? " on-desktop" : ""}`}>
                 {onDesktop && <div className="desktop-tools" ref={setDeskTools} />}
-                <button className="act-btn" title={kbd("向右分屏一个终端（Ctrl+Shift+D）")} onClick={() => splitPane(activeKey, "row")}>
-                  <i>‖</i>
-                  <span>右分屏</span>
+                <button className="act-btn" title="分屏：在当前窗格旁边开终端或对话、排成网格" onClick={(e) => splitMenu(e, activeTab, activeTab.activePane)}>
+                  <i>⊞</i>
+                  <span>分屏</span>
                 </button>
-                <button className="act-btn" title={kbd("向下分屏一个终端（Ctrl+Shift+E）")} onClick={() => splitPane(activeKey, "col")}>
-                  <i>═</i>
-                  <span>下分屏</span>
-                </button>
-                {activeTab?.host.claude && (
-                  <button className="act-btn" title="在右侧并排一个新对话" onClick={() => splitPane(activeKey, "row", "chat")}>
-                    <i>＋</i>
-                    <span>并排对话</span>
-                  </button>
-                )}
                 {/* 桌面里没有命令行可发 */}
                 <div hidden={onDesktop}>
                   <button
@@ -1066,38 +1090,43 @@ export default function App() {
             )}
           </nav>
           <div className="panes">
-            {bodies.filter((t) => !t.dormant).map((t) => (
-              <div
-                key={t.key}
-                className={`tab-body ${t.dir}`}
-                style={{
-                  display: t.key === activeKey ? "flex" : "none",
-                  flexDirection: t.dir === "row" ? "row" : "column",
-                }}
-              >
+            {bodies.filter((t) => !t.dormant).map((t) => {
+              const { rects, dividers } = measure(t.layout);
+              const multi = t.panes.length > 1;
+              const zoomed = multi && t.zoomed;
+              return (
+              <div key={t.key} className={`tab-body${multi ? " multi" : ""}`} style={{ display: t.key === activeKey ? "block" : "none" }}>
                 {t.panes.map((p, idx) => (
+                  // 窗格按打开顺序平铺渲染，位置只靠样式定：重新排列时节点不动，终端和对话不会重建
                   // 外层始终包一层：只在多窗格时显示标题栏，包装结构不变，终端不会因为出现标题栏而重建
-                  <div key={p.key} className={`pane-slot ${p.key === t.activePane ? "focused" : ""}`}>
-                    {t.panes.length > 1 && (
+                  <div
+                    key={p.key}
+                    className={`pane-slot ${p.key === t.activePane ? "focused" : ""}`}
+                    style={
+                      zoomed && p.key === t.activePane
+                        ? { inset: 0 }
+                        : { ...rectStyle(rects.get(p.key)!), visibility: zoomed ? "hidden" : undefined }
+                    }
+                  >
+                    {multi && (
                       <div
                         className="pane-bar"
                         onMouseDown={() => t.activePane !== p.key && patchTab(t.key, { activePane: p.key })}
+                        onPointerDown={(e) => !zoomed && paneDrag.start(e, t.key, t.layout, p.key)}
+                        onDoubleClick={(e) => !(e.target as HTMLElement).closest("button") && toggleZoom(t.key, p.key)}
                         onAuxClick={(e) => e.button === 1 && askClosePane(t, p)}
-                        title="中键点击关闭这个窗格"
+                        onContextMenu={(e) => splitMenu(e, t, p.key)}
+                        title="拖到别的窗格上重新排列，双击放大 / 还原，中键点击关闭"
                       >
                         <span className="pane-bar-kind">{p.kind === "chat" ? "◆" : p.kind === "desktop" ? <DesktopIcon size={14} /> : "▸"} {kindName(p.kind)}</span>
                         <span className="pane-bar-index">#{idx + 1}</span>
                         <div className="grow" />
-                        {p.kind !== "chat" && (
-                          <>
-                            <button className="icon" title={kbd("向右分屏（Ctrl+Shift+D）")} onClick={() => splitPane(t.key, "row")}>
-                              ‖
-                            </button>
-                            <button className="icon" title={kbd("向下分屏（Ctrl+Shift+E）")} onClick={() => splitPane(t.key, "col")}>
-                              ═
-                            </button>
-                          </>
-                        )}
+                        <button className="icon pane-bar-extra" title="分屏" onClick={(e) => splitMenu(e, t, p.key)}>
+                          ⊞
+                        </button>
+                        <button className="icon pane-bar-extra" title={zoomed ? "还原" : "放大这个窗格"} onClick={() => toggleZoom(t.key, p.key)}>
+                          {zoomed ? "❐" : "□"}
+                        </button>
                         <button
                           className="icon pane-close"
                           title={p.kind ? `关闭这个${kindName(p.kind)}窗格` : kbd("关闭这个终端窗格（Ctrl+Shift+W）")}
@@ -1159,7 +1188,7 @@ export default function App() {
                       onTitle={(title) => p.key === t.activePane && patchTab(t.key, { title })}
                       onAttention={() => (t.key !== activeKey || page !== "workspace") && patchTab(t.key, { attention: true })}
                       onFocus={() => t.activePane !== p.key && patchTab(t.key, { activePane: p.key })}
-                      onSplit={(dir) => splitPane(t.key, dir)}
+                      onSplit={(dir) => splitPane(t.key, dir, undefined, p.key)}
                       onClose={() => closePane(t, p.key)}
                       onClosed={p.resumedId ? (done) => terminalClosed(t.host.id, p.resumedId!, done) : undefined}
                       onControl={(ctl) => (ctl ? controls.current.set(p.key, ctl) : controls.current.delete(p.key))}
@@ -1169,8 +1198,13 @@ export default function App() {
                   )}
                   </div>
                 ))}
+                {multi && !zoomed && (
+                  <PaneDividers dividers={dividers} onRatio={(path, ratio) => patchTab(t.key, (x) => ({ layout: setRatio(x.layout, path, ratio) }))} />
+                )}
+                {paneDrag.layer(t.key)}
               </div>
-            ))}
+              );
+            })}
             {!activeTab && (
               <div className="placeholder launchpad-bg">
                 <Launchpad

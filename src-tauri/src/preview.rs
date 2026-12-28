@@ -120,11 +120,11 @@ pub async fn exists(conn: &Arc<Conn>, cwd: &str, paths: &[String]) -> Result<Vec
 #[serde(rename_all = "camelCase")]
 pub struct FileDiff {
     /// 前端传来的路径（原样，前端按它对上）
-    path: String,
+    pub path: String,
     /// git：已跟踪文件相对 HEAD 的 diff（可能为空=没有未提交改动）/ untracked：新文件，整份算新增 /
     /// none：不在 git 仓库里（前端改用工具调用拼的 diff）/ missing：文件不存在
-    status: &'static str,
-    diff: String,
+    pub status: &'static str,
+    pub diff: String,
 }
 
 /// 每个文件单独找所在仓库（可能分属不同仓库），单个文件的 diff 最多 300KB

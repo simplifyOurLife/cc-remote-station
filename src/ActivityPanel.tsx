@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnalysisView } from "./ActivityAnalysis";
+import type { AuditJump } from "./auditStats";
 import { ask, message } from "./modal";
 import { copyText } from "./copy";
 import { Select } from "./Select";
@@ -65,31 +67,110 @@ const time = (ts: string, withDate: boolean) => {
   return withDate ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${t}` : t;
 };
 
-/** 云端 Claude Code 经 MCP 对本机做过的操作（审计），以及改动前的备份（可恢复） */
+/** 按时间范围读审计记录；refreshKey 变化（云端又调用了一次）就重新加载 */
+function useAudit(range: string, refreshKey: unknown) {
+  /** 有记录的日期，月历里可以单选某一天 */
+  const [days, setDays] = useState<[string, number][]>([]);
+  const [entries, setEntries] = useState<Entry[] | null>(null);
+  const newest = useRef("");
+  const [freshAfter, setFreshAfter] = useState("");
+  /** 本次读取失败的原因：还没有结果时显示错误和重试，已有旧结果时保留并标明没更新 */
+  const [loadError, setLoadError] = useState("");
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    let stale = false;
+    api
+      .auditDays()
+      .then(async (days) => {
+        // 取值是日期（YYYY-MM-DD）时只看那一天
+        const from = range === "all" ? "" : daysAgo(Number(range) - 1);
+        const pick = days.map(([d]) => d).filter((d) => (range.includes("-") ? d === range : d >= from));
+        const lists = await Promise.all(pick.map((d) => api.auditEntries(d)));
+        if (stale) return;
+        setDays(days);
+        const list = lists.flat() as Entry[];
+        // 比上次最新的还新的记录闪入一下；第一次加载不闪
+        const top = list.reduce((m, e) => (e.ts > m ? e.ts : m), "");
+        if (newest.current && top > newest.current) setFreshAfter(newest.current);
+        newest.current = top > newest.current ? top : newest.current;
+        setEntries(list);
+        setLoadError("");
+      })
+      .catch((e) => !stale && setLoadError(errorText(e)));
+    return () => {
+      stale = true;
+    };
+  }, [range, refreshKey, retry]);
+  // 换了范围：旧范围的结果不能当成新范围的「未更新」结果
+  useEffect(() => setEntries(null), [range]);
+
+  return { days, entries, freshAfter, loadError, reload: () => setRetry((n) => n + 1) };
+}
+
+type View = "audit" | "analysis" | "backup";
+const VIEWS: { id: View; label: string }[] = [
+  { id: "audit", label: "操作审计" },
+  { id: "analysis", label: "分析" },
+  { id: "backup", label: "文件备份" },
+];
+
+/** 云端 Claude Code 经 MCP 对本机做过的操作（审计）、统计分析，以及改动前的备份（可恢复） */
 export function ActivityPanel({ refreshKey }: { refreshKey?: unknown }) {
-  const [view, setView] = useState<"audit" | "backup">("audit");
+  const [view, setView] = useState<View>("audit");
   const [backupQuery, setBackupQuery] = useState("");
+  const [range, setRange] = useState("1");
+  /** 从「分析」点过来时带的筛选；手动切页签时清掉 */
+  const [jump, setJump] = useState<AuditJump>({});
+  const audit = useAudit(range, refreshKey);
   return (
     <section className="page-card activity">
       <div className="segmented activity-tabs">
-        <button className={view === "audit" ? "on" : ""} onClick={() => setView("audit")}>
-          操作审计
-        </button>
-        <button className={view === "backup" ? "on" : ""} onClick={() => setView("backup")}>
-          文件备份
-        </button>
+        {VIEWS.map((v) => (
+          <button
+            key={v.id}
+            className={view === v.id ? "on" : ""}
+            onClick={() => {
+              setJump({});
+              setView(v.id);
+            }}
+          >
+            {v.label}
+          </button>
+        ))}
       </div>
-      {view === "audit" ? (
+      {view !== "backup" && <AuditRange range={range} days={audit.days} onRange={setRange} />}
+      {view !== "backup" && audit.loadError && (
+        <p className="form-error">
+          {audit.entries === null ? "读取操作记录失败" : "刷新操作记录失败，下面是上次读到的内容"}：{audit.loadError}{" "}
+          <button className="link" onClick={audit.reload}>
+            重试
+          </button>
+        </p>
+      )}
+      {view === "audit" && (
         <AuditView
-          refreshKey={refreshKey}
+          {...audit}
+          range={range}
+          init={jump}
           onBackups={(path) => {
             setBackupQuery(path);
             setView("backup");
           }}
         />
-      ) : (
-        <BackupView refreshKey={refreshKey} query={backupQuery} onQuery={setBackupQuery} />
       )}
+      {view === "analysis" && (
+        <AnalysisView
+          entries={audit.entries}
+          range={range}
+          loadError={audit.loadError}
+          onJump={(j) => {
+            setJump(j);
+            setView("audit");
+          }}
+        />
+      )}
+      {view === "backup" && <BackupView refreshKey={refreshKey} query={backupQuery} onQuery={setBackupQuery} />}
     </section>
   );
 }
@@ -129,51 +210,27 @@ function AuditRange({ range, days, onRange }: { range: string; days: [string, nu
   );
 }
 
-function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups: (path: string) => void }) {
-  const [range, setRange] = useState("1");
-  /** 有记录的日期，下拉里可以单选某一天 */
-  const [days, setDays] = useState<[string, number][]>([]);
-  const [entries, setEntries] = useState<Entry[] | null>(null);
-  const [query, setQuery] = useState("");
+function AuditView({
+  range,
+  entries,
+  freshAfter,
+  loadError,
+  init,
+  onBackups,
+}: {
+  range: string;
+  entries: Entry[] | null;
+  freshAfter: string;
+  loadError: string;
+  init: AuditJump;
+  onBackups: (path: string) => void;
+}) {
+  const [query, setQuery] = useState(init.query ?? "");
   const [kinds, setKinds] = useState<Set<Kind>>(new Set());
-  const [host, setHost] = useState("");
-  const [status, setStatus] = useState<"" | "ok" | "fail">("");
+  const [host, setHost] = useState(init.host ?? "");
+  const [status, setStatus] = useState(init.status ?? "");
   const [open, setOpen] = useState<Entry | null>(null);
   const [limit, setLimit] = useState(PAGE);
-  const newest = useRef("");
-  const [freshAfter, setFreshAfter] = useState("");
-
-  /** 本次读取失败的原因：还没有结果时显示错误和重试，已有旧结果时保留并标明没更新 */
-  const [loadError, setLoadError] = useState("");
-  const [retry, setRetry] = useState(0);
-
-  // 按范围取那几天的文件；refreshKey 变化（云端又调用了一次）就重新加载
-  useEffect(() => {
-    let stale = false;
-    api
-      .auditDays()
-      .then(async (days) => {
-        // 取值是日期（YYYY-MM-DD）时只看那一天
-        const from = range === "all" ? "" : daysAgo(Number(range) - 1);
-        const pick = days.map(([d]) => d).filter((d) => (range.includes("-") ? d === range : d >= from));
-        const lists = await Promise.all(pick.map((d) => api.auditEntries(d)));
-        if (stale) return;
-        setDays(days);
-        const list = lists.flat() as Entry[];
-        // 比上次最新的还新的记录闪入一下；第一次加载不闪
-        const top = list.reduce((m, e) => (e.ts > m ? e.ts : m), "");
-        if (newest.current && top > newest.current) setFreshAfter(newest.current);
-        newest.current = top > newest.current ? top : newest.current;
-        setEntries(list);
-        setLoadError("");
-      })
-      .catch((e) => !stale && setLoadError(errorText(e)));
-    return () => {
-      stale = true;
-    };
-  }, [range, refreshKey, retry]);
-  // 换了范围：旧范围的结果不能当成新范围的「未更新」结果
-  useEffect(() => setEntries(null), [range]);
 
   useEffect(() => setLimit(PAGE), [range, query, kinds, host, status]);
 
@@ -197,7 +254,6 @@ function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups:
 
   return (
     <>
-      <AuditRange range={range} days={days} onRange={setRange} />
       <div className="audit-filters">
         <input className="audit-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索路径、命令、参数或错误信息" spellCheck={false} />
         {hosts.length > 0 && (
@@ -242,14 +298,6 @@ function AuditView({ refreshKey, onBackups }: { refreshKey?: unknown; onBackups:
         )}
       </div>
 
-      {loadError && (
-        <p className="form-error">
-          {entries === null ? "读取操作记录失败" : "刷新操作记录失败，下面是上次读到的内容"}：{loadError}{" "}
-          <button className="link" onClick={() => setRetry((n) => n + 1)}>
-            重试
-          </button>
-        </p>
-      )}
       <div className="audit-table">
         <div className="audit-row audit-th">
           <span>时间</span>

@@ -13,7 +13,7 @@ const GROUPS: { id: McpGroup; section: string; icon: string; label: string; tag:
   { id: "builtin", section: "内置能力", icon: "◆", label: "概览", tag: "BUILT-IN", desc: "cc-remote-station 自带的 MCP：让云端 Claude 操作这台电脑" },
   { id: "perms", section: "内置能力", icon: "◇", label: "权限", tag: "PERMISSIONS", desc: "云端 Claude 能访问本机哪些目录、能不能执行命令" },
   { id: "privacy", section: "内置能力", icon: "◐", label: "隐私", tag: "PRIVACY GATEWAY", desc: "云端拿到的结果先过隐私网关：路径、时间、图片元数据脱敏，敏感文件读取要确认" },
-  { id: "log", section: "内置能力", icon: "☰", label: "操作记录", tag: "AUDIT LOG", desc: "云端经 MCP 对本机做过的操作，以及改动前的文件备份" },
+  { id: "log", section: "内置能力", icon: "☰", label: "操作记录", tag: "AUDIT LOG", desc: "云端经 MCP 对本机做过的操作、用量分析，以及改动前的文件备份" },
   { id: "tools", section: "共享其他 MCP", icon: "▦", label: "工具", tag: "TOOLS", desc: "把本机的其他 MCP 经 SSH 端口映射共享给云端 Claude Code，每个工具一条映射" },
   { id: "hosts", section: "连接", icon: "▣", label: "主机", tag: "HOSTS", desc: "开启了工具箱的主机和每条端口映射的状态" },
   { id: "device", section: "连接", icon: "⌂", label: "这台电脑", tag: "DEVICE", desc: "电脑标识和访问令牌" },

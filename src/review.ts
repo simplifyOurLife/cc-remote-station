@@ -1,9 +1,14 @@
 /** 「本轮改动」：从一轮里的文件工具调用统计改了哪些文件，解析 git diff，整理审查评论 */
-import type { ChatState, Item } from "./chatModel";
+import { type ChatState, isAgentTool, type Item } from "./chatModel";
+import { ideaChanges } from "./ideaTools";
 
 /** 一个文件在这一轮里的改动（按工具调用统计） */
 export interface FileChange {
   path: string;
+  /** 经 MCP 改的你电脑上的文件；否则在云主机上 */
+  local: boolean;
+  /** 删除、移动的说明 */
+  note?: string;
   add: number;
   del: number;
   /** Edit / MultiEdit 的片段；不在 git 仓库里时拿它们拼 diff */
@@ -11,6 +16,34 @@ export interface FileChange {
   /** 用 Write 整份写过（新建或覆盖，原内容不知道） */
   written: string | null;
 }
+
+/** 一轮的改动，以及没法算进去、要提醒用户的部分 */
+export interface TurnChanges {
+  /** 本机的在前 */
+  files: FileChange[];
+  /** 改过几个 Claude 自己的记忆笔记（不算进 files） */
+  memory: number;
+  /** 跑过命令：命令改的文件看不出来 */
+  commands: boolean;
+  /** 有子代理的步骤没载入（打开的历史会话），它们改的没算 */
+  agents: boolean;
+}
+
+/** 「本机 9 个 · 云主机 2 个文件」 */
+export function changesLabel(files: FileChange[]): string {
+  const local = files.filter((f) => f.local).length;
+  const cloud = files.length - local;
+  return `${[local && `本机 ${local} 个`, cloud && `云主机 ${cloud} 个`].filter(Boolean).join(" · ")}文件`;
+}
+
+/** 数字之外要说明的：哪些没算进来 */
+export function changesHint(c: TurnChanges): string {
+  const missed = [c.commands && "命令", c.agents && "子代理"].filter(Boolean).join("、");
+  return [missed && `${missed}改的文件可能没算进来`, c.memory && `另改了 ${c.memory} 个 Claude 记忆笔记，未计入`].filter(Boolean).join("；");
+}
+
+/** Claude 自己的记忆笔记（云主机上） */
+const isMemory = (path: string) => /\/\.claude\/projects\/[^/]+\/memory\//.test(path);
 
 const lines = (s: string) => (s ? s.split("\n").length : 0);
 
@@ -26,41 +59,105 @@ function count(oldText: string, newText: string): [number, number] {
 }
 
 /**
- * 以 end 为最后一条回复的这一轮里，成功的文件改动（Edit / MultiEdit / Write / NotebookEdit），按文件归并。
+ * 以 end 为最后一条回复的这一轮里成功的文件改动，按文件归并：云主机上的（Edit / MultiEdit / Write / NotebookEdit），
+ * 和经 MCP 改的本机文件（内置工具的 edit_file / write_file / delete_file / move_file，IDEA 的见 ideaTools.ts）。子代理的步骤已载入的一起算。
  * 往前找到这轮的用户消息为止（插话在一轮中间，不算开头）
  */
-export function turnChanges(items: Item[], end: number, results: ChatState["results"]): FileChange[] {
+export function turnChanges(items: Item[], end: number, { results, subs }: Pick<ChatState, "results" | "subs">): TurnChanges {
   const byPath = new Map<string, FileChange>();
-  let i = end;
-  while (i > 0 && !(items[i - 1].kind === "user" && !(items[i - 1] as Extract<Item, { kind: "user" }>).steer)) i--;
-  for (const it of items.slice(i, end + 1)) {
-    if (it.kind !== "assistant") continue;
-    for (const b of it.blocks) {
-      if (b.type !== "tool_use" || results[b.id]?.isError || !results[b.id]) continue;
-      const path = b.input.file_path ?? b.input.notebook_path;
-      if (typeof path !== "string" || !["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(b.name)) continue;
-      const fc = byPath.get(path) ?? { path, add: 0, del: 0, edits: [], written: null };
-      byPath.set(path, fc);
-      if (b.name === "Write") {
-        fc.written = String(b.input.content ?? "");
-        fc.add += lines(fc.written);
-        continue;
+  const memory = new Set<string>();
+  let commands = false;
+  let agents = false;
+
+  /** 本机路径 IDEA 和内置工具写法不一（斜杠方向、大小写），归到同一个文件 */
+  const keyOf = (path: string, local: boolean) => (local ? `L ${path.replace(/\\/g, "/").toLowerCase()}` : `C ${path}`);
+  const change = (path: string, local: boolean) => {
+    const k = keyOf(path, local);
+    const fc = byPath.get(k) ?? { path, local, add: 0, del: 0, edits: [], written: null };
+    byPath.set(k, fc);
+    return fc;
+  };
+  const addEdit = (fc: FileChange, oldText: string, newText: string, stat = count(oldText, newText)) => {
+    const [add, del] = stat;
+    fc.add += add;
+    fc.del += del;
+    fc.edits.push({ oldText, newText });
+  };
+  const addWrite = (fc: FileChange, text: string) => {
+    fc.note = undefined;
+    fc.written = text;
+    fc.add += lines(text);
+  };
+
+  const moveFile = (from: string, to: string) => {
+    // 这一轮先改过再移动的，改动跟着走
+    const prev = byPath.get(keyOf(from, true));
+    byPath.delete(keyOf(from, true));
+    if (prev) byPath.set(keyOf(to, true), { ...prev, path: to });
+    const fc = change(to, true);
+    fc.note = `从 ${from} 移来`;
+    return fc;
+  };
+
+  /** 经 MCP 改的本机文件。服务器名用户能改，按工具名和参数认 */
+  const localTool = (tool: string, input: Record<string, any>, result: string) => {
+    const idea = ideaChanges(tool, input, result);
+    if (idea === "command") commands = true;
+    else if (idea) {
+      for (const c of idea) {
+        if (c.op === "write") addWrite(change(c.path, true), c.text);
+        else if (c.op === "delete") change(c.path, true).note = "已删除";
+        else if (c.op === "touch") change(c.path, true).note ??= c.note;
+        else {
+          const fc = c.from ? moveFile(c.from, c.path) : change(c.path, true);
+          for (const h of c.hunks) addEdit(fc, h.oldText, h.newText, h.stat);
+        }
       }
-      const edits =
-        b.name === "Edit"
-          ? [b.input]
-          : b.name === "MultiEdit"
-            ? (b.input.edits ?? [])
-            : [{ old_string: "", new_string: String(b.input.new_source ?? "") }];
-      for (const e of edits) {
-        const [add, del] = count(String(e.old_string ?? ""), String(e.new_string ?? ""));
-        fc.add += add;
-        fc.del += del;
-        fc.edits.push({ oldText: String(e.old_string ?? ""), newText: String(e.new_string ?? "") });
+      return;
+    }
+    const { path, from, to } = input;
+    if (tool === "move_file" && typeof from === "string" && typeof to === "string") moveFile(from, to);
+    if (typeof path !== "string") return;
+    if (tool === "edit_file" && typeof input.old_string === "string") addEdit(change(path, true), input.old_string, String(input.new_string ?? ""));
+    else if (tool === "write_file" && typeof input.content === "string") addWrite(change(path, true), input.content);
+    else if (tool === "delete_file") change(path, true).note = "已删除";
+  };
+
+  const cloudTool = (name: string, input: Record<string, any>) => {
+    const path = input.file_path ?? input.notebook_path;
+    if (typeof path !== "string" || !["Edit", "MultiEdit", "Write", "NotebookEdit"].includes(name)) return;
+    if (isMemory(path)) return void memory.add(path);
+    const fc = change(path, false);
+    if (name === "Write") return addWrite(fc, String(input.content ?? ""));
+    const edits =
+      name === "Edit" ? [input] : name === "MultiEdit" ? (input.edits ?? []) : [{ old_string: "", new_string: String(input.new_source ?? "") }];
+    for (const e of edits) addEdit(fc, String(e.old_string ?? ""), String(e.new_string ?? ""));
+  };
+
+  const walk = (list: Item[]) => {
+    for (const it of list) {
+      if (it.kind !== "assistant") continue;
+      for (const b of it.blocks) {
+        if (b.type !== "tool_use") continue;
+        if (isAgentTool(b.name)) {
+          if (subs[b.id]) walk(subs[b.id].items);
+          else agents = true;
+          continue;
+        }
+        if (!results[b.id] || results[b.id].isError) continue;
+        const tool = b.name.startsWith("mcp__") ? b.name.slice(b.name.lastIndexOf("__") + 2) : null;
+        if (b.name === "Bash" || tool === "run_command") commands = true;
+        else if (tool) localTool(tool, b.input, results[b.id].text);
+        else cloudTool(b.name, b.input);
       }
     }
-  }
-  return [...byPath.values()];
+  };
+
+  let i = end;
+  while (i > 0 && !(items[i - 1].kind === "user" && !(items[i - 1] as Extract<Item, { kind: "user" }>).steer)) i--;
+  walk(items.slice(i, end + 1));
+  const files = [...byPath.values()].sort((a, b) => Number(b.local) - Number(a.local));
+  return { files, memory: memory.size, commands, agents };
 }
 
 /** diff 里的一行。old / new：在改动前 / 后文件里的行号（hunk 标题行没有） */
@@ -98,6 +195,7 @@ export function parseUnified(diff: string): DiffRow[] {
 /** 不在 git 仓库里：用工具调用的片段拼出来（没有行号） */
 export function toolRows(fc: FileChange): DiffRow[] {
   const rows: DiffRow[] = [];
+  if (fc.note) rows.push({ kind: "hunk", text: fc.note });
   if (fc.written !== null) {
     rows.push({ kind: "hunk", text: "整份写入（Write）" });
     fc.written.split("\n").forEach((t) => rows.push({ kind: "add", text: t }));

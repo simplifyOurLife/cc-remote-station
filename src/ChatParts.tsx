@@ -8,7 +8,7 @@ import { hostDateTime, hostShortTime, HostTz, tzLabel } from "./hostTime";
 import { Logo } from "./Logo";
 import { Markdown } from "./Markdown";
 import { pctText } from "./quota";
-import type { FileChange } from "./review";
+import { changesHint, changesLabel, type TurnChanges } from "./review";
 import { SkillChip, SkillContext, splitSkill } from "./Skills";
 import { ToolCard } from "./ToolCard";
 import { UserAvatar } from "./UserAvatar";
@@ -172,11 +172,11 @@ export function ChatMessage(p: {
   onCopy: () => void;
   onImage: (src: string) => void;
   /** 这一轮改过的文件（只在一轮的最后一条回复上给）；点了打开审查抽屉 */
-  changes?: FileChange[];
+  changes?: TurnChanges;
   onReview?: () => void;
 }) {
   const { item, tz } = p;
-  const changed = p.changes?.length ? p.changes : null;
+  const changed = p.changes?.files;
   return (
     <div data-key={item.key} className={`chat-msg ${item.kind}${p.showRole ? " first" : ""}${p.hit}`} onContextMenu={p.onMenu}>
       {p.showRole && (item.kind === "assistant" ? <ClaudeRole /> : <UserRole at={item.at} tz={tz} />)}
@@ -208,8 +208,8 @@ export function ChatMessage(p: {
         </div>
       )}
       {item.kind === "assistant" && item.done && changed && (
-        <button className="turn-changes" title={changed.map((f) => f.path).join("\n")} onClick={p.onReview}>
-          ✎ 本轮改了 {changed.length} 个文件
+        <button className="turn-changes" title={[...changed.map((f) => f.path), changesHint(p.changes!)].filter(Boolean).join("\n")} onClick={p.onReview}>
+          ✎ 本轮改了{changesLabel(changed)}
           <span className="add">+{changed.reduce((n, f) => n + f.add, 0)}</span>
           <span className="del">−{changed.reduce((n, f) => n + f.del, 0)}</span>
           <span className="turn-changes-go">审查 ›</span>

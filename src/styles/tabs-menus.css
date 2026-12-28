@@ -135,7 +135,7 @@
   padding: 2px 8px;
 }
 /* 窗口窄时标签栏的操作只留图标，给标签让位 */
-@media (max-width: 1180px) {
+@media (max-width: 1400px) {
   .tab-tools button.act-btn span {
     display: none;
   }

@@ -1,6 +1,9 @@
 import { CSSProperties, useCallback, useMemo, useRef, useState } from "react";
 import { api, ConnState, describeForwards, forwardState, Host, hostToolbox, McpHostStatus, toolLabel } from "./api";
+import { DesktopIcon } from "./DesktopIcon";
+import { Logo } from "./Logo";
 import { PopupMenu } from "./PopupMenu";
+import { TerminalIcon } from "./TerminalIcon";
 
 const UNGROUPED = "未分组";
 
@@ -145,14 +148,20 @@ export function HostsPage(p: Props) {
               </div>
             </div>
           <div className="host-actions">
-            <button className={h.claude ? "" : "primary"} onClick={() => p.onTerminal(h)}>
-              打开终端
-            </button>
-            {h.claude && (
-              <button className="primary" onClick={() => p.onChat(h)}>
-                开始对话
+            {/* 靠右排，终端和 ⋯ 每台都有放右边，各行图标才对得齐 */}
+            {h.desktop && (
+              <button className="host-open" title="打开远程桌面" aria-label="打开远程桌面" onClick={() => p.onDesktop(h)}>
+                <DesktopIcon size={20} />
               </button>
             )}
+            {h.claude && (
+              <button className="host-open chat" title="开始对话" aria-label="开始对话" onClick={() => p.onChat(h)}>
+                <Logo size={20} />
+              </button>
+            )}
+            <button className="host-open" title="打开终端" aria-label="打开终端" onClick={() => p.onTerminal(h)}>
+              <TerminalIcon size={20} />
+            </button>
             <button
               ref={menu === h.id ? menuBtn : undefined}
               className="icon host-more"
@@ -168,12 +177,6 @@ export function HostsPage(p: Props) {
                 <div className="menu-item" onClick={() => p.onEdit(h)}>
                   编辑主机
                 </div>
-                {h.desktop && (
-                  <div className="menu-item" onClick={() => p.onDesktop(h)}>
-                    <span>远程桌面</span>
-                    <span className="muted menu-hint">在标签页里打开主机的图形桌面</span>
-                  </div>
-                )}
                 {h.tmux && (
                   <div className="menu-item" onClick={() => p.onSessions(h)}>
                     <span>保持的会话</span>

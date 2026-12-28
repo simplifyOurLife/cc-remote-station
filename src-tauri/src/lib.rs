@@ -1459,6 +1459,20 @@ async fn file_diffs(state: State<'_, AppState>, host_id: String, cwd: String, pa
     Ok(preview::diffs(&conn, &cwd, &paths).await?)
 }
 
+/// 同上，云端经 MCP 改的本机文件
+#[tauri::command]
+async fn local_diffs(state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<Vec<preview::FileDiff>> {
+    let guard = state.guard.clone();
+    Ok(tokio::task::spawn_blocking(move || mcp::local_diffs(&guard, &paths)).await?)
+}
+
+/// 在资源管理器 / 访达里选中本机文件
+#[tauri::command]
+fn local_reveal(app: AppHandle, state: State<AppState>, path: String) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    Ok(app.opener().reveal_item_in_dir(mcp::local_path(&state.guard, &path)?)?)
+}
+
 /// 把云主机上的文件存到用户在「另存为」里选的本机路径
 #[tauri::command]
 async fn file_download(state: State<'_, AppState>, host_id: String, cwd: String, path: String, dest: String) -> CmdResult<()> {
@@ -1720,6 +1734,8 @@ pub fn run() {
             file_preview,
             files_exist,
             file_diffs,
+            local_diffs,
+            local_reveal,
             file_download,
             save_text,
             save_image

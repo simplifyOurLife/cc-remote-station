@@ -193,6 +193,17 @@
   padding: 5px 10px;
   cursor: pointer;
 }
+.review-files li.review-group {
+  padding: 6px 10px 2px;
+  font-size: 11px;
+  color: var(--dim);
+  background: none;
+  cursor: default;
+}
+.review-gone {
+  margin-left: 8px;
+  color: var(--red);
+}
 .review-files li:hover {
   background: rgb(45 226 255 / 0.06);
 }
@@ -226,6 +237,7 @@
   color: var(--amber);
 }
 .review-diff {
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -243,6 +255,10 @@
   flex: 1;
 }
 .review-rows {
+  /* 单列网格：所有行一样宽，跟最长的一行走，横向滚动后底色不断 */
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
+  align-content: start;
   flex: 1;
   overflow: auto;
   font-family: var(--font-mono);
@@ -251,7 +267,6 @@
 }
 .review-row {
   display: flex;
-  min-width: max-content;
   white-space: pre;
   cursor: pointer;
 }
@@ -291,6 +306,10 @@
 }
 .review-note,
 .review-note-edit {
+  /* 宽度按可见区域算，横向滚动时留在原处 */
+  position: sticky;
+  left: 10ch;
+  width: calc(100cqw - 10ch - 24px);
   margin: 2px 12px 6px 10ch;
   padding: 6px 10px;
   font-family: var(--font-ui, inherit);

@@ -218,7 +218,7 @@ export function HostForm({
               {/* 没装 Claude Code 时 MCP 转发没人用，一并关掉；重新打开时恢复默认的转发 */}
               {opt(host.claude, (v) => set({ claude: v, mcp: v }), "Claude Code", "已安装", "已安装 Claude Code：关闭则只当 SSH 主机用，不显示「开始对话」，也不转发 MCP 工具")}
               {opt(host.tmux, (tmux) => set({ tmux }), "保持会话", "tmux 断线续连", "保持会话（tmux）：断线后终端不中断，重连自动接回；需服务器已装 tmux")}
-              {opt(!!host.desktop, (desktop) => set({ desktop }), "远程桌面", "图形界面", "远程桌面：打开后主机的 ⋯ 菜单里出现入口。主机上没装桌面也可以打开，进去后按提示安装（自动安装只支持 Ubuntu / Debian）")}
+              {opt(!!host.desktop, (desktop) => set({ desktop }), "远程桌面", "图形界面", "远程桌面：打开后主机列表里出现显示器图标，点它进入。主机上没装桌面也可以打开，进去后按提示安装（自动安装只支持 Ubuntu / Debian）")}
               {host.claude &&
                 opt(host.mcp, (mcp) => set({ mcp }), "转发 MCP", "连接时自动", "连接时转发 MCP 工具：转发哪些、注册到 Claude，在主机卡片的「MCP 转发」里设置")}
             </div>

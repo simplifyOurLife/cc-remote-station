@@ -305,8 +305,12 @@ pub struct Relay {
 
 impl Relay {
     pub fn new(st: &McpState) -> Self {
-        let cfg = st.guard.settings.read().unwrap().privacy.clone();
-        Self { filters: Filters::new(&cfg, &st.guard.roots(), None), stats: Stats::default() }
+        Self::with_guard(&st.guard)
+    }
+
+    pub fn with_guard(guard: &super::Guard) -> Self {
+        let cfg = guard.settings.read().unwrap().privacy.clone();
+        Self { filters: Filters::new(&cfg, &guard.roots(), None), stats: Stats::default() }
     }
 
     /// 云端发来的整条 JSON-RPC 消息

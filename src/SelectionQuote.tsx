@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 /**
- * 在 root 里选中文字后，选区旁浮出「引用」按钮：点了把 pick 算出的内容交给 onQuote（通常插进输入框）。
+ * 在 root 里选中文字后，鼠标旁浮出「引用」按钮：点了把 pick 算出的内容交给 onQuote（通常插进输入框）。
  * pick 返回 null 不显示（比如选区跨出了能引用的范围）。滚动、取消选中时收起
  */
 export function SelectionQuote(p: {
@@ -18,14 +18,18 @@ export function SelectionQuote(p: {
   useEffect(() => {
     const el = p.root.current;
     if (!el) return;
-    const up = () =>
+    const up = (e: MouseEvent) =>
       requestAnimationFrame(() => {
         const sel = window.getSelection();
         if (!sel || sel.isCollapsed || !sel.rangeCount || !el.contains(sel.anchorNode) || !el.contains(sel.focusNode)) return setAt(null);
         const text = cb.current.pick(sel);
         if (!text) return setAt(null);
-        const r = sel.getRangeAt(0).getBoundingClientRect();
-        setAt({ x: Math.min(Math.max(r.right - 40, 8), innerWidth - 90), y: r.bottom + 34 > innerHeight ? r.top - 30 : r.bottom + 6, text });
+        // 跟着鼠标松开的位置：选区跨段时外框是整行宽，按它定位会跑到最右边。
+        // 从下往上选的放在上方，不盖住选中的文字
+        const r = sel.getRangeAt(0);
+        const upward = sel.focusNode === r.startContainer && sel.focusOffset === r.startOffset;
+        const y = upward || e.clientY + 44 > innerHeight ? e.clientY - 38 : e.clientY + 14;
+        setAt({ x: Math.min(e.clientX + 8, innerWidth - 90), y: Math.max(y, 8), text });
       });
     const change = () => {
       const sel = window.getSelection();

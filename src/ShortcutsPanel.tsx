@@ -41,7 +41,7 @@ const GROUPS: { title: string; items: [string, string][] }[] = [
   {
     title: "终端",
     items: [
-      ["Ctrl+Shift+D / E", "向右 / 向下分屏"],
+      ["Ctrl+Shift+D / E", "在当前窗格右侧 / 下方分屏"],
       ["Ctrl+Shift+W", "关闭窗格"],
       ["Ctrl+Shift+F", "搜索终端输出"],
       ["Ctrl+Shift+R", "重绘"],
