@@ -4,6 +4,7 @@ import { RateLimit, Usage } from "./chatModel";
 import { hostShortTime, HostTz, tzLabel } from "./hostTime";
 import { PopupMenu } from "./PopupMenu";
 import { hotCompactPct, pctText } from "./quota";
+import { useMinimal } from "./theme";
 
 export const MODES: { value: PermissionMode; label: string; hint: string }[] = [
   { value: "default", label: "逐条审批", hint: "改文件、跑命令前都问你" },
@@ -106,6 +107,7 @@ function Chip({ label, v, title, onClick }: { label: string; v: ChipView; title?
 
 /** 输入框上方的状态栏：权限模式（可切换），再是和 CLI 状态栏一样的一行：5h · 7d · ctx · 花费 */
 export function ChatStatus({
+  part,
   mode,
   onMode,
   usage,
@@ -116,6 +118,8 @@ export function ChatStatus({
   onHotCompact,
   model,
 }: {
+  /** 只要其中一块：简约主题把权限模式、上下文圆环放进输入框，额度放到左下角；不传 = 整条 */
+  part?: "mode" | "context" | "quota";
   /** 估算额度用的模型（各模型价格不同） */
   model: string | null;
   mode: PermissionMode;
@@ -131,6 +135,7 @@ export function ChatStatus({
   /** 上下文很大且缓存还在时给出：点了发 /compact */
   onHotCompact?: () => void;
 }) {
+  const minimal = useMinimal();
   const [menu, setMenu] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
   // 重置倒计时每分钟走一次，不用等下次回复
@@ -163,8 +168,54 @@ export function ChatStatus({
       ].join("\n")
     : "云端 Claude 启动后读取 5 小时 / 7 天窗口的用量。\n用 API key 按量计费时没有额度，看花费即可。";
 
+  const ctxTitle = `${
+    used !== null
+      ? `上下文已用 ${used.toLocaleString()} tokens${usage.contextWindow ? ` / 窗口 ${usage.contextWindow.toLocaleString()}` : "（窗口大小在第一轮回复后知道）"}`
+      : estPct !== null
+        ? `新会话预估约 ${baseContext!.toLocaleString()} tokens（系统提示 + 工具 + CLAUDE.md），首轮回复后更新为实际值`
+        : "新会话：首轮回复后显示实际上下文大小"
+  }\n点击查看各部分占用（/context）`;
+  const costTitle = "本会话累计花费（按 API 价格估算，订阅账号不实际扣费）";
+  const hotCompact = onHotCompact && used !== null && (
+    <button
+      className="hot-compact"
+      onClick={onHotCompact}
+      title={`上下文已超过 200k，缓存还在（上次回复不到 1 小时），现在 /compact 最便宜，预计约消耗 5 小时额度的 ${pctText(
+        hotCompactPct(used, model),
+      )}。\n隔久了再压缩，要按完整上下文重新计费一次。`}
+    >
+      趁热压缩
+    </button>
+  );
+  const quota = (
+    <>
+      <Chip label={minimal ? "5 小时" : "5H"} v={h5} title={`${quotaTitle}\n点击查看详细用量（/usage）`} onClick={() => onOpen("usage")} />
+      <Chip label={minimal ? "7 天" : "7D"} v={d7} title={`${quotaTitle}\n点击查看详细用量（/usage）`} onClick={() => onOpen("usage")} />
+    </>
+  );
+
+  if (part === "quota") return <div className="chat-status quota">{quota}</div>;
+  if (part === "context")
+    return (
+      <div className="chat-status context">
+        {hotCompact}
+        <button
+          className={`ctx-ring ${ctx.cls}`}
+          aria-label={`上下文 ${ctx.value}`}
+          title={`上下文 ${ctx.value}\n${ctxTitle}${usage.costUsd !== null ? `\n${costTitle}：$${usage.costUsd.toFixed(2)}` : ""}`}
+          onClick={() => onOpen("context")}
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.5" />
+            {/* 一圈按 100 算；很小时也留一点，看得出已经有内容 */}
+            {ctx.fill > 0 && <circle className="ctx-ring-fill" cx="10" cy="10" r="7.5" pathLength={100} strokeDasharray={`${Math.min(100, Math.max(3, ctx.fill))} 100`} />}
+          </svg>
+        </button>
+      </div>
+    );
+
   return (
-    <div className="chat-status">
+    <div className={`chat-status ${part ?? ""}`}>
       <button
         ref={anchor}
         className={`mode-chip mode-${mode}`}
@@ -180,7 +231,7 @@ export function ChatStatus({
       {menu && (
         <PopupMenu anchor={anchor} onClose={() => setMenu(false)}>
           {MODES.map((m) => (
-            <div key={m.value} className={`menu-item ${m.value === mode ? "selected" : ""}`} onClick={() => onMode(m.value)}>
+            <div key={m.value} className={`menu-item pick ${m.value === mode ? "selected" : ""}`} onClick={() => onMode(m.value)}>
               <span className={`mode-dot mode-${m.value}`}>{m.label}</span>
               <span className="muted menu-hint">{m.hint}</span>
             </div>
@@ -188,36 +239,16 @@ export function ChatStatus({
         </PopupMenu>
       )}
 
+      {part !== "mode" && (
       <span className="status-line">
-        <Chip label="5H" v={h5} title={`${quotaTitle}\n点击查看详细用量（/usage）`} onClick={() => onOpen("usage")} />
-        <Chip label="7D" v={d7} title={`${quotaTitle}\n点击查看详细用量（/usage）`} onClick={() => onOpen("usage")} />
-        <Chip
-          label="CTX"
-          v={ctx}
-          onClick={() => onOpen("context")}
-          title={`${
-            used !== null
-              ? `上下文已用 ${used.toLocaleString()} tokens${usage.contextWindow ? ` / 窗口 ${usage.contextWindow.toLocaleString()}` : "（窗口大小在第一轮回复后知道）"}`
-              : estPct !== null
-                ? `新会话预估约 ${baseContext!.toLocaleString()} tokens（系统提示 + 工具 + CLAUDE.md），首轮回复后更新为实际值`
-                : "新会话：首轮回复后显示实际上下文大小"
-          }\n点击查看各部分占用（/context）`}
-        />
+        {quota}
+        <Chip label="CTX" v={ctx} onClick={() => onOpen("context")} title={ctxTitle} />
         {usage.costUsd !== null && (
-          <span className="q-cost" title="本会话累计花费（按 API 价格估算，订阅账号不实际扣费）">${usage.costUsd.toFixed(2)}</span>
+          <span className="q-cost" title={costTitle}>${usage.costUsd.toFixed(2)}</span>
         )}
       </span>
-      {onHotCompact && used !== null && (
-        <button
-          className="hot-compact"
-          onClick={onHotCompact}
-          title={`上下文已超过 200k，缓存还在（上次回复不到 1 小时），现在 /compact 最便宜，预计约消耗 5 小时额度的 ${pctText(
-            hotCompactPct(used, model),
-          )}。\n隔久了再压缩，要按完整上下文重新计费一次。`}
-        >
-          趁热压缩
-        </button>
       )}
+      {part !== "mode" && hotCompact}
     </div>
   );
 }

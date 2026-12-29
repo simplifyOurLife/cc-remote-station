@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { Glyph } from "./LineIcon";
 import { api, errorText, UpdateInfo, UpdateProgress } from "./api";
 import { isMac } from "./platform";
+import { useMinimal } from "./theme";
 
 const GLYPHS = "#%@!&$*<>/\\|=+?01アカサタナ";
 /** n 个随机乱码字符，检查更新按钮跳字用 */
@@ -212,6 +214,7 @@ function ReleaseHistory({ current }: { current: string }) {
 
 /** 新版本详情：版本号、更新说明、下载进度；安装会重启应用 */
 export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; openTabs: number; onClose: () => void }) {
+  const minimal = useMinimal();
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState("");
@@ -246,7 +249,7 @@ export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; op
         <h3 id="update-title" className="upd-title">
           <span className="upd-from">v{info.current}</span>
           <span className="upd-arrow" aria-label="升级到">
-            ▸▸
+            {minimal ? "→" : "▸▸"}
           </span>
           <span className="upd-to" data-text={`v${info.version}`}>
             v{info.version}
@@ -254,7 +257,7 @@ export function UpdateDialog({ info, openTabs, onClose }: { info: UpdateInfo; op
           {ago && <span className="upd-ago">{ago}</span>}
         </h3>
         <div className="upd-label">
-          <span>// 更新内容</span>
+          <span>{minimal ? "更新内容" : "// 更新内容"}</span>
           <span className="upd-rule" />
           {items > 0 && <span className="upd-count">{items} 项</span>}
         </div>
@@ -336,7 +339,7 @@ export function UpdateToast({ info, onShow }: { info: UpdateInfo; onShow: () => 
         查看
       </button>
       <button className="icon" title="这个版本不再提示（侧栏「设置」旁的徽标仍可点开）" onClick={dismiss}>
-        ×
+        <Glyph c="×" />
       </button>
     </div>
   );
@@ -356,8 +359,19 @@ function UpdateAlert({ title, message, hint }: { title: string; message: string;
   );
 }
 
+/** 检查更新按钮：简约主题检查中只转圈，结果看左边的状态文字；霓虹见 CyberCheckButton */
+function CheckButton(p: { checking: boolean; onCheck: () => Promise<Updater["status"]> }) {
+  if (!useMinimal()) return <CyberCheckButton {...p} />;
+  return (
+    <button className="update-check-btn" disabled={p.checking} onClick={p.onCheck}>
+      {p.checking && <span className="spinner" aria-hidden="true" />}
+      {p.checking ? "检查中…" : "检查更新"}
+    </button>
+  );
+}
+
 /** 检查时按钮文字乱码跳动（红青错位），完成后按钮上方飘一行回执；失败时按钮撕裂一下 */
-function CheckButton({ checking, onCheck }: { checking: boolean; onCheck: () => Promise<Updater["status"]> }) {
+function CyberCheckButton({ checking, onCheck }: { checking: boolean; onCheck: () => Promise<Updater["status"]> }) {
   const label = "检查更新";
   const [text, setText] = useState(label);
   const [result, setResult] = useState<{ status: Updater["status"]; n: number } | null>(null);

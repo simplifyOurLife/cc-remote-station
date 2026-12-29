@@ -161,6 +161,8 @@ export function ChatPanels(props: {
   mode: PermissionMode;
   model: string;
   tz: HostTz | null;
+  /** 简约：模型在这个按钮上弹出小菜单，不开弹窗 */
+  modelAnchor?: React.RefObject<HTMLButtonElement | null>;
   onSendText: (text: string) => void;
   onChangeModel: (m: string) => void;
   /** 子代理面板：把起草的指令放进输入框 */
@@ -211,6 +213,7 @@ export function ChatPanels(props: {
       )}
       {p.panel === "model" && (
         <ModelPanel
+          anchor={props.modelAnchor}
           models={state.models}
           model={props.model}
           applied={state.native.applied}

@@ -86,7 +86,7 @@ button.attach-clear {
   text-align: center;
   text-transform: uppercase;
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
 }
 /* 没传上去的：标红，悬停看原因 */
 .attach-failed,
@@ -95,7 +95,7 @@ button.attach-clear {
 }
 .attach-failed .attach-ext {
   color: var(--red);
-  background: rgb(255 84 112 / 0.12);
+  background: rgb(var(--red-rgb) / 0.12);
 }
 button.attach-remove {
   flex-shrink: 0;

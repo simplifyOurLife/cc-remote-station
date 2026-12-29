@@ -7,6 +7,7 @@ import type RFB from "@novnc/novnc";
 import { api, CmdError, ConnState, errorText, Host } from "./api";
 import { ConnectScreen } from "./ConnectScreen";
 import { copyText } from "./copy";
+import { useMinimal } from "./theme";
 import { DesktopIcon } from "./DesktopIcon";
 import { LinkAlert, LinkFailure } from "./LinkAlert";
 import { ask, message } from "./modal";
@@ -164,6 +165,7 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
   const [size, setSize] = useState("1920x1080");
   /** 启动窗口里打开了「流畅度建议」 */
   const [tips, setTips] = useState(false);
+  const minimal = useMinimal();
   /** 刚输入、还没验证过的密码：连上了才存 */
   const typed = useRef<string | null>(null);
   const retries = useRef(0);
@@ -585,10 +587,20 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
               <Select value={size} options={SIZES} onChange={setSize} />
             </label>
             <p className="muted">密码自动生成并存到{keychainName}，不用记。只监听云主机本机，经 SSH 访问，不需要开放端口。</p>
+            {minimal && (
+              <p className="muted">
+                觉得画面卡，可以看看{" "}
+                <button className="inline-link" onClick={() => setTips(true)}>
+                  流畅度建议
+                </button>
+              </p>
+            )}
             <div className="dialog-actions">
-              <button className="link desktop-tips-open" onClick={() => setTips(true)}>
-                流畅度建议
-              </button>
+              {!minimal && (
+                <button className="link desktop-tips-open" onClick={() => setTips(true)}>
+                  流畅度建议
+                </button>
+              )}
               <button className="primary" onClick={start}>
                 启动
               </button>

@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Glyph, LineIcon } from "./LineIcon";
 import { ImageViewer } from "./ImageViewer";
 import { FilePreview } from "./FilePreview";
 import { SelectionQuote } from "./SelectionQuote";
@@ -30,6 +32,7 @@ import {
   emptyState,
   fromHistory,
   isLongPaste,
+  isCompacting,
   Item,
   itemText,
   lastUserAt,
@@ -49,7 +52,6 @@ import {
   usageRequest,
   userMessage,
 } from "./chatModel";
-import { Markdown } from "./Markdown";
 import { ChatMinimap } from "./ChatMinimap";
 import { ChatQueue, queued } from "./ChatQueue";
 import { openMenu, selectedText } from "./ContextMenu";
@@ -74,15 +76,27 @@ import { ChatPanels, useChatPanels } from "./ChatPanels";
 import { useTurnQueue } from "./useTurnQueue";
 import { useColdStart, useSuggestion } from "./useColdStart";
 import { useChatScroll } from "./useChatScroll";
+import { StreamingText, useFreshFade, WorkStar } from "./streamFx";
 import { useSessionList } from "./useSessionList";
 import { useFileDrop } from "./useFileDrop";
-import { ChatToolbar } from "./ChatToolbar";
+import { ChatToolbar, ModelButton } from "./ChatToolbar";
+import { useMinimal } from "./theme";
 
 interface Props {
   host: Host;
   visible: boolean;
   focused: boolean;
   onFocus: () => void;
+  /** 简约主题：会话列表画到左侧导航的这个位置；不归本窗格时为 null */
+  sideSlot: HTMLElement | null;
+  /** 简约主题：额度画到左下角的这个位置；不归本窗格时为 null */
+  quotaSlot: HTMLElement | null;
+  /** 简约主题：收起 / 展开左侧导航（会话列表在里面） */
+  onToggleRail: () => void;
+  /** 在会话列表里点了会话或新对话：回到工作区（列表在别的页面也看得到） */
+  onReveal: () => void;
+  /** 窗格标题（会话还不在列表里时用） */
+  title?: string;
   onTitle: (title: string) => void;
   onAttention: () => void;
   /** 本轮开始/结束运行，顶部标签据此显示运行特效 */
@@ -128,6 +142,7 @@ interface Props {
  */
 export function ChatView(props: Props) {
   const { host, visible, focused } = props;
+  const minimal = useMinimal();
   const propsRef = useRef(props);
   propsRef.current = props;
   // 额度和上下文窗口先用上次在这台主机上记下的，新对话一打开就有数
@@ -192,6 +207,7 @@ export function ChatView(props: Props) {
     },
   });
   const { sessions, titles, loadSessions, showSessions, setShowSessions } = list;
+  const toggleSessions = () => (minimal ? propsRef.current.onToggleRail() : setShowSessions(!showSessions));
   const [input, setInput] = useState("");
   const [images, setImages] = useState<string[]>([]);
   /** 粘贴的大段文字，显示成卡片，发送时拼进消息 */
@@ -202,6 +218,7 @@ export function ChatView(props: Props) {
   const [skill, setSkill] = useState<string | null>(null);
   const [showSkills, setShowSkills] = useState(false);
   const skillsBtn = useRef<HTMLButtonElement>(null);
+  const modelBtn = useRef<HTMLButtonElement>(null);
   /** 扫到的 SKILL.md（来源分组和说明预览用），按工作目录缓存 */
   const [skillFiles, setSkillFiles] = useState<{ cwd: string; files: SkillFile[]; error?: string } | null>(null);
   /** 技能扫描序号：只有最后发起的一次能写 skillFiles */
@@ -361,6 +378,7 @@ export function ChatView(props: Props) {
 
   const scroll = useChatScroll({ running: state.running, permissionCount: state.permissions.length, visible });
   const { scrollRef, nearBottom, toBottom, shownFrom, setShownFrom } = scroll;
+  useFreshFade(scrollRef, state.items, state.running);
 
   useEffect(() => {
     if (visible && focused) inputRef.current?.focus();
@@ -1264,7 +1282,7 @@ export function ChatView(props: Props) {
     if (plain && k === "f") run = openSearch;
     else if (e.key === "F3" && search) run = () => stepMatch(e.shiftKey);
     else if (plain && k === "e") run = () => list.openPicker("");
-    else if (e.altKey && !mod && e.key === "1") run = () => setShowSessions(!showSessions);
+    else if (e.altKey && !mod && e.key === "1") run = toggleSessions;
     else if (mod && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) run = () => jumpAsk(e.key === "ArrowUp");
     else if (plain && !typing && e.key === "End") run = toBottom;
     else if (plain && !typing && e.key === "Home" && state.items.length) run = () => setReveal(state.items[0].key);
@@ -1405,6 +1423,59 @@ export function ChatView(props: Props) {
   };
 
   const keys = sendKeyLabels();
+  /** 会话列表：霓虹在窗格左侧，简约画进左侧导航 */
+  const inSidebar = (el: React.ReactNode) => (minimal ? props.sideSlot && createPortal(el, props.sideSlot) : showSessions && el);
+  const title = titles[state.sessionId ?? ""] ?? sessions?.find((s) => s.sessionId === state.sessionId)?.title ?? props.title ?? "";
+  const nothingToSend = !input.trim() && !images.length && !pastes.length && !files.length && !quotes.length && !skill;
+  const modelProps = {
+    model,
+    // applied 在进程启动、换模型后就查；state.model 要等发出消息才更新，云端 CLI 升级后会停在旧的默认模型
+    activeModel: state.native.applied?.model ?? state.model,
+    models: state.models,
+    // 简约是按钮上的小菜单，再点一次收起
+    onOpenModel: () => (panels.panel === "model" ? panels.setPanel(null) : openPanel("model")),
+  };
+  /** 随下一条消息发出的内容：霓虹在输入框上方，简约在输入框里面 */
+  const attachments = (
+    <InputAttachments
+      skill={skill}
+      onRemoveSkill={() => setSkill(null)}
+      quotes={quotes}
+      onQuotes={setQuotes}
+      pastes={pastes}
+      onPastes={setPastes}
+      onEditPaste={(p) => {
+        setInput((v) => (v ? `${v}\n${p}` : p));
+        inputRef.current?.focus();
+      }}
+      images={images}
+      onImages={setImages}
+      onViewImage={(src) => setViewImage({ src, list: images })}
+      files={files}
+      onFiles={setFiles}
+      uploading={uploading}
+      failed={failedFiles}
+      onFailed={setFailedFiles}
+      onRetry={(path) => uploadPaths([path])}
+    />
+  );
+  const statusProps = {
+    mode,
+    onMode: changeMode,
+    usage: state.usage,
+    rateLimits: state.rateLimits,
+    tz,
+    baseContext,
+    model: priceModel,
+    onOpen: openPanel,
+    onHotCompact:
+      !state.running &&
+      (state.usage.contextUsed ?? 0) > HOT_COMPACT_TOKENS &&
+      state.lastActive &&
+      Date.now() - state.lastActive < CACHE_TTL_MS
+        ? () => sendText("/compact")
+        : undefined,
+  };
 
   return (
     <FileLinkContext.Provider value={fileLinks}>
@@ -1433,6 +1504,7 @@ export function ChatView(props: Props) {
         mode={mode}
         model={model}
         tz={tz}
+        modelAnchor={minimal ? modelBtn : undefined}
         onSendText={sendText}
         onChangeModel={changeModel}
         onDraft={(t) => {
@@ -1453,14 +1525,17 @@ export function ChatView(props: Props) {
           onClose={() => list.setPicker(null)}
         />
       )}
-      {showSessions && (
+      {inSidebar(
         <SessionSidebar
           listDir={list.listDir}
           onListDir={list.setListDir}
           dirOptions={list.dirOptions}
           dirsLoading={list.recentDirs === null}
           onShowDir={list.showDir}
-          onNewChat={newChat}
+          onNewChat={(inPlace) => {
+            props.onReveal();
+            newChat(inPlace);
+          }}
           filter={list.sessionFilter}
           onFilter={list.setSessionFilter}
           sessions={sessions}
@@ -1472,7 +1547,10 @@ export function ChatView(props: Props) {
           removing={list.removing}
           titles={titles}
           tz={tz}
-          onOpen={openSession}
+          onOpen={(s, newTab, careful) => {
+            props.onReveal();
+            openSession(s, newTab, careful);
+          }}
           onResumeInTerminal={resumeInTerminal}
           onRename={list.renameSession}
           onDelete={deleteSession}
@@ -1481,11 +1559,12 @@ export function ChatView(props: Props) {
             list.setAllDirs(true);
             loadSessions(null);
           }}
-          onClose={() => setShowSessions(false)}
-        />
+          onClose={toggleSessions}
+        />,
       )}
 
-      <div className="chat-main">
+      {/* 对话列宽度写在这一层：消息和输入框一起跟着变 */}
+      <div className="chat-main" style={{ "--chat-width": chatWidth ? `${chatWidth}px` : "100%" } as React.CSSProperties}>
         {loadingSession && !firstLoad && (
           <div className="session-loading">
             <div className="session-loading-card">
@@ -1495,13 +1574,10 @@ export function ChatView(props: Props) {
         )}
         <ChatToolbar
           showSessions={showSessions}
-          onToggleSessions={() => setShowSessions(!showSessions)}
+          onToggleSessions={toggleSessions}
+          title={title}
           cwd={cwd}
-          model={model}
-          // applied 在进程启动、换模型后就查；state.model 要等发出消息才更新，云端 CLI 升级后会停在旧的默认模型
-          activeModel={state.native.applied?.model ?? state.model}
-          models={state.models}
-          onOpenModel={() => openPanel("model")}
+          {...modelProps}
           mcpServers={state.mcpServers}
           onOpenMcp={openMcp}
           searching={!!search}
@@ -1528,14 +1604,24 @@ export function ChatView(props: Props) {
               setInput(`/${name} `);
               inputRef.current?.focus();
             }}
+            extra={
+              minimal
+                ? [
+                    {
+                      label: "MCP 服务器",
+                      hint: `${state.mcpServers.filter((m) => m.status === "connected").length}/${state.mcpServers.length} 已连接`,
+                      onClick: openMcp,
+                    },
+                    { label: "导出对话", hint: "存成 Markdown 文件", disabled: !state.items.length, onClick: exportMarkdown },
+                    { label: "分叉", hint: state.sessionId ? "新标签里接着聊，原会话不变" : "发过消息后才能分叉", disabled: !state.sessionId, onClick: fork },
+                  ]
+                : undefined
+            }
           />
         </ChatToolbar>
         <ChatSearchBar s={srch} />
 
-        <div
-          className={"chat-stage" + (resizing ? " resizing" : "")}
-          style={{ "--chat-width": chatWidth ? `${chatWidth}px` : "100%" } as React.CSSProperties}
-        >
+        <div className={"chat-stage" + (resizing ? " resizing" : "")}>
         <div className="chat-resize left" title="拖动调整对话宽度 · 双击恢复默认" onPointerDown={startResize} onDoubleClick={resetWidth} />
         <div className="chat-resize right" title="拖动调整对话宽度 · 双击恢复默认" onPointerDown={startResize} onDoubleClick={resetWidth} />
         <div className="chat-messages" ref={scrollRef} onScroll={scroll.onScroll}>
@@ -1552,10 +1638,10 @@ export function ChatView(props: Props) {
               model={model}
               mode={mode}
               // 侧栏收起时才列最近会话（展开时和侧栏重复）
-              recent={showSessions ? [] : (sessions ?? []).filter((s) => s.cwd === cwd).slice(0, 3)}
+              recent={(minimal ? props.sideSlot : showSessions) ? [] : (sessions ?? []).filter((s) => s.cwd === cwd).slice(0, 3)}
               titles={titles}
               tz={tz}
-              onAllHistory={() => setShowSessions(true)}
+              onAllHistory={minimal ? props.onToggleRail : () => setShowSessions(true)}
               onOpen={(s) => openSession(s, false, false)}
               local={local}
               onExample={(t) => {
@@ -1594,7 +1680,7 @@ export function ChatView(props: Props) {
           {state.streaming && (
             <div className={`chat-msg assistant streaming${state.items[state.items.length - 1]?.kind !== "assistant" ? " first" : ""}`}>
               {state.items[state.items.length - 1]?.kind !== "assistant" && <ClaudeRole />}
-              <Markdown text={state.streaming} />
+              <StreamingText text={state.streaming} />
             </div>
           )}
           {state.permissions.map((p) =>
@@ -1613,7 +1699,7 @@ export function ChatView(props: Props) {
           )}
           {state.running && !state.permissions.length && (
             <div className="chat-working">
-              <span className="spinner" /> Claude 正在工作…
+              {minimal ? <WorkStar /> : <span className="spinner" />} <span className="work-text">{isCompacting(state) ? "正在压缩上下文…" : "Claude 正在工作…"}</span>
               {lastUserAt(state.items) && <Elapsed since={lastUserAt(state.items)!} />}
               <button className="link" onClick={q.interrupt}>
                 中断（Esc）
@@ -1626,7 +1712,7 @@ export function ChatView(props: Props) {
           <div className="jump-latest-wrap">
             <button className="jump-latest" onClick={toBottom}>
               <span className="jump-arrow" aria-hidden="true">
-                ↓
+                <Glyph c="↓" />
               </span>
               有新内容，跳到最新
             </button>
@@ -1634,33 +1720,13 @@ export function ChatView(props: Props) {
         )}
         {!scroll.behind && scroll.away && (
           <button className="to-bottom" title="回到底部" onClick={toBottom}>
-            ↓
+            <Glyph c="↓" />
           </button>
         )}
         </div>
 
         <div className="chat-input">
-          <InputAttachments
-            skill={skill}
-            onRemoveSkill={() => setSkill(null)}
-            quotes={quotes}
-            onQuotes={setQuotes}
-            pastes={pastes}
-            onPastes={setPastes}
-            onEditPaste={(p) => {
-              setInput((v) => (v ? `${v}\n${p}` : p));
-              inputRef.current?.focus();
-            }}
-            images={images}
-            onImages={setImages}
-            onViewImage={(src) => setViewImage({ src, list: images })}
-            files={files}
-            onFiles={setFiles}
-            uploading={uploading}
-            failed={failedFiles}
-            onFailed={setFailedFiles}
-            onRetry={(path) => uploadPaths([path])}
-          />
+          {!minimal && attachments}
           {completion && <CompletionMenu completion={completion} onAccept={accept} />}
           {q.limitAsk && !state.running && (
             <LimitAskCard
@@ -1721,24 +1787,10 @@ export function ChatView(props: Props) {
               }}
             />
           )}
-          <ChatStatus
-            mode={mode}
-            onMode={changeMode}
-            usage={state.usage}
-            rateLimits={state.rateLimits}
-            tz={tz}
-            baseContext={baseContext}
-            model={priceModel}
-            onOpen={openPanel}
-            onHotCompact={
-              !state.running &&
-              (state.usage.contextUsed ?? 0) > HOT_COMPACT_TOKENS &&
-              state.lastActive &&
-              Date.now() - state.lastActive < CACHE_TTL_MS
-                ? () => sendText("/compact")
-                : undefined
-            }
-          />
+          {!minimal && <ChatStatus {...statusProps} />}
+          {/* 简约主题里是一个圆角框，输入和按钮都在里面；霓虹主题这层不参与布局 */}
+          <div className="chat-box">
+          {minimal && attachments}
           <textarea
             ref={inputRef}
             value={input}
@@ -1769,7 +1821,8 @@ export function ChatView(props: Props) {
                 if (!showSkills) loadSkillFiles(true);
               }}
             >
-              {SKILL_ICON} 技能
+              <Glyph c={SKILL_ICON} />
+              <span className="btn-text"> 技能</span>
             </button>
             {showSkills && (
               <SkillPicker
@@ -1786,22 +1839,50 @@ export function ChatView(props: Props) {
                 onClose={() => setShowSkills(false)}
               />
             )}
-            <button title="从本机选择文件，上传到云主机作为附件（也可以拖进来或直接粘贴）" disabled={uploading} onClick={attachFiles}>
-              {uploading ? "上传中…" : "⊕ 附件"}
+            <button
+              className="attach-btn"
+              title="从本机选择文件，上传到云主机作为附件（也可以拖进来或直接粘贴）"
+              disabled={uploading}
+              onClick={attachFiles}
+            >
+              {uploading ? (
+                "上传中…"
+              ) : (
+                <>
+                  <Glyph c="⊕" icon="plus" size={18} />
+                  <span className="btn-text"> 附件</span>
+                </>
+              )}
             </button>
+            {minimal && (
+              <>
+                <ChatStatus part="mode" {...statusProps} />
+                <span className="grow" />
+                <ModelButton {...modelProps} anchor={modelBtn} open={panels.panel === "model"} />
+                <ChatStatus part="context" {...statusProps} />
+              </>
+            )}
             {state.running && (
               <button
                 title={`插话（${keys.steer}）：不中断，插进正在进行的这一轮，Claude 在下一次工具调用前后看到`}
-                disabled={uploading || (!input.trim() && !images.length && !pastes.length && !files.length && !quotes.length && !skill)}
+                disabled={uploading || nothingToSend}
                 onClick={() => send(input, true)}
               >
-                ↪ 插话
+                <Glyph c="↪" size={14} /> 插话
               </button>
             )}
-            <button className="primary" disabled={uploading || (!input.trim() && !images.length && !pastes.length && !files.length && !quotes.length && !skill)} onClick={() => send()}>
-              {state.running ? "候补" : "发送"}
+            <button className="primary" title={minimal ? `发送（${keys.send}）` : undefined} disabled={uploading || nothingToSend} onClick={() => send()}>
+              {state.running ? "候补" : minimal ? <LineIcon name="up" /> : "发送"}
             </button>
           </div>
+          </div>
+          {minimal &&
+            props.quotaSlot &&
+            createPortal(
+              // 在别的页面也看得到：点了先回到工作区再开面板
+              <ChatStatus part="quota" {...statusProps} onOpen={(panel) => (props.onReveal(), openPanel(panel))} />,
+              props.quotaSlot,
+            )}
         </div>
       </div>
       {preview && (

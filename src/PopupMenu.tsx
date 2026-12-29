@@ -68,7 +68,12 @@ export function PopupMenu({
   useEffect(() => {
     const inside = (t: EventTarget | null) => [ref, anchor].some((r) => r.current?.contains(t as Node));
     const down = (e: MouseEvent) => !inside(e.target) && onClose();
-    const scroll = (e: Event) => !inside(e.target) && onClose();
+    // 按钮跟着滚走了才关；对话区边回复边自动滚动时，输入框里的菜单不受影响
+    const at = anchor.current?.getBoundingClientRect();
+    const scroll = (e: Event) => {
+      const now = anchor.current?.getBoundingClientRect();
+      if (!inside(e.target) && (!at || !now || Math.abs(at.top - now.top) > 1 || Math.abs(at.left - now.left) > 1)) onClose();
+    };
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("mousedown", down);
     document.addEventListener("scroll", scroll, true);

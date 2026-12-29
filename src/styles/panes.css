@@ -14,9 +14,9 @@
   font-size: 14px;
   letter-spacing: 0.04em;
   background:
-    linear-gradient(to top, rgb(45 226 255 / 0.07), transparent 45%),
-    linear-gradient(rgb(46 40 82 / 0.55) 1px, transparent 1px) 0 0 / 100% 40px,
-    linear-gradient(90deg, rgb(46 40 82 / 0.55) 1px, transparent 1px) 0 0 / 40px 100%,
+    linear-gradient(to top, rgb(var(--cyan-rgb) / 0.07), transparent 45%),
+    linear-gradient(rgb(var(--wire-rgb) / 0.55) 1px, transparent 1px) 0 0 / 100% 40px,
+    linear-gradient(90deg, rgb(var(--wire-rgb) / 0.55) 1px, transparent 1px) 0 0 / 40px 100%,
     var(--void);
 }
 .tab-body {
@@ -68,7 +68,7 @@
 .pane-divider:hover::after,
 .pane-divider.on::after {
   background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--cyan);
 }
 .pane-divider.on {
   z-index: 61;
@@ -88,13 +88,13 @@
   place-items: center;
   font-size: 14px;
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.14);
+  background: rgb(var(--cyan-rgb) / 0.14);
   border: 2px dashed var(--cyan);
   pointer-events: none;
 }
 /* 多窗格时当前窗格青电描边 */
 .tab-body.multi .pane-slot.focused .terminal-pane {
-  box-shadow: inset 0 0 0 1px var(--cyan), inset 0 0 24px rgb(45 226 255 / 0.08);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--cyan), inset 0 0 calc(24px * var(--fx)) rgb(var(--cyan-rgb) / 0.08);
 }
 /* 窗格标题栏：类型 + 编号，右侧分屏、放大和关闭。按住可拖动重新排列 */
 .pane-bar {
@@ -106,27 +106,27 @@
   height: 26px;
   flex-shrink: 0;
   padding: 0 4px 0 10px;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 11px;
   color: var(--dim);
   background:
-    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.15) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, rgb(0 0 0 / calc(0.15 * var(--fx))) 0 1px, transparent 1px 3px),
     var(--deck);
   border-bottom: 1px solid var(--wire);
   border-left: 2px solid transparent;
   user-select: none;
 }
 .pane-slot.focused .pane-bar {
-  color: #fff;
+  color: var(--white);
   border-left-color: var(--cyan);
   background:
-    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.15) 0 1px, transparent 1px 3px),
-    linear-gradient(90deg, rgb(45 226 255 / 0.12), transparent 60%),
+    repeating-linear-gradient(0deg, rgb(0 0 0 / calc(0.15 * var(--fx))) 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, rgb(var(--cyan-rgb) / 0.12), transparent 60%),
     var(--deck);
 }
 .pane-slot.focused .pane-bar-kind {
   color: var(--cyan);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.6);
 }
 .pane-bar-kind {
   min-width: 0;
@@ -152,7 +152,7 @@
 }
 .pane-bar button.pane-close:hover:not(:disabled) {
   color: var(--red);
-  background: rgb(255 84 112 / 0.12);
+  background: rgb(var(--red-rgb) / 0.12);
   text-shadow: 0 0 6px var(--red);
 }
 .terminal-box {
@@ -200,9 +200,9 @@
   --card-h: 170px;
   --horizon: max(68%, calc(38% + var(--card-h) * 0.62 + 40px));
   background:
-    radial-gradient(ellipse 70% 18% at 50% var(--horizon), rgb(255 61 154 / 0.18), transparent 70%),
-    radial-gradient(ellipse at 50% 38%, rgb(45 226 255 / 0.06), transparent 65%),
-    linear-gradient(180deg, transparent, rgb(45 226 255 / 0.025) 35%, rgb(255 61 154 / 0.11) var(--horizon), transparent var(--horizon)),
+    radial-gradient(ellipse 70% 18% at 50% var(--horizon), rgb(var(--magenta-rgb) / 0.18), transparent 70%),
+    radial-gradient(ellipse at 50% 38%, rgb(var(--cyan-rgb) / 0.06), transparent 65%),
+    linear-gradient(180deg, transparent, rgb(var(--cyan-rgb) / 0.025) 35%, rgb(var(--magenta-rgb) / 0.11) var(--horizon), transparent var(--horizon)),
     var(--void);
   animation: connect-in 0.35s ease-out;
 }
@@ -240,8 +240,8 @@
   transform-origin: 50% 0;
   transform: perspective(300px) rotateX(60deg);
   background:
-    linear-gradient(90deg, rgb(45 226 255 / 0.4) 1px, transparent 1px) 0 0 / 44px 44px,
-    linear-gradient(0deg, rgb(45 226 255 / 0.4) 1px, transparent 1px) 0 0 / 44px 44px;
+    linear-gradient(90deg, rgb(var(--cyan-rgb) / 0.4) 1px, transparent 1px) 0 0 / 44px 44px,
+    linear-gradient(0deg, rgb(var(--cyan-rgb) / 0.4) 1px, transparent 1px) 0 0 / 44px 44px;
   /* 远处淡出，免得地平线附近的线挤成一片 */
   mask-image: linear-gradient(180deg, transparent, #000 30%);
   animation: grid-run 0.8s linear infinite;
@@ -310,10 +310,10 @@
 }
 .city-edge {
   fill: none;
-  stroke: rgb(45 226 255 / 0.55);
+  stroke: rgb(var(--cyan-rgb) / 0.55);
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
-  filter: drop-shadow(0 0 2px rgb(45 226 255 / 0.6));
+  filter: drop-shadow(0 0 calc(2px * var(--fx)) rgb(var(--cyan-rgb) / 0.6));
 }
 .city-light {
   fill: var(--cyan);
@@ -335,7 +335,7 @@
 }
 .city-beacon {
   fill: var(--red);
-  filter: drop-shadow(0 0 3px var(--red));
+  filter: drop-shadow(0 0 calc(3px * var(--fx)) var(--red));
   animation: lost-blink 1.4s steps(1) infinite;
 }
 /* 品红地平线：横贯整个窗格，向上晕开 */
@@ -346,7 +346,7 @@
   top: var(--horizon);
   height: 2px;
   background: linear-gradient(90deg, transparent, var(--magenta) 15%, var(--magenta) 85%, transparent);
-  box-shadow: 0 0 10px rgb(255 61 154 / 0.8), 0 -6px 30px rgb(255 61 154 / 0.35);
+  box-shadow: 0 0 calc(10px * var(--fx)) rgb(var(--magenta-rgb) / 0.8), 0 -6px 30px rgb(var(--magenta-rgb) / 0.35);
   pointer-events: none;
 }
 /*
@@ -399,7 +399,7 @@
   max-width: 92%;
   padding: 22px 36px 18px;
   text-align: center;
-  background: radial-gradient(closest-side, rgb(10 8 23 / 0.88), rgb(10 8 23 / 0.6) 65%, transparent);
+  background: radial-gradient(closest-side, rgb(var(--void-rgb) / 0.88), rgb(var(--void-rgb) / 0.6) 65%, transparent);
 }
 .connect-card::before {
   content: "";
@@ -417,7 +417,7 @@
     linear-gradient(var(--c), var(--c)) left bottom / 2px var(--l) no-repeat,
     linear-gradient(var(--c), var(--c)) right bottom / var(--l) 2px no-repeat,
     linear-gradient(var(--c), var(--c)) right bottom / 2px var(--l) no-repeat;
-  filter: drop-shadow(0 0 4px rgb(45 226 255 / 0.8));
+  filter: drop-shadow(0 0 calc(4px * var(--fx)) rgb(var(--cyan-rgb) / 0.8));
   animation: connect-lock 0.5s cubic-bezier(0.2, 0.8, 0.3, 1.2) both;
 }
 @keyframes connect-lock {
@@ -438,7 +438,7 @@
   font-size: 12px;
   letter-spacing: 0.4em;
   color: var(--magenta);
-  text-shadow: 0 0 8px rgb(255 61 154 / 0.6);
+  text-shadow: 0 0 8px rgb(var(--magenta-rgb) / 0.6);
 }
 .connect-label::before,
 .connect-label::after {
@@ -455,12 +455,12 @@
   font-size: 34px;
   font-weight: 700;
   line-height: 1.15;
-  color: #fff;
-  text-shadow: 0 0 10px rgb(45 226 255 / 0.7), 0 0 28px rgb(45 226 255 / 0.35);
+  color: var(--white);
+  text-shadow: 0 0 10px rgb(var(--cyan-rgb) / 0.7), 0 0 28px rgb(var(--cyan-rgb) / 0.35);
   word-break: break-all;
 }
 .connect-addr {
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 12.5px;
   color: var(--dim);
 }
@@ -478,7 +478,7 @@
   min-width: 0;
 }
 .connect-timer {
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 12px;
   color: var(--amber);
   font-variant-numeric: tabular-nums;
@@ -527,7 +527,7 @@
 /* 外环：虚线慢转 */
 .boot-ring.outer {
   inset: 0;
-  border: 1px dashed rgb(45 226 255 / 0.55);
+  border: 1px dashed rgb(var(--cyan-rgb) / 0.55);
   animation: ring-spin 9s linear infinite;
 }
 /* 内环：上品红下青两段弧，反向快转 */
@@ -536,7 +536,7 @@
   border: 2px solid transparent;
   border-top-color: var(--magenta);
   border-bottom-color: var(--cyan);
-  filter: drop-shadow(0 0 4px rgb(255 61 168 / 0.7));
+  filter: drop-shadow(0 0 calc(4px * var(--fx)) rgb(var(--magenta-rgb) / 0.7));
   animation: ring-spin 2.2s linear infinite reverse;
 }
 @keyframes ring-spin {
@@ -556,14 +556,14 @@
   }
 }
 .logo.logo-boot {
-  filter: drop-shadow(0 0 10px rgb(255 61 154 / 0.65));
+  filter: drop-shadow(0 0 calc(10px * var(--fx)) rgb(var(--magenta-rgb) / 0.65));
   animation: robot-glitch 3.4s steps(1) infinite;
 }
 /* 偶尔 RGB 错位 + 横向抖一下 */
 @keyframes robot-glitch {
   0%,
   100% {
-    filter: drop-shadow(0 0 10px rgb(255 61 154 / 0.65));
+    filter: drop-shadow(0 0 calc(10px * var(--fx)) rgb(var(--magenta-rgb) / 0.65));
     transform: none;
   }
   46% {
@@ -575,7 +575,7 @@
     transform: translateX(-2px);
   }
   50% {
-    filter: drop-shadow(0 0 10px rgb(255 61 154 / 0.65));
+    filter: drop-shadow(0 0 calc(10px * var(--fx)) rgb(var(--magenta-rgb) / 0.65));
     transform: none;
   }
 }
@@ -604,7 +604,7 @@
 }
 @keyframes antenna-pulse {
   50% {
-    fill: #ffc14d;
+    fill: var(--amber);
   }
 }
 /* 扫过机器人的横向光束 */
@@ -615,7 +615,7 @@
   top: 24%;
   height: 2px;
   background: linear-gradient(90deg, transparent, var(--cyan), transparent);
-  box-shadow: 0 0 10px var(--cyan);
+  box-shadow: 0 0 calc(10px * var(--fx)) var(--cyan);
   opacity: 0.8;
   animation: beam-scan 1.8s ease-in-out infinite alternate;
   pointer-events: none;
@@ -632,7 +632,7 @@
   width: 52px;
   height: 6px;
   border-radius: 50%;
-  background: radial-gradient(rgb(255 61 154 / 0.5), transparent 70%);
+  background: radial-gradient(rgb(var(--magenta-rgb) / 0.5), transparent 70%);
   animation: shadow-pulse 2.4s ease-in-out infinite;
 }
 @keyframes shadow-pulse {
@@ -724,12 +724,12 @@
   width: min(560px, 88%);
   padding: 22px 24px 18px;
   font-family: var(--font-mono);
-  color: #ffc9d3;
+  color: var(--red-soft);
   background:
-    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.2) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, rgb(0 0 0 / calc(0.2 * var(--fx))) 0 1px, transparent 1px 3px),
     linear-gradient(135deg, rgb(70 14 30 / 0.97), rgb(24 10 26 / 0.97));
   border-left: 3px solid var(--red);
-  box-shadow: 0 0 36px rgb(255 84 112 / 0.35);
+  box-shadow: 0 0 calc(36px * var(--fx)) rgb(var(--red-rgb) / 0.35);
   clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
   animation: err-flicker-in 0.38s steps(1);
 }
@@ -743,9 +743,9 @@
   color: var(--ink);
   border-left-color: var(--amber);
   background:
-    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.2) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, rgb(0 0 0 / calc(0.2 * var(--fx))) 0 1px, transparent 1px 3px),
     linear-gradient(135deg, rgb(48 36 14 / 0.97), rgb(24 18 26 / 0.97));
-  box-shadow: 0 0 30px rgb(255 193 77 / 0.25);
+  box-shadow: 0 0 calc(30px * var(--fx)) rgb(var(--amber-rgb) / 0.25);
 }
 .link-alert-tag {
   display: inline-block;
@@ -755,13 +755,13 @@
   letter-spacing: 0.1em;
   color: var(--void);
   background: var(--red);
-  box-shadow: 0 0 10px rgb(255 84 112 / 0.8);
+  box-shadow: 0 0 calc(10px * var(--fx)) rgb(var(--red-rgb) / 0.8);
   animation: lost-blink 1s steps(1) infinite;
 }
 .link-alert.exited .link-alert-tag,
 .link-alert.retry .link-alert-tag {
   background: var(--amber);
-  box-shadow: 0 0 10px rgb(255 193 77 / 0.6);
+  box-shadow: 0 0 calc(10px * var(--fx)) rgb(var(--amber-rgb) / 0.6);
   animation: none;
 }
 .link-alert-tag .spinner {
@@ -771,7 +771,7 @@
 .link-alert h3 {
   margin: 12px 0 8px;
   font: 600 17px/1.3 var(--font-ui);
-  color: #fff;
+  color: var(--white);
 }
 /* 怎么办：常见错误的一句建议 */
 .link-alert-hint {
@@ -780,7 +780,7 @@
   font: 12.5px/1.6 var(--font-ui);
   color: var(--ink);
   background: rgb(0 0 0 / 0.25);
-  box-shadow: inset 2px 0 0 rgb(255 255 255 / 0.15);
+  box-shadow: inset 2px 0 0 rgb(var(--white-rgb) / 0.15);
 }
 .link-alert-hint::before {
   content: "怎么办：";
@@ -805,7 +805,7 @@
 /* 对话侧栏：会话列表没读到（不是没有） */
 .sessions-failed {
   font-size: 12px;
-  color: #ffb3c0;
+  color: var(--red-soft);
 }
 .sessions-failed b {
   color: var(--red);
@@ -822,16 +822,16 @@
 }
 /* 终端断线条：保留顶部居中的定位，换成警报面板的样子 */
 .terminal-banner.error {
-  color: #ffc9d3;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  color: var(--red-soft);
+  font-family: var(--font-data);
   font-size: 12.5px;
-  text-shadow: 0 0 6px rgb(255 84 112 / 0.6);
+  text-shadow: 0 0 6px rgb(var(--red-rgb) / 0.6);
   border: none;
   border-left: 3px solid var(--red);
   background:
-    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.2) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(0deg, rgb(0 0 0 / calc(0.2 * var(--fx))) 0 1px, transparent 1px 3px),
     linear-gradient(90deg, rgb(70 14 30 / 0.97), rgb(30 10 26 / 0.97));
-  box-shadow: 0 0 24px rgb(255 84 112 / 0.35);
+  box-shadow: 0 0 calc(24px * var(--fx)) rgb(var(--red-rgb) / 0.35);
   animation: err-flicker-in 0.38s steps(1);
 }
 .terminal-banner.error::before {
@@ -843,7 +843,7 @@
   color: var(--void);
   text-shadow: none;
   background: var(--red);
-  box-shadow: 0 0 8px rgb(255 84 112 / 0.8);
+  box-shadow: 0 0 calc(8px * var(--fx)) rgb(var(--red-rgb) / 0.8);
   white-space: nowrap;
   animation: lost-blink 1s steps(1) infinite;
 }
@@ -901,5 +901,5 @@
   color: var(--cyan);
   font-family: var(--font-mono);
   font-size: 12px;
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.5);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.5);
 }

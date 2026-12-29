@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Caret, LineIcon } from "./LineIcon";
 import { isMac } from "./platform";
 
 const win = getCurrentWindow();
@@ -8,7 +9,7 @@ const win = getCurrentWindow();
  * 自绘标题栏（窗口去掉了系统边框）：左边显示当前位置，整条可拖动、双击最大化；
  * 右边是最小化 / 最大化（还原）/ 关闭。拖动区域的子元素不接收鼠标，点击都落在标题栏本身上
  */
-export function TitleBar({ crumbs }: { crumbs: string[] }) {
+export function TitleBar({ crumbs, onToggleRail }: { crumbs: string[]; /** 简约主题：左端放收起/展开侧栏的按钮 */ onToggleRail?: () => void }) {
   const [maximized, setMaximized] = useState(false);
 
   useEffect(() => {
@@ -23,11 +24,16 @@ export function TitleBar({ crumbs }: { crumbs: string[] }) {
   return (
     // macOS 用系统的红黄绿灯（标题栏叠在网页上），左边让出位置、不再画自己的三个按钮
     <header className={`titlebar ${isMac ? "mac" : ""}`} data-tauri-drag-region>
+      {onToggleRail && (
+        <button className="icon titlebar-fold" title="收起 / 展开侧栏（对话里按 Alt+1）" aria-label="收起或展开侧栏" onClick={onToggleRail}>
+          <LineIcon name="sidebar" />
+        </button>
+      )}
       <div className="titlebar-crumbs">
         <span className="titlebar-mark" aria-hidden="true" />
         {crumbs.map((c, i) => (
           <span key={i} className={i === crumbs.length - 1 ? "current" : ""}>
-            {i > 0 && <span className="titlebar-sep">▸</span>}
+            {i > 0 && <span className="titlebar-sep"><Caret open={false} /></span>}
             {c}
           </span>
         ))}

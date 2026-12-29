@@ -27,8 +27,8 @@
 button.act-btn.risky:hover:not(:disabled) {
   color: var(--red);
   border-color: var(--red);
-  background: rgb(255 84 112 / 0.08);
-  text-shadow: 0 0 6px rgb(255 84 112 / 0.5);
+  background: rgb(var(--red-rgb) / 0.08);
+  text-shadow: 0 0 6px rgb(var(--red-rgb) / 0.5);
 }
 /* 全屏时顶部的小条：进来先露一会儿，之后缩成一道细边，鼠标移到顶部中间再滑出 */
 .desktop-full-bar {
@@ -114,7 +114,7 @@ button.act-btn.risky:hover:not(:disabled) {
     linear-gradient(var(--c) 0 0) 100% 100% / 34px 2px,
     linear-gradient(var(--c) 0 0) 100% 100% / 2px 34px;
   background-repeat: no-repeat;
-  filter: drop-shadow(0 0 5px rgb(45 226 255 / 0.7));
+  filter: drop-shadow(0 0 calc(5px * var(--fx)) rgb(var(--cyan-rgb) / 0.7));
   animation: desktop-sizing-frame 1.4s ease-in-out infinite alternate;
 }
 @keyframes desktop-sizing-frame {
@@ -130,15 +130,15 @@ button.act-btn.risky:hover:not(:disabled) {
   gap: 12px;
   padding: 60px 110px;
   font-family: var(--font-mono);
-  background: radial-gradient(closest-side, rgb(5 3 14 / 0.8), transparent);
+  background: radial-gradient(closest-side, rgb(var(--void-rgb) / 0.8), transparent);
 }
 .desktop-sizing-info b {
   font-size: 30px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  color: #effeff;
-  text-shadow: 0 0 14px rgb(45 226 255 / 0.65);
+  color: var(--cyan-soft);
+  text-shadow: 0 0 14px rgb(var(--cyan-rgb) / 0.65);
 }
 /* 细进度线：一段光来回滑动 */
 .desktop-sizing-info i {
@@ -146,7 +146,7 @@ button.act-btn.risky:hover:not(:disabled) {
   height: 2px;
   background:
     linear-gradient(90deg, transparent, var(--cyan) 40%, var(--magenta)) 0 0 / 70px 2px no-repeat,
-    rgb(45 226 255 / 0.18);
+    rgb(var(--cyan-rgb) / 0.18);
   animation: desktop-sizing-line 0.9s ease-in-out infinite alternate;
 }
 @keyframes desktop-sizing-line {

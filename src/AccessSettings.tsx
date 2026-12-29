@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { Glyph } from "./LineIcon";
 import { ask } from "./modal";
 import { NumberInput } from "./NumberInput";
 import { copyText } from "./copy";
-import { SetRow } from "./SetRow";
+import { EnableSwitch, SetRow } from "./SetRow";
 import { FileAlert, fileAlert, setFileAlert } from "./prefs";
 import { api, BUILTIN_NAME, COMMAND_MODES, CommandMode, defaultCloudName, errorText, Privacy, Settings, SettingsPatch, ToolBrief } from "./api";
 import { useLocalPort } from "./HostTools";
@@ -175,7 +176,7 @@ function CommandControl({
     <section className="page-card host-form command-control">
       <h3>命令执行</h3>
       <p className="muted">
-        管 run_command 等命令工具。命令不受目录限制，能做当前用户能做的任何事。这里是默认模式，个别主机可在主机的「MCP 工具」里单独设。
+        命令不受目录限制，能做当前用户能做的任何事；个别主机可在它的「MCP 工具」里单独设。
       </p>
       <div className="seg command-modes" role="radiogroup">
         {COMMAND_MODES.map((m) => (
@@ -191,7 +192,7 @@ function CommandControl({
           <li key={r}>
             <code>{r}</code>
             <button className="icon" title="移除" onClick={() => onAllowlist(allowlist.filter((x) => x !== r))}>
-              ×
+              <Glyph c="×" icon="trash" />
             </button>
           </li>
         ))}
@@ -268,13 +269,13 @@ export function PermsPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
       {error && <p className="form-error">{error}</p>}
       <section className="page-card host-form">
         <h3>文件访问</h3>
-        <p className="muted">只有这些目录会暴露给云端；写入、修改、删除前自动备份，每次操作记入「操作记录」。</p>
+        <p className="muted">只有这些目录对云端开放，改动前自动备份。</p>
         <ul className="root-list">
           {s.roots.map((r) => (
             <li key={r}>
               <code>{r}</code>
               <button className="icon" title="移除" onClick={() => commit({ roots: s.roots.filter((x) => x !== r) })}>
-                ×
+                <Glyph c="×" icon="trash" />
               </button>
             </li>
           ))}
@@ -303,7 +304,7 @@ function ToolSwitches({ off, onChange }: { off: string[]; onChange: (off: string
   return (
     <section className="page-card host-form">
       <h3>工具开关</h3>
-      <p className="muted">关掉的工具云端调用会被拒绝；新开的会话里 Claude 直接看不到它。</p>
+      <p className="muted">关掉后云端调用会被拒绝，新开的会话里直接看不到。</p>
       <ul className="tool-switches">
         {tools.map((t) => {
           const on = !off.includes(t.name);
@@ -311,10 +312,7 @@ function ToolSwitches({ off, onChange }: { off: string[]; onChange: (off: string
             <li key={t.name} className={on ? "" : "off"} title={t.description}>
               <code>{t.name}</code>
               <span className="muted grow">{t.description.split(/(?<=。)/)[0]}</span>
-              <label className="checkbox">
-                <input type="checkbox" checked={on} onChange={() => onChange(on ? [...off, t.name] : off.filter((n) => n !== t.name))} />
-                启用
-              </label>
+              <EnableSwitch name={t.name} checked={on} onChange={(v) => onChange([...off.filter((n) => n !== t.name), ...(v ? [] : [t.name])])} />
             </li>
           );
         })}
@@ -351,8 +349,7 @@ export function BuiltinPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
       <section className="page-card">
         <h3>能做什么</h3>
         <p className="muted">
-          cc-remote-station 自带一个 MCP 服务，云端 Claude 经 SSH 隧道调用它来操作这台电脑：读写和搜索文件、执行命令、剪贴板、系统通知、看图。
-          能碰哪些目录、能不能执行命令在「权限」里设；哪台主机启用，在主机的「MCP 工具」里选。
+          云端 Claude 经 SSH 隧道读写文件、执行命令、用剪贴板、发通知、看图；范围在「权限」里设，哪台主机启用在主机的「MCP 工具」里选。
         </p>
         <p className="muted small">
           本机服务 <code>127.0.0.1:{localPort ?? "…"}</code> · {tools.length} 个工具
@@ -363,7 +360,7 @@ export function BuiltinPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
 
       <section className="page-card host-form">
         <h3>主机默认映射</h3>
-        <p className="muted">每台主机默认这样映射：端口用于端口转发，名称用于注册到 Claude（工具名 mcp__名称__…）。</p>
+        <p className="muted">端口用于转发，名称用于注册到 Claude（工具名 mcp__名称__…）。</p>
         <SetRow label="云端端口" hint="改端口后，在主机的「MCP 工具」里重新注册一次。离开输入框或按回车后保存">
           <span ref={portBox} onBlur={() => commitPort()} onKeyDown={(e) => e.key === "Enter" && commitPort()}>
             <NumberInput min={1024} max={65535} value={port ?? s.remotePort} onChange={onPort} />
@@ -400,7 +397,7 @@ export function DevicePanel({ onSaved }: { onSaved: (s: Settings) => void }) {
       {error && <p className="form-error">{error}</p>}
       <section className="page-card host-form">
         <h3>标识</h3>
-        <p className="muted">家里和公司的电脑连同一台主机时，给每台设不同的标识，云端名字就不会互相覆盖；各工具的默认映射端口也要错开。</p>
+        <p className="muted">多台电脑连同一台主机时设不同的标识，云端名字才不会互相覆盖；映射端口也要错开。</p>
         <SetRow label="电脑标识">
           <input
             value={s.device}
@@ -416,7 +413,7 @@ export function DevicePanel({ onSaved }: { onSaved: (s: Settings) => void }) {
 
       <section className="page-card host-form">
         <h3>访问令牌</h3>
-        <p className="muted">内置工具和本机命令类工具要求云端带上这个令牌，注册时自动写入；HTTP 类工具是直接端口转发，用它自己的鉴权。</p>
+        <p className="muted">内置工具和本机命令类工具用它验证云端，注册时自动写入；HTTP 类工具用自己的鉴权。</p>
         <div className="row token-row">
           <code className="grow">
             {s.token.slice(0, 6)}…{s.token.slice(-4)}

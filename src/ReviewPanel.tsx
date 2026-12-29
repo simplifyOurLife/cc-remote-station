@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { Glyph } from "./LineIcon";
 import { api, errorText, FileDiff } from "./api";
 import { Loading } from "./Loading";
 import { message } from "./modal";
@@ -108,7 +109,7 @@ export function ReviewPanel(p: {
           {changesHint(p.changes) && <span className="muted">{changesHint(p.changes)}</span>}
         </div>
         <button className="icon" title="关闭（Esc）" onClick={p.onClose}>
-          ×
+          <Glyph c="×" />
         </button>
       </div>
       <div className="review-body">
@@ -123,7 +124,7 @@ export function ReviewPanel(p: {
                 <span className="review-file-name"><bdi>{shown(f.path)}</bdi></span>
                 <span className="review-stat">
                   <span className="add">+{f.add}</span> <span className="del">−{f.del}</span>
-                  {n > 0 && <span className="review-note-count">✎{n}</span>}
+                  {n > 0 && <span className="review-note-count"><Glyph c="✎" size={12} />{n}</span>}
                   {f.note === "已删除" && <span className="review-gone">已删除</span>}
                 </span>
               </li>
@@ -163,9 +164,9 @@ export function ReviewPanel(p: {
                   </div>
                   {noteAt(r).map((n) => (
                     <div key={n.id} className="review-note">
-                      <span>✎ {n.text}</span>
+                      <span><Glyph c="✎" size={13} /> {n.text}</span>
                       <button className="icon" title="删除这条意见" onClick={() => p.onNotes(p.notes.filter((x) => x.id !== n.id))}>
-                        ×
+                        <Glyph c="×" icon="trash" />
                       </button>
                     </div>
                   ))}

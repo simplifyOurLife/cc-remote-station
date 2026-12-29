@@ -1,8 +1,9 @@
 import { Block, ChatState, Item, itemText } from "./chatModel";
-import { ChatMessage, isToolOnly, TeamCard, ToolGroup } from "./ChatParts";
+import { ChatMessage, CompactDivider, isToolOnly, TeamCard, ToolGroup } from "./ChatParts";
 import { TurnChanges } from "./review";
 import { copyText } from "./copy";
 import { HostTz } from "./hostTime";
+import { useMinimal } from "./theme";
 
 /** 能收进折叠组的块：工具调用（待办清单除外）和思考过程 */
 const foldable = (b: Block) => b.type === "thinking" || (b.type === "tool_use" && b.name !== "TodoWrite");
@@ -55,12 +56,14 @@ export function ChatItemList(p: {
   onReview: (changes: TurnChanges) => void;
 }) {
   const { state, matches, currentMatch, changesByTurn } = p;
+  const minimal = useMinimal();
 
   /** 一条消息：系统提示行，或你的消息 / Claude 的回复 */
   const renderItem = (item: Item, showRole: boolean) => {
     const hit = matches.includes(item.key) ? (item.key === currentMatch ? " search-current" : " search-hit") : "";
     if (item.kind === "system") {
       if (item.team) return <TeamCard key={item.key} itemKey={item.key} hit={hit} msgs={item.team} tz={p.tz} />;
+      if (item.compact && minimal) return <CompactDivider key={item.key} itemKey={item.key} hit={hit} compact={item.compact} />;
       return (
         <div key={item.key} data-key={item.key} className={`chat-system ${item.tone}${hit}`}>
           {item.text}

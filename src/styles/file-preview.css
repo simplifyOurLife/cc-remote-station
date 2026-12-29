@@ -24,7 +24,7 @@
   cursor: col-resize;
 }
 .file-preview-resize:hover {
-  background: rgb(45 226 255 / 0.3);
+  background: rgb(var(--cyan-rgb) / 0.3);
 }
 .file-preview-head {
   display: flex;
@@ -91,7 +91,7 @@
   display: flex;
 }
 .file-preview-code .ln.hit {
-  background: rgb(45 226 255 / 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   box-shadow: inset 2px 0 0 var(--cyan);
 }
 .file-preview-code .no {
@@ -122,7 +122,7 @@
   color: var(--cyan);
 }
 .agent-status.ok {
-  color: var(--green, #5cf2b0);
+  color: var(--green, var(--mint));
 }
 .agent-status.error {
   color: var(--red);
@@ -205,10 +205,10 @@
   color: var(--red);
 }
 .review-files li:hover {
-  background: rgb(45 226 255 / 0.06);
+  background: rgb(var(--cyan-rgb) / 0.06);
 }
 .review-files li.active {
-  background: rgb(45 226 255 / 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   box-shadow: inset 2px 0 0 var(--cyan);
 }
 .review-file-name {
@@ -225,12 +225,12 @@
 }
 .review-stat .add,
 .turn-changes .add {
-  color: #9cf7cf;
+  color: var(--mint-soft);
 }
 .review-stat .del,
 .turn-changes .del {
   margin-left: 6px;
-  color: #ff9cad;
+  color: var(--red-soft);
 }
 .review-note-count {
   margin-left: 8px;
@@ -274,17 +274,17 @@
   box-shadow: inset 2px 0 0 var(--amber);
 }
 .review-row.add {
-  background: rgb(92 242 176 / 0.1);
-  color: #9cf7cf;
+  background: rgb(var(--mint-rgb) / 0.1);
+  color: var(--mint-soft);
 }
 .review-row.del {
-  background: rgb(255 84 112 / 0.12);
-  color: #ff9cad;
+  background: rgb(var(--red-rgb) / 0.12);
+  color: var(--red-soft);
 }
 .review-row.hunk {
   padding: 2px 0;
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.06);
+  background: rgb(var(--cyan-rgb) / 0.06);
   cursor: default;
 }
 .review-row.hunk:hover {
@@ -316,7 +316,7 @@
   font-size: 12.5px;
   white-space: pre-wrap;
   color: var(--ink);
-  background: rgb(255 193 77 / 0.08);
+  background: rgb(var(--amber-rgb) / 0.08);
   border-left: 2px solid var(--amber);
 }
 .review-note {
@@ -346,13 +346,13 @@
   margin-top: 4px;
   padding: 3px 10px;
   color: var(--ink);
-  background: rgb(45 226 255 / 0.06);
-  border: 1px solid rgb(45 226 255 / 0.3);
+  background: rgb(var(--cyan-rgb) / 0.06);
+  border: 1px solid rgb(var(--cyan-rgb) / 0.3);
   cursor: pointer;
 }
 .turn-changes:hover {
   border-color: var(--cyan);
-  box-shadow: 0 0 8px rgb(45 226 255 / 0.35);
+  box-shadow: 0 0 calc(8px * var(--fx)) rgb(var(--cyan-rgb) / 0.35);
 }
 .turn-changes-go {
   margin-left: 10px;
@@ -362,12 +362,12 @@
 .markdown code.file-link,
 .tool-summary .file-link {
   cursor: pointer;
-  text-decoration: underline dotted rgb(45 226 255 / 0.6);
+  text-decoration: underline dotted rgb(var(--cyan-rgb) / 0.6);
   text-underline-offset: 3px;
 }
 .markdown code.file-link:hover,
 .tool-summary .file-link:hover {
-  color: #fff;
+  color: var(--white);
 }
 @keyframes image-viewer-in {
   from {
@@ -384,8 +384,8 @@
 .msg-actions button.icon {
   padding: 1px 6px;
   background: var(--void);
-  box-shadow: inset 0 0 0 1px var(--wire-hi);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--wire-hi);
 }
 .msg-actions button.icon:hover:not(:disabled) {
-  box-shadow: inset 0 0 0 1px var(--cyan), 0 0 8px rgb(45 226 255 / 0.4);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--cyan), 0 0 calc(8px * var(--fx)) rgb(var(--cyan-rgb) / 0.4);
 }

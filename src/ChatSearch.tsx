@@ -1,4 +1,5 @@
 import { RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { Glyph } from "./LineIcon";
 import { Item, itemText } from "./chatModel";
 
 /** 各对话窗格的搜索高亮：CSS.highlights 是全局注册表，合并后统一写入两个名字 */
@@ -160,13 +161,13 @@ export function ChatSearchBar({ s }: { s: ReturnType<typeof useChatSearch> }) {
         {occ.length ? `${(search.index % occ.length) + 1} / ${occ.length}` : search.q ? "无结果" : ""}
       </span>
       <button className="icon" title="上一个（Shift+Enter）" disabled={!occ.length} onClick={() => stepMatch(true)}>
-        ↑
+        <Glyph c="↑" />
       </button>
       <button className="icon" title="下一个（Enter）" disabled={!occ.length} onClick={() => stepMatch(false)}>
-        ↓
+        <Glyph c="↓" />
       </button>
       <button className="icon" onClick={() => setSearch(null)}>
-        ×
+        <Glyph c="×" />
       </button>
     </div>
   );

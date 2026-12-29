@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { Glyph } from "./LineIcon";
 import { api, BUILTIN_NAME, ClaudeMcpState, COMMAND_MODES, CommandMode, commandModeLabel, errorText, Host, hostTools, McpHostStatus, Settings, toolLabel } from "./api";
-import { HostToolsTable, initRows, rowProblems, rowsToTools, ToolRow } from "./HostTools";
+import { ForwardState, HostToolsTable, initRows, rowProblems, rowsToTools, ToolRow } from "./HostTools";
 import { Loading } from "./Loading";
 import { Combo, Select } from "./Select";
+import { SetSwitch } from "./SetRow";
+import { useMinimal } from "./theme";
 import { getFlag, MCP_REGISTERED, MCP_TIP_HIDDEN, setFlag } from "./onboarding";
 
 /** fwd：端口转发；reg：Claude 注册 */
@@ -48,6 +51,8 @@ export function HostMcpDialog({
   const [error, setError] = useState("");
   /** 顶部的两步说明：关掉一次就不再显示 */
   const [tip, setTip] = useState(() => getFlag(MCP_TIP_HIDDEN) !== "1");
+
+  const minimal = useMinimal();
 
   const tools = rowsToTools(rows, settings);
   const dirty =
@@ -112,7 +117,7 @@ export function HostMcpDialog({
           {tabButton("fwd", 1, "端口转发", "云主机 127.0.0.1:端口 → 本机工具，连接主机时自动建立", () => setTab("fwd"))}
           {tabButton("reg", 2, "Claude 注册", "把已转发的工具写进云端 ~/.claude.json，新开的 claude 才能用", toReg)}
         </nav>
-        {tip && (
+        {tip && !minimal && (
           <div className="mcp-tip">
             <span>
               两步生效：① <b>端口转发</b>让云主机能连到本机工具（连接主机时自动建立）；② <b>Claude 注册</b>把它登记到云端 Claude，之后新开的对话才能用。
@@ -125,7 +130,7 @@ export function HostMcpDialog({
                 setTip(false);
               }}
             >
-              ×
+              <Glyph c="×" />
             </button>
           </div>
         )}
@@ -133,15 +138,21 @@ export function HostMcpDialog({
         {tab === "fwd" ? (
           <>
             <p className="muted small mcp-tab-lead">
-              为勾选的工具建立转发：云主机 127.0.0.1:端口 → 本机目标，端口默认取工具箱里的默认映射端口。能免密登录的主机单独开一条连接专门转发，和终端、对话互不影响。
+              {minimal
+                ? "让云主机能连到本机的工具，连接主机时自动建立；之后到「Claude 注册」登记，新开的对话就能用。"
+                : "为勾选的工具建立转发：云主机 127.0.0.1:端口 → 本机目标，端口默认取工具箱里的默认映射端口。能免密登录的主机单独开一条连接专门转发，和终端、对话互不影响。"}
             </p>
-            <label className="checkbox">
-              <input type="checkbox" checked={mcp} onChange={(e) => setMcp(e.target.checked)} />
-              连接时转发 MCP 工具
-            </label>
+            {minimal ? (
+              <SetSwitch label="转发 MCP 工具" hint="关掉后这台主机上的 Claude 用不了本机的工具" checked={mcp} onChange={setMcp} />
+            ) : (
+              <label className="checkbox">
+                <input type="checkbox" checked={mcp} onChange={(e) => setMcp(e.target.checked)} />
+                连接时转发 MCP 工具
+              </label>
+            )}
             {mcp && (
               <div className="row host-command-mode">
-                <span>建立端口映射：</span>
+                <span>建立端口映射</span>
                 <Select
                   value={autostart ? "launch" : "connect"}
                   onChange={(v) => setAutostart(v === "launch")}
@@ -153,9 +164,18 @@ export function HostMcpDialog({
               </div>
             )}
             {mcp && <HostToolsTable rows={rows} onChange={setRows} settings={settings} status={status} />}
+            {minimal && (
+              <p className="muted small tools-where">
+                工具在{" "}
+                <button className="inline-link" onClick={onManage}>
+                  MCP 工具箱
+                </button>{" "}
+                里添加和修改
+              </p>
+            )}
             {mcp && rows.some((r) => r.name === BUILTIN_NAME && r.on) && (
               <div className="row host-command-mode">
-                <span>这台主机执行本机命令：</span>
+                <span>这台主机执行本机命令</span>
                 <Select
                   value={cmdMode ?? ""}
                   onChange={(v) => setCmdMode(v ? (v as CommandMode) : null)}
@@ -168,9 +188,11 @@ export function HostMcpDialog({
             )}
             {error && <p className="form-error">{error}</p>}
             <div className="dialog-actions">
-              <button className="link" onClick={onManage}>
-                管理工具箱…
-              </button>
+              {!minimal && (
+                <button className="link" onClick={onManage}>
+                  管理工具箱…
+                </button>
+              )}
               <div className="grow" />
               {dirty && (
                 <button
@@ -242,6 +264,7 @@ function RegisterTab({
   onForward: (name: string) => void;
   onClose: () => void;
 }) {
+  const minimal = useMinimal();
   const [scope, setScope] = useState<Scope>("global");
   const [dir, setDir] = useState(host.dir ?? "");
   const [st, setSt] = useState<ClaudeMcpState | null>(null);
@@ -331,7 +354,7 @@ function RegisterTab({
   return (
     <>
       <p className="muted small mcp-tab-lead">
-        把已转发的工具登记到云端 Claude Code。按地址识别是否已注册，云端改过名字也认得出；你在云端自己加的其他 MCP 不受影响。
+        把已转发的工具登记到云端 Claude Code，新开的对话生效；你在云端自己加的其他 MCP 不受影响。
       </p>
 
       <div className="seg" role="radiogroup">
@@ -389,7 +412,8 @@ function RegisterTab({
                 const problem = !r.registered && r.url ? nameProblem(r) : null;
                 const taken = clash(r);
                 return (
-                  <tr key={r.name} className={problem ? "bad" : ""}>
+                  <Fragment key={r.name}>
+                  <tr className={problem ? "bad" : ""}>
                     <td>
                       <span className="mcp-name">{toolLabel(r.name)}</span>
                       {problem && <div className="form-error small">{problem}</div>}
@@ -411,9 +435,7 @@ function RegisterTab({
                     </td>
                     <td className="col-state">
                       {!r.url ? (
-                        <span className="form-error inline" title={r.error ?? ""}>
-                          转发失败
-                        </span>
+                        <ForwardState error={r.error ?? "没有转发"} />
                       ) : r.registered ? (
                         <span className="ok-text">✓ 已注册</span>
                       ) : r.globalName ? (
@@ -431,13 +453,19 @@ function RegisterTab({
                         </button>
                       ) : (
                         r.url && (
-                          <button className={r.globalName ? "" : "primary"} disabled={locked || !canRegister(r)} onClick={() => apply([r], [])}>
+                          <button className={r.globalName || minimal ? "" : "primary"} disabled={locked || !canRegister(r)} onClick={() => apply([r], [])}>
                             {r.globalName ? "仍然注册" : "注册"}
                           </button>
                         )
                       )}
                     </td>
                   </tr>
+                  {!r.url && r.error && (
+                    <tr className="fwd-why">
+                      <td colSpan={5}>{r.error}</td>
+                    </tr>
+                  )}
+                  </Fragment>
                 );
               })}
               {st &&

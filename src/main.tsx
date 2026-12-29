@@ -5,10 +5,12 @@ import "@fontsource/chakra-petch/600.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/600.css";
 import App from "./App";
+import { applyUiTheme, getUiTheme } from "./theme";
 import { installTitleRedirect } from "./Tooltip";
 
 // 在 React 第一次渲染前：title 一律改存 data-tip，不出系统白框提示
 installTitleRedirect();
+applyUiTheme();
 
 // 不用 StrictMode：开发态的双重 effect 会多建一条 SSH 会话
 // 点击反馈：按钮、复选框挂上 .zap 播一次点击动效（主按钮扫光、其余按钮青光 + 文字错位、复选框撕裂，见 App.css）。
@@ -35,7 +37,8 @@ const ZAP = "button, input[type=checkbox]";
 const zapTimers = new WeakMap<Element, number>();
 document.addEventListener("click", (e) => {
   const b = (e.target as Element | null)?.closest?.(ZAP);
-  if (!b) return;
+  // 简约主题没有点击动效，不做下面这次强制重排
+  if (!b || getUiTheme() === "minimal") return;
   b.classList.remove("zap");
   void (b as HTMLElement).offsetWidth;
   b.classList.add("zap");

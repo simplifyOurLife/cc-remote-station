@@ -10,7 +10,7 @@
   max-width: min(var(--chat-width, 900px), 100% - 16px);
   width: 100%;
   color: var(--dim);
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 11.5px;
   white-space: pre-wrap;
   padding-left: 14px;
@@ -54,7 +54,7 @@
 }
 .team-name {
   flex: none;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-weight: 700;
   color: var(--team);
 }
@@ -82,7 +82,7 @@
   text-overflow: ellipsis;
 }
 .team-row.failed .team-summary {
-  color: #ffc9d3;
+  color: var(--red-soft);
 }
 .team-toggle {
   flex: none;
@@ -103,8 +103,8 @@
 }
 /* 命中的文字：暗琥珀底；当前那条消息里的用亮琥珀 */
 ::highlight(chat-hit) {
-  background-color: rgb(255 193 77 / 0.28);
-  color: #fff;
+  background-color: rgb(var(--amber-rgb) / 0.28);
+  color: var(--white);
 }
 ::highlight(chat-current) {
   background-color: var(--amber);
@@ -113,7 +113,7 @@
 .search-current {
   outline: 1px solid var(--cyan);
   outline-offset: 4px;
-  box-shadow: 0 0 18px rgb(45 226 255 / 0.25);
+  box-shadow: 0 0 calc(18px * var(--fx)) rgb(var(--cyan-rgb) / 0.25);
 }
 /* 思考过程：紫色虚线折叠块 */
 .thinking {
@@ -121,7 +121,7 @@
   border-left: 1px dashed rgb(167 139 250 / 0.6);
 }
 .thinking summary {
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 11.5px;
   color: #b9a6ff;
   cursor: pointer;
@@ -148,9 +148,9 @@
   gap: 8px;
   padding: 4px 0 6px 18px;
   color: var(--cyan);
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 12px;
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.55);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.55);
 }
 .chat-working::after {
   content: "";
@@ -159,7 +159,7 @@
   bottom: 0;
   width: 220px;
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--cyan), transparent) -80px 0 / 80px 1px no-repeat, rgb(45 226 255 / 0.15);
+  background: linear-gradient(90deg, transparent, var(--cyan), transparent) -80px 0 / 80px 1px no-repeat, rgb(var(--cyan-rgb) / 0.15);
   animation: working-scan 1.4s linear infinite;
 }
 @keyframes working-scan {
@@ -176,7 +176,7 @@
   height: 12px;
   margin: 0 6px;
   transform: skewX(-20deg);
-  background: rgb(45 226 255 / 0.2);
+  background: rgb(var(--cyan-rgb) / 0.2);
   animation: signal 0.9s linear infinite 0.15s;
 }
 .spinner::before,
@@ -186,7 +186,7 @@
   top: 0;
   width: 3px;
   height: 12px;
-  background: rgb(45 226 255 / 0.2);
+  background: rgb(var(--cyan-rgb) / 0.2);
   animation: signal 0.9s linear infinite;
 }
 .spinner::before {
@@ -199,19 +199,19 @@
 @keyframes signal {
   0%,
   100% {
-    background: rgb(45 226 255 / 0.2);
+    background: rgb(var(--cyan-rgb) / 0.2);
     box-shadow: none;
   }
   30% {
     background: var(--cyan);
-    box-shadow: 0 0 6px var(--cyan);
+    box-shadow: 0 0 calc(6px * var(--fx)) var(--cyan);
   }
   45% {
     background: var(--magenta);
-    box-shadow: 0 0 8px var(--magenta);
+    box-shadow: 0 0 calc(8px * var(--fx)) var(--magenta);
   }
   60% {
-    background: rgb(45 226 255 / 0.35);
+    background: rgb(var(--cyan-rgb) / 0.35);
     box-shadow: none;
   }
 }
@@ -222,7 +222,7 @@
   gap: 10px;
   padding: 6px 0;
   color: var(--cyan);
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 12.5px;
 }
 .cyber-bar {
@@ -255,11 +255,11 @@
   animation:
     color-flow 1.4s linear infinite,
     seg-pop 0.3s ease-out;
-  filter: drop-shadow(0 0 3px rgb(45 226 255 / 0.6));
+  filter: drop-shadow(0 0 calc(3px * var(--fx)) rgb(var(--cyan-rgb) / 0.6));
 }
 @keyframes seg-pop {
   from {
-    filter: brightness(1.8) drop-shadow(0 0 5px rgb(255 61 168 / 0.9));
+    filter: brightness(1.8) drop-shadow(0 0 calc(5px * var(--fx)) rgb(var(--magenta-rgb) / 0.9));
   }
 }
 @keyframes color-flow {
@@ -269,7 +269,7 @@
 }
 .cyber-text {
   letter-spacing: 0.04em;
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.55);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.55);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -302,7 +302,7 @@
 .markdown h3 {
   margin: 16px 0 8px;
   font-weight: 600;
-  color: #fff;
+  color: var(--white);
 }
 .markdown h1::before,
 .markdown h2::before,
@@ -314,7 +314,7 @@
   margin-right: 9px;
   vertical-align: -0.05em;
   background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--cyan);
 }
 /* 代码块：深底扫描线 + 左侧发光青条 + 右上切角 */
 .markdown pre {
@@ -323,12 +323,12 @@
   padding: 12px 14px;
   overflow-x: auto;
   background:
-    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.018) 0 1px, transparent 1px 3px),
-    #070512;
+    repeating-linear-gradient(0deg, rgb(var(--white-rgb) / calc(0.018 * var(--fx))) 0 1px, transparent 1px 3px),
+    var(--sunken);
   border: none;
   border-left: 2px solid var(--cyan);
   box-shadow:
-    inset 0 0 0 1px var(--wire),
+    inset 0 0 0 calc(1px * var(--fx)) var(--wire),
     -4px 0 14px -8px var(--cyan);
   clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
 }
@@ -363,8 +363,8 @@
 .markdown :not(pre) > code {
   padding: 1px 5px;
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.07);
-  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.25);
+  background: rgb(var(--cyan-rgb) / 0.07);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--cyan-rgb) / 0.25);
 }
 /* 宽表格自己横向滚动，不撑宽整个消息区：block 才能挂滚动条，max-content 让窄表格仍按内容宽度 */
 .markdown table {
@@ -383,15 +383,15 @@
   color: var(--cyan);
   font-weight: 600;
   background: var(--deck-2);
-  border-bottom: 1px solid rgb(45 226 255 / 0.6);
+  border-bottom: 1px solid rgb(var(--cyan-rgb) / 0.6);
 }
 .markdown a {
   color: var(--cyan);
-  text-decoration-color: rgb(45 226 255 / 0.4);
+  text-decoration-color: rgb(var(--cyan-rgb) / 0.4);
   text-underline-offset: 3px;
 }
 .markdown a:hover {
-  text-shadow: 0 0 8px rgb(45 226 255 / 0.7);
+  text-shadow: 0 0 8px rgb(var(--cyan-rgb) / 0.7);
   text-decoration-color: var(--cyan);
 }
 .markdown blockquote {
@@ -399,12 +399,12 @@
   padding: 4px 12px;
   border-left: 2px solid var(--magenta);
   color: var(--dim);
-  background: rgb(255 61 154 / 0.04);
+  background: rgb(var(--magenta-rgb) / 0.04);
 }
 .markdown hr {
   height: 1px;
   border: none;
-  background: linear-gradient(90deg, var(--cyan), rgb(255 61 154 / 0.5), transparent);
+  background: linear-gradient(90deg, var(--cyan), rgb(var(--magenta-rgb) / 0.5), transparent);
 }
 /* 输出中：末尾闪烁的块光标 */
 .streaming .markdown::after {
@@ -415,7 +415,7 @@
   margin-left: 3px;
   vertical-align: -2px;
   background: var(--cyan);
-  box-shadow: 0 0 10px var(--cyan);
+  box-shadow: 0 0 calc(10px * var(--fx)) var(--cyan);
   animation: cursor-blink 0.9s steps(1) infinite;
 }
 
@@ -428,7 +428,7 @@
   border: none;
   border-left: 2px solid var(--state);
   box-shadow:
-    inset 0 0 0 1px var(--wire),
+    inset 0 0 0 calc(1px * var(--fx)) var(--wire),
     -4px 0 12px -8px var(--state);
   clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
 }
@@ -441,7 +441,7 @@
 .tool-card.error {
   --state: var(--red);
   box-shadow:
-    inset 0 0 0 1px rgb(255 84 112 / 0.45),
+    inset 0 0 0 calc(1px * var(--fx)) rgb(var(--red-rgb) / 0.45),
     -4px 0 14px -6px var(--red);
 }
 /* 运行中：底边一道青光来回扫 */
@@ -466,14 +466,14 @@
   gap: 9px;
   padding: 7px 10px;
   cursor: pointer;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
 }
 .tool-head:hover {
-  background: rgb(45 226 255 / 0.05);
+  background: rgb(var(--cyan-rgb) / 0.05);
 }
 .tool-icon {
   color: var(--cyan);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.6);
 }
 /* 状态标：RUN（闪）/ OK / ERR */
 .tool-status {
@@ -491,7 +491,7 @@
   animation: lost-blink 1s steps(1) infinite;
 }
 .tool-card.error .tool-status {
-  background: rgb(255 84 112 / 0.15);
+  background: rgb(var(--red-rgb) / 0.15);
 }
 .tool-summary {
   flex: 1;
@@ -506,8 +506,8 @@
   padding: 8px 10px;
   border-top: 1px solid var(--wire);
   background:
-    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.015) 0 1px, transparent 1px 3px),
-    #070512;
+    repeating-linear-gradient(0deg, rgb(var(--white-rgb) / calc(0.015 * var(--fx))) 0 1px, transparent 1px 3px),
+    var(--sunken);
 }
 .tool-output,
 .diff {
@@ -520,12 +520,12 @@
   word-break: break-all;
 }
 .diff .del {
-  background: rgb(255 84 112 / 0.12);
-  color: #ff9cad;
+  background: rgb(var(--red-rgb) / 0.12);
+  color: var(--red-soft);
 }
 .diff .add {
-  background: rgb(92 242 176 / 0.1);
-  color: #9cf7cf;
+  background: rgb(var(--mint-rgb) / 0.1);
+  color: var(--mint-soft);
 }
 .todos {
   list-style: none;
@@ -564,7 +564,7 @@
   padding: 5px 10px;
   border: 1px solid var(--wire-hi);
   border-left: 2px solid var(--cyan);
-  background: linear-gradient(90deg, rgb(45 226 255 / 0.07), transparent 60%), var(--deck);
+  background: linear-gradient(90deg, rgb(var(--cyan-rgb) / 0.07), transparent 60%), var(--deck);
   font-size: 12px;
 }
 .agent-bar-title {
@@ -592,9 +592,9 @@
   width: 100%;
   align-self: center;
   padding: 14px 16px;
-  background: linear-gradient(rgb(255 193 77 / 0.06), transparent 60%), var(--deck);
+  background: linear-gradient(rgb(var(--amber-rgb) / 0.06), transparent 60%), var(--deck);
   clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
-  box-shadow: inset 0 0 0 1px rgb(255 193 77 / 0.55);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--amber-rgb) / 0.55);
 }
 .permission-card::before {
   content: "";
@@ -604,7 +604,7 @@
   width: 72px;
   height: 2px;
   background: var(--amber);
-  box-shadow: 0 0 10px var(--amber);
+  box-shadow: 0 0 calc(10px * var(--fx)) var(--amber);
 }
 .permission-title {
   margin-bottom: 6px;
@@ -612,7 +612,7 @@
   font-weight: 600;
 }
 .permission-title b {
-  color: #fff;
+  color: var(--white);
 }
 .question {
   margin: 12px 0;
@@ -628,7 +628,7 @@
   font-size: 11px;
   font-weight: 500;
   color: var(--amber);
-  border: 1px solid rgb(255 193 77 / 0.5);
+  border: 1px solid rgb(var(--amber-rgb) / 0.5);
 }
 .question-options {
   display: flex;
@@ -646,7 +646,7 @@
 }
 .question-options .option.on {
   border-color: var(--magenta);
-  background: rgb(255 61 154 / 0.1);
+  background: rgb(var(--magenta-rgb) / 0.1);
   box-shadow: inset 2px 0 0 var(--magenta);
 }
 .plan-body {
@@ -677,7 +677,7 @@
   background: var(--void);
 }
 .chat-input textarea:focus {
-  box-shadow: 0 0 0 1px var(--cyan), 0 0 18px rgb(45 226 255 / 0.15);
+  box-shadow: 0 0 0 calc(1px * var(--fx)) var(--cyan), 0 0 calc(18px * var(--fx)) rgb(var(--cyan-rgb) / 0.15);
 }
 .chat-input-actions {
   display: flex;
@@ -694,7 +694,7 @@
   font-size: 12px;
   border: 1px solid var(--wire-hi);
   border-left: 2px solid var(--magenta);
-  background: linear-gradient(90deg, rgb(255 61 154 / 0.08), transparent 70%), var(--deck-2);
+  background: linear-gradient(90deg, rgb(var(--magenta-rgb) / 0.08), transparent 70%), var(--deck-2);
 }
 .skill-chip-name {
   cursor: pointer;
@@ -739,7 +739,7 @@
   max-height: 320px;
   overflow: auto;
   border-left: 2px solid var(--cyan);
-  background: rgb(45 226 255 / 0.05);
+  background: rgb(var(--cyan-rgb) / 0.05);
   color: var(--dim);
   font-size: 12.5px;
   white-space: pre-wrap;
@@ -780,7 +780,7 @@
 .chat-queue {
   border: 1px solid var(--wire-hi);
   border-left: 2px solid var(--magenta);
-  background: linear-gradient(90deg, rgb(255 61 154 / 0.07), transparent 60%), var(--deck);
+  background: linear-gradient(90deg, rgb(var(--magenta-rgb) / 0.07), transparent 60%), var(--deck);
   clip-path: polygon(0 0, calc(100% - var(--cut-sm)) 0, 100% var(--cut-sm), 100% 100%, 0 100%);
 }
 .chat-queue-head {
@@ -817,7 +817,7 @@
   border-bottom: none;
 }
 .chat-queue-item.dragging {
-  background: rgb(255 61 154 / 0.12);
+  background: rgb(var(--magenta-rgb) / 0.12);
   box-shadow: inset 2px 0 0 var(--magenta);
 }
 .chat-queue-grip {

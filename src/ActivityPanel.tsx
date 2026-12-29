@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Glyph } from "./LineIcon";
 import { AnalysisView } from "./ActivityAnalysis";
 import type { AuditJump } from "./auditStats";
 import { ask, message } from "./modal";
@@ -198,10 +199,10 @@ function AuditRange({ range, days, onRange }: { range: string; days: [string, nu
       {isDay && (
         <span className="day-step">
           <button className="icon" disabled={!older} title={older ? `前一个有记录的日期：${older}` : "没有更早的记录"} onClick={() => older && onRange(older)}>
-            ‹
+            <Glyph c="‹" />
           </button>
           <button className="icon" disabled={!newer} title={newer ? `后一个有记录的日期：${newer}` : "已是最新"} onClick={() => newer && onRange(newer)}>
-            ›
+            <Glyph c="›" />
           </button>
         </span>
       )}
@@ -324,7 +325,7 @@ function AuditView({
                   <code>{e.tool}</code>
                   {e.privacy && (
                     <i className="audit-pv" title={`隐私网关：${privacySummary(e.privacy)}`}>
-                      ◐
+                      <Glyph c="◐" />
                     </i>
                   )}
                 </span>

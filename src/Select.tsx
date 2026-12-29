@@ -1,6 +1,7 @@
 import { CSSProperties, KeyboardEvent, ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Loading } from "./Loading";
+import { getUiTheme } from "./theme";
 
 /**
  * 工具风格的下拉框，取代原生 <select> / <datalist>（WebView2 里它们的弹出列表无法用 CSS 改）。
@@ -13,7 +14,7 @@ export interface Option<T extends string = string> {
   hint?: string;
 }
 
-const MAX_HEIGHT = 280;
+const MAX_HEIGHT = 400;
 
 /**
  * 计算弹出列表位置：默认在下方，下方放不下且上方更宽裕时翻到上方；带长说明的列表比框宽，右边放不下就往左移。
@@ -25,11 +26,15 @@ function usePopupPosition(anchor: React.RefObject<HTMLElement | null>, list: Rea
     if (!open || !anchor.current) return;
     const place = () => {
       const r = anchor.current!.getBoundingClientRect();
+      // 简约：说明在第二行，列表和框一样宽，长了折行；先限宽再量，位置和高度才准
+      const maxWidth = getUiTheme() === "minimal" ? Math.max(r.width, 300) : undefined;
+      if (maxWidth && list.current) list.current.style.maxWidth = `${maxWidth}px`;
       const below = window.innerHeight - r.bottom - 8;
-      const up = below < 160 && r.top > below;
+      const up = r.top > below && below < Math.min(MAX_HEIGHT, (list.current?.scrollHeight ?? 160) + 4);
       setStyle({
         left: Math.max(8, Math.min(r.left, window.innerWidth - Math.max(r.width, list.current?.offsetWidth ?? 180) - 8)),
         minWidth: r.width,
+        maxWidth,
         maxHeight: Math.min(MAX_HEIGHT, (up ? r.top : below) - 8),
         ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }),
       });

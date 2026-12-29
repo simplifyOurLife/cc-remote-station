@@ -1,7 +1,8 @@
 /** 对话窗格左侧的历史会话列表，以及 /resume 的会话选择框 */
 import { useState } from "react";
+import { Glyph, LineIcon } from "./LineIcon";
 import { ChatSession, resumeCommand } from "./api";
-import { basename } from "./chatShared";
+import { ago, basename } from "./chatShared";
 import { openMenu } from "./ContextMenu";
 import { copyText } from "./copy";
 import { hostDateTime, HostTz, tzLabel } from "./hostTime";
@@ -9,6 +10,7 @@ import { Loading } from "./Loading";
 import { kbd } from "./platform";
 import { RefreshButton } from "./RefreshButton";
 import { Combo } from "./Select";
+import { useMinimal } from "./theme";
 
 export function SessionSidebar(p: {
   listDir: string;
@@ -40,6 +42,7 @@ export function SessionSidebar(p: {
   onAllDirs: () => void;
   onClose: () => void;
 }) {
+  const minimal = useMinimal();
   /** 正在就地重命名的会话（WebView 里的 prompt() 不可靠，改成列表内输入框） */
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const commitRename = () => {
@@ -87,10 +90,11 @@ export function SessionSidebar(p: {
           title="只显示这个目录的历史会话，「新对话」也在这个目录开始"
         />
         <button
-          className="primary"
+          className={minimal ? "new-chat" : "primary"}
           onClick={(e) => p.onNewChat(e.shiftKey)}
-          title={"在左侧的工作目录开始新对话。\n本窗格已有对话时新开一个对话标签，当前对话不受影响；按住 Shift 点击则在本窗格开始（会结束当前对话进程）"}
+          title={"在这里选的工作目录开始新对话。\n本窗格已有对话时新开一个对话标签，当前对话不受影响；按住 Shift 点击则在本窗格开始（会结束当前对话进程）"}
         >
+          {minimal && <LineIcon name="plus" size={18} />}
           新对话
         </button>
       </div>
@@ -100,7 +104,7 @@ export function SessionSidebar(p: {
         {p.sessions?.length === 0 &&
           (p.failed ? (
             <p className="sessions-failed">
-              <b>✕</b> 会话列表读取失败{" "}
+              <b><Glyph c="✕" icon="warn" size={14} /></b> 会话列表读取失败{" "}
               <button className="link" onClick={p.onRefresh}>
                 重试
               </button>
@@ -159,8 +163,8 @@ export function SessionSidebar(p: {
                   </div>
                 )}
                 <div className="row chat-session-meta">
-                  <span className="chat-session-time grow" title={tzLabel(p.tz)}>
-                    {hostDateTime(s.mtime, p.tz)}
+                  <span className="chat-session-time grow" title={minimal ? `${hostDateTime(s.mtime, p.tz)}（${tzLabel(p.tz)}）` : tzLabel(p.tz)}>
+                    {minimal ? ago(s.mtime) : hostDateTime(s.mtime, p.tz)}
                   </span>
                   <span className="chat-session-actions">
                     <button className="icon" title="在新标签打开" onClick={act(() => p.onOpen(s, true))}>

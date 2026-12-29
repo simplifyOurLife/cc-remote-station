@@ -13,7 +13,7 @@
   justify-content: center;
   font-size: 15px;
   color: var(--cyan);
-  background: rgb(10 8 23 / 0.82);
+  background: rgb(var(--void-rgb) / 0.82);
   border: 2px dashed var(--cyan);
   pointer-events: none;
 }
@@ -26,8 +26,8 @@
   padding: 10px;
   border-right: 1px solid var(--wire);
   background:
-    radial-gradient(120% 60% at 0 0, rgb(255 61 154 / 0.07), transparent 60%),
-    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.012) 0 1px, transparent 1px 3px),
+    radial-gradient(120% 60% at 0 0, rgb(var(--magenta-rgb) / 0.07), transparent 60%),
+    repeating-linear-gradient(0deg, rgb(var(--white-rgb) / calc(0.012 * var(--fx))) 0 1px, transparent 1px 3px),
     var(--deck);
 }
 .chat-new {
@@ -51,7 +51,7 @@
   bottom: 12px;
   width: 3px;
   background: var(--magenta);
-  box-shadow: 0 0 8px var(--magenta);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--magenta);
 }
 .chat-sessions-head::after {
   content: "";
@@ -60,8 +60,8 @@
   right: 0;
   bottom: 0;
   height: 1px;
-  background: linear-gradient(90deg, var(--magenta), rgb(45 226 255 / 0.6) 45%, transparent);
-  box-shadow: 0 0 6px rgb(255 61 154 / 0.5);
+  background: linear-gradient(90deg, var(--magenta), rgb(var(--cyan-rgb) / 0.6) 45%, transparent);
+  box-shadow: 0 0 calc(6px * var(--fx)) rgb(var(--magenta-rgb) / 0.5);
 }
 .cs-title {
   flex: 1;
@@ -76,9 +76,9 @@
   letter-spacing: 0.18em;
   color: var(--ink);
   text-shadow:
-    1px 0 rgb(255 61 154 / 0.75),
-    -1px 0 rgb(45 226 255 / 0.65),
-    0 0 10px rgb(255 61 154 / 0.35);
+    1px 0 rgb(var(--magenta-rgb) / 0.75),
+    -1px 0 rgb(var(--cyan-rgb) / 0.65),
+    0 0 calc(10px * var(--fx)) rgb(var(--magenta-rgb) / 0.35);
 }
 .cs-title small {
   font: 9.5px var(--font-mono);
@@ -94,15 +94,15 @@
   padding: 1px 7px;
   font: 600 11px/16px var(--font-mono);
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.08);
-  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.45);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+  background: rgb(var(--cyan-rgb) / 0.08);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--cyan-rgb) / 0.45);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.6);
   clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 0 100%);
 }
 /* 会话列表收起时，工具栏的 ☰ 亮青色，提示可以点开 */
 .sessions-toggle.off {
   color: var(--cyan);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.6);
 }
 .chat-session-list {
   flex: 1;
@@ -125,8 +125,8 @@
   padding: 7px 9px 6px 11px;
   cursor: pointer;
   border-left: 2px solid var(--wire-hi);
-  background: linear-gradient(90deg, rgb(255 255 255 / 0.025), transparent 70%);
-  box-shadow: inset 0 0 0 1px rgb(46 40 82 / 0.7);
+  background: linear-gradient(90deg, rgb(var(--white-rgb) / 0.025), transparent 70%);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--wire-rgb) / 0.7);
   clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
   transition:
     background 0.15s,
@@ -137,14 +137,14 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(100deg, transparent 30%, rgb(45 226 255 / 0.13) 50%, transparent 70%);
+  background: linear-gradient(100deg, transparent 30%, rgb(var(--cyan-rgb) / 0.13) 50%, transparent 70%);
   transform: translateX(-100%);
   pointer-events: none;
 }
 .chat-session:hover {
   border-left-color: var(--cyan);
-  background: linear-gradient(90deg, rgb(45 226 255 / 0.09), rgb(45 226 255 / 0.02) 70%);
-  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.35);
+  background: linear-gradient(90deg, rgb(var(--cyan-rgb) / 0.09), rgb(var(--cyan-rgb) / 0.02) 70%);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--cyan-rgb) / 0.35);
 }
 .chat-session:hover::after {
   animation: session-scan 0.6s ease-out;
@@ -157,15 +157,15 @@
 .chat-session.active {
   border-left: 3px solid var(--magenta);
   background:
-    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.16) 0 1px, transparent 1px 3px),
-    linear-gradient(90deg, rgb(255 61 154 / 0.2), rgb(255 61 154 / 0.05) 65%, transparent);
+    repeating-linear-gradient(0deg, rgb(0 0 0 / calc(0.16 * var(--fx))) 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, rgb(var(--magenta-rgb) / 0.2), rgb(var(--magenta-rgb) / 0.05) 65%, transparent);
   box-shadow:
-    inset 0 0 0 1px rgb(255 61 154 / 0.5),
+    inset 0 0 0 calc(1px * var(--fx)) rgb(var(--magenta-rgb) / 0.5),
     inset 6px 0 12px -6px var(--magenta);
 }
 .chat-session.active .chat-session-title {
-  color: #fff;
-  text-shadow: 0 0 8px rgb(255 61 154 / 0.55);
+  color: var(--white);
+  text-shadow: 0 0 8px rgb(var(--magenta-rgb) / 0.55);
 }
 .chat-session-time {
   font: 10.5px var(--font-mono);
@@ -191,7 +191,7 @@
   font: 600 11px var(--font-mono);
   letter-spacing: 0.08em;
   color: var(--cyan);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.45);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.45);
 }
 .chat-session-list .group-head span {
   overflow: hidden;
@@ -212,7 +212,7 @@
   content: "";
   flex: 1;
   min-width: 12px;
-  border-top: 1px dashed rgb(45 226 255 / 0.3);
+  border-top: 1px dashed rgb(var(--cyan-rgb) / 0.3);
 }
 /* 删除：先闪红、往左滑出，再把高度收起 */
 .chat-session.removing {
@@ -225,8 +225,8 @@
     max-height: 80px;
     opacity: 1;
     transform: none;
-    background: rgb(255 84 112 / 0.18);
-    border-left-color: #ff5470;
+    background: rgb(var(--red-rgb) / 0.18);
+    border-left-color: var(--red);
   }
   55% {
     max-height: 80px;
@@ -276,13 +276,13 @@
 }
 .chat-session-actions button.icon:hover:not(:disabled) {
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.12);
-  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.45);
+  background: rgb(var(--cyan-rgb) / 0.12);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--cyan-rgb) / 0.45);
 }
 .chat-session-actions button.icon.del:hover:not(:disabled) {
-  color: #ff5470;
-  background: rgb(255 84 112 / 0.14);
-  box-shadow: inset 0 0 0 1px rgb(255 84 112 / 0.55), 0 0 8px rgb(255 84 112 / 0.35);
+  color: var(--red);
+  background: rgb(var(--red-rgb) / 0.14);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--red-rgb) / 0.55), 0 0 calc(8px * var(--fx)) rgb(var(--red-rgb) / 0.35);
 }
 .chat-session:hover .chat-session-actions {
   visibility: visible;
@@ -397,7 +397,7 @@ button.mcp-badge.warn:hover:not(:disabled) {
   cursor: pointer;
 }
 .q-chip.clickable:hover {
-  box-shadow: inset 0 0 0 1px rgb(var(--c-rgb) / 0.8), 0 0 8px rgb(var(--c-rgb) / 0.35);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--c-rgb) / 0.8), 0 0 calc(8px * var(--fx)) rgb(var(--c-rgb) / 0.35);
 }
 .dialog.native-panel {
   width: min(640px, 92vw);
@@ -427,7 +427,7 @@ button.mcp-badge.warn:hover:not(:disabled) {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--cyan);
-  border: 1px solid rgb(45 226 255 / 0.4);
+  border: 1px solid rgb(var(--cyan-rgb) / 0.4);
   animation: native-stale-pulse 1.2s ease-in-out infinite;
 }
 @keyframes native-stale-pulse {
@@ -476,19 +476,19 @@ button.mcp-badge.warn:hover:not(:disabled) {
 .meter-bar {
   height: 8px;
   background: var(--void);
-  box-shadow: inset 0 0 0 1px var(--wire);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--wire);
 }
 .meter-bar i {
   display: block;
   height: 100%;
   background: var(--c);
-  box-shadow: 0 0 8px var(--c);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--c);
   transition: width 0.4s ease-out;
 }
 .meter-value {
   text-align: right;
   font-family: var(--font-mono);
-  color: #fff;
+  color: var(--white);
 }
 .meter-note {
   font-size: 12px;
@@ -506,7 +506,7 @@ button.mcp-badge.warn:hover:not(:disabled) {
   margin-bottom: 10px;
   padding: 6px 10px;
   font-size: 12px;
-  background: linear-gradient(90deg, rgb(45 226 255 / 0.08), transparent);
+  background: linear-gradient(90deg, rgb(var(--cyan-rgb) / 0.08), transparent);
   border-left: 2px solid var(--cyan);
 }
 .host-clock b {
@@ -514,7 +514,7 @@ button.mcp-badge.warn:hover:not(:disabled) {
   font-size: 15px;
   color: var(--cyan);
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 8px rgb(45 226 255 / 0.5);
+  text-shadow: 0 0 8px rgb(var(--cyan-rgb) / 0.5);
 }
 .usage-behaviors {
   border-top: 1px solid var(--wire);
@@ -550,14 +550,14 @@ button.mcp-badge.warn:hover:not(:disabled) {
 }
 .ctx-total b {
   font-size: 18px;
-  color: #fff;
+  color: var(--white);
   font-family: var(--font-mono);
 }
 .ctx-bar {
   display: flex;
   height: 14px;
   background: var(--void);
-  box-shadow: inset 0 0 0 1px var(--wire);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--wire);
   overflow: hidden;
   margin-bottom: 12px;
 }
@@ -585,7 +585,7 @@ button.mcp-badge.warn:hover:not(:disabled) {
   height: 9px;
   flex-shrink: 0;
   transform: rotate(45deg);
-  box-shadow: inset 0 0 0 1px var(--wire-hi);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--wire-hi);
 }
 .ctx-cat.deferred,
 .ctx-cat.free,
@@ -627,7 +627,7 @@ button.mcp-badge.warn:hover:not(:disabled) {
 }
 .model-name {
   flex: 0 0 110px;
-  color: #fff;
+  color: var(--white);
 }
 .model-panel .selected .model-name {
   color: var(--cyan);
@@ -777,7 +777,7 @@ button.mcp-badge.warn:hover:not(:disabled) {
 }
 .mcp-state.ok {
   background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--cyan);
 }
 .mcp-state.error {
   background: var(--red);
@@ -787,7 +787,7 @@ button.mcp-badge.warn:hover:not(:disabled) {
 }
 .mcp-name {
   font-weight: 600;
-  color: #fff;
+  color: var(--white);
 }
 .mcp-status-text {
   font-size: 12px;
@@ -842,9 +842,9 @@ button.search-opt.on,
 button.search-opt.on:hover:not(:disabled) {
   color: var(--cyan);
   border-color: var(--cyan);
-  background: rgb(45 226 255 / 0.08);
-  box-shadow: 0 0 10px rgb(45 226 255 / 0.25);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+  background: rgb(var(--cyan-rgb) / 0.08);
+  box-shadow: 0 0 calc(10px * var(--fx)) rgb(var(--cyan-rgb) / 0.25);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.6);
 }
 .chat-search {
   display: flex;
@@ -854,7 +854,7 @@ button.search-opt.on:hover:not(:disabled) {
   padding: 6px 12px;
   border-bottom: 1px solid var(--wire);
 }
-/* 对话列宽度可拖：--chat-width 由 ChatView 写在 .chat-stage 上 */
+/* 对话列宽度可拖：--chat-width 由 ChatView 写在 .chat-main 上 */
 .chat-stage {
   position: relative;
   /* 自成层叠上下文：里面的拖拽把手、导航轨、跳到最新按钮的 z-index 只在对话区内比较，
@@ -892,7 +892,7 @@ button.search-opt.on:hover:not(:disabled) {
   left: 5px;
   width: 2px;
   background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan), 0 0 18px rgb(45 226 255 / 0.4);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--cyan), 0 0 calc(18px * var(--fx)) rgb(var(--cyan-rgb) / 0.4);
   opacity: 0;
   transition: opacity 0.15s;
 }
@@ -937,7 +937,7 @@ button.search-opt.on:hover:not(:disabled) {
   width: 18px;
   opacity: 1;
   background: var(--magenta);
-  box-shadow: 0 0 6px rgb(255 60 172 / 0.6);
+  box-shadow: 0 0 calc(6px * var(--fx)) rgb(var(--magenta-rgb) / 0.6);
 }
 .chat-outline:hover .outline-dash:not(.active) {
   opacity: 0.85;
@@ -952,7 +952,7 @@ button.search-opt.on:hover:not(:disabled) {
   padding: 6px;
   background: var(--void);
   border: 1px solid var(--wire-hi);
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.55), 0 0 0 1px rgb(45 226 255 / 0.08);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.55), 0 0 0 calc(1px * var(--fx)) rgb(var(--cyan-rgb) / 0.08);
   opacity: 0;
   visibility: hidden;
   transform: translate(8px, -50%);
@@ -986,7 +986,7 @@ button.outline-item:hover:not(:disabled) {
 button.outline-item.active {
   color: var(--cyan);
   border-left-color: var(--magenta);
-  background: rgb(45 226 255 / 0.06);
+  background: rgb(var(--cyan-rgb) / 0.06);
 }
 button.outline-item.hit .outline-no {
   color: var(--amber);
@@ -994,7 +994,7 @@ button.outline-item.hit .outline-no {
 .outline-no {
   flex: none;
   min-width: 18px;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 11px;
   opacity: 0.6;
   text-align: right;
@@ -1042,13 +1042,13 @@ button.outline-item.hit .outline-no {
   letter-spacing: 0.06em;
   color: var(--cyan);
   background:
-    linear-gradient(90deg, rgb(255 61 154 / 0.22), transparent 38%),
-    rgb(12 9 30 / 0.96);
+    linear-gradient(90deg, rgb(var(--magenta-rgb) / 0.22), transparent 38%),
+    rgb(var(--void-rgb) / 0.96);
   border: none;
   box-shadow:
-    inset 0 0 0 1px var(--cyan),
+    inset 0 0 0 calc(1px * var(--fx)) var(--cyan),
     inset 3px 0 0 var(--magenta);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.7);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.7);
   clip-path: polygon(var(--cut-sm) 0, 100% 0, 100% calc(100% - var(--cut-sm)), calc(100% - var(--cut-sm)) 100%, 0 100%, 0 var(--cut-sm));
   animation: jump-in 0.42s steps(1, end) both, jump-rise 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
 }
@@ -1057,7 +1057,7 @@ button.outline-item.hit .outline-no {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(100deg, transparent 35%, rgb(255 255 255 / 0.45) 48%, rgb(45 226 255 / 0.5) 52%, transparent 65%);
+  background: linear-gradient(100deg, transparent 35%, rgb(var(--white-rgb) / 0.45) 48%, rgb(var(--cyan-rgb) / 0.5) 52%, transparent 65%);
   transform: translateX(-100%);
   animation: jump-sweep 2.6s ease-in-out 0.5s infinite;
   pointer-events: none;
@@ -1073,9 +1073,9 @@ button.outline-item.hit .outline-no {
   padding: 0;
   font-size: 16px;
   color: var(--cyan);
-  background: rgb(12 9 30 / 0.92);
+  background: rgb(var(--void-rgb) / 0.92);
   border: none;
-  box-shadow: inset 0 0 0 1px var(--wire-hi);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--wire-hi);
   clip-path: polygon(var(--cut-sm) 0, 100% 0, 100% calc(100% - var(--cut-sm)), calc(100% - var(--cut-sm)) 100%, 0 100%, 0 var(--cut-sm));
   animation: jump-rise 0.25s ease-out both;
 }
@@ -1087,7 +1087,7 @@ button.outline-item.hit .outline-no {
 .jump-arrow {
   display: inline-block;
   color: var(--magenta);
-  text-shadow: 0 0 8px rgb(255 61 154 / 0.9);
+  text-shadow: 0 0 8px rgb(var(--magenta-rgb) / 0.9);
   animation: jump-arrow 1s ease-in-out infinite;
 }
 .jump-latest:hover:not(:disabled) {
@@ -1103,10 +1103,10 @@ button.outline-item.hit .outline-no {
 @keyframes jump-glow {
   0%,
   100% {
-    filter: drop-shadow(0 0 4px rgb(45 226 255 / 0.55)) drop-shadow(0 0 12px rgb(45 226 255 / 0.25));
+    filter: drop-shadow(0 0 calc(4px * var(--fx)) rgb(var(--cyan-rgb) / 0.55)) drop-shadow(0 0 calc(12px * var(--fx)) rgb(var(--cyan-rgb) / 0.25));
   }
   50% {
-    filter: drop-shadow(0 0 6px rgb(255 61 154 / 0.75)) drop-shadow(0 0 18px rgb(255 61 154 / 0.35));
+    filter: drop-shadow(0 0 calc(6px * var(--fx)) rgb(var(--magenta-rgb) / 0.75)) drop-shadow(0 0 calc(18px * var(--fx)) rgb(var(--magenta-rgb) / 0.35));
   }
 }
 @keyframes jump-rise {

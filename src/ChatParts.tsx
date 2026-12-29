@@ -1,8 +1,10 @@
 /** 对话窗格里的展示组件：角色标、单条消息、就绪屏、冷启动/等额度提示卡 */
 import { useContext, useEffect, useRef, useState } from "react";
+import { Caret, Glyph } from "./LineIcon";
 import { ChatSession, Host, PermissionMode } from "./api";
 import { agentInfo, ChatState, fileName, isAgentTool, Item, lineCount, quoteTitle, splitPastes, TeamMsg } from "./chatModel";
 import { duration, idleText } from "./chatShared";
+import { MessageFiles } from "./FileCard";
 import { MODES, WINDOWS } from "./ChatStatus";
 import { hostDateTime, hostShortTime, HostTz, tzLabel } from "./hostTime";
 import { Logo } from "./Logo";
@@ -10,7 +12,9 @@ import { Markdown } from "./Markdown";
 import { pctText } from "./quota";
 import { changesHint, changesLabel, type TurnChanges } from "./review";
 import { SkillChip, SkillContext, splitSkill } from "./Skills";
-import { ToolCard } from "./ToolCard";
+import { useMinimal } from "./theme";
+import { ToolCard, ToolStatus } from "./ToolCard";
+import { callText, groupText } from "./toolText";
 import { UserAvatar } from "./UserAvatar";
 
 /** Claude 回复上的角色标：小机器人 + CLAUDE */
@@ -50,11 +54,12 @@ function UserRole({ at, tz }: { at?: number; tz: HostTz | null }) {
 
 /** 消息里的引用：短的直接显示，超过 6 行折叠成第一行，点开看全部 */
 function QuoteBlock({ text }: { text: string }) {
+  const minimal = useMinimal();
   if (lineCount(text) <= 6) return <div className="quote-block">{text}</div>;
   return (
     <details className="quote-block">
       <summary>
-        ❝ {quoteTitle(text)} <span className="muted">· {lineCount(text)} 行</span>
+        {!minimal && "❝ "}{quoteTitle(text)} <span className="muted">· {lineCount(text)} 行</span>
       </summary>
       {text}
     </details>
@@ -64,6 +69,7 @@ function QuoteBlock({ text }: { text: string }) {
 /** 用户消息：引用在最前；粘贴的大段文字显示成可展开的卡片；开头的「/技能名」显示成技能标签 */
 function UserText({ text }: { text: string }) {
   const skills = useContext(SkillContext);
+  const minimal = useMinimal();
   const sk = skills && splitSkill(text, skills.names);
   const s = splitPastes(sk ? sk.rest : text);
   return (
@@ -76,16 +82,17 @@ function UserText({ text }: { text: string }) {
       {s.quotes.map((q, i) => (
         <QuoteBlock key={`q${i}`} text={q} />
       ))}
+      {minimal && <MessageFiles files={s.files} pastes={s.pastes.map((p) => p.body)} />}
       {s.text && <div className="user-text">{s.text}</div>}
-      {s.files.map((path, i) => (
+      {!minimal && s.files.map((path, i) => (
         <div key={`f${i}`} className="paste-block file-line" title={path}>
-          📎 {fileName(path)}
+          <Glyph c="📎" size={13} /> {fileName(path)}
         </div>
       ))}
-      {s.pastes.map((p, i) => (
+      {!minimal && s.pastes.map((p, i) => (
         <details key={i} className="paste-block">
           <summary>
-            📄 {p.name} <span className="muted">· {lineCount(p.body)} 行</span>
+            <Glyph c="📄" size={13} /> {p.name} <span className="muted">· {lineCount(p.body)} 行</span>
           </summary>
           <pre>{p.body}</pre>
         </details>
@@ -145,12 +152,37 @@ function TeamRow({ m, tz }: { m: TeamMsg; tz: HostTz | null }) {
             {hostShortTime(m.at / 1000, tz)}
           </span>
         )}
-        {more && <span className="team-toggle">{open ? "▾" : "▸"}</span>}
+        {more && <span className="team-toggle"><Caret open={open} /></span>}
       </div>
       {open && m.text && (
         <div className="team-body">
           {m.status === "failed" && m.reason && <div className="team-reason">{m.reason}</div>}
           <Markdown text={m.text} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 压缩点（简约）：一条横线，中间写「上下文已压缩」；有摘要的点开看 */
+export function CompactDivider(p: { itemKey: string; hit: string; compact: { pre?: number; summary?: string } }) {
+  const [open, setOpen] = useState(false);
+  const { pre, summary } = p.compact;
+  const label = `上下文已压缩${pre ? ` · 压缩前约 ${Math.round(pre / 1000)}k` : ""}`;
+  return (
+    <div data-key={p.itemKey} className={`compact-divider${p.hit}`}>
+      <div className="compact-line">
+        {summary ? (
+          <button onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "收起摘要" : "看 Claude 留下的摘要"}>
+            {label} <Caret open={open} />
+          </button>
+        ) : (
+          <span title="更早的细节 Claude 可能记不清了">{label}</span>
+        )}
+      </div>
+      {open && summary && (
+        <div className="compact-summary">
+          <Markdown text={summary} />
         </div>
       )}
     </div>
@@ -177,20 +209,33 @@ export function ChatMessage(p: {
 }) {
   const { item, tz } = p;
   const changed = p.changes?.files;
+  // 简约：你发的图片排成一行方形缩略图，点开看原图
+  const minimal = useMinimal();
+  const thumbs = minimal && item.kind === "user" ? item.blocks.flatMap((b) => (b.type === "image" ? [b.src] : [])) : [];
   return (
     <div data-key={item.key} className={`chat-msg ${item.kind}${p.showRole ? " first" : ""}${p.hit}`} onContextMenu={p.onMenu}>
       {p.showRole && (item.kind === "assistant" ? <ClaudeRole /> : <UserRole at={item.at} tz={tz} />)}
       <div className="msg-actions">
         <button className="icon" title="复制这条消息" onClick={p.onCopy}>
-          ⧉
+          <Glyph c="⧉" />
         </button>
       </div>
       {item.kind === "user" && item.steer && (
         <div className="steer-tag" title="回答进行中发的，没有中断：Claude 在这一轮里、下一次工具调用前后看到">
-          ↪ 插话
+          <Glyph c="↪" size={13} /> 插话
+        </div>
+      )}
+      {thumbs.length > 0 && (
+        <div className="attach-cards">
+          {thumbs.map((src, i) => (
+            <div key={i} className="attach-image">
+              <img src={src} title="点击查看大图" onClick={() => p.onImage(src)} />
+            </div>
+          ))}
         </div>
       )}
       {item.blocks.map((b, i) => {
+        if (b.type === "image" && thumbs.length) return null;
         if (b.type === "text") return item.kind === "user" ? <UserText key={i} text={b.text} /> : <Markdown key={i} text={b.text} />;
         if (b.type === "image") return <img key={i} className="chat-image" src={b.src} title="点击查看大图" onClick={() => p.onImage(b.src)} />;
         if (b.type === "thinking")
@@ -209,7 +254,7 @@ export function ChatMessage(p: {
       )}
       {item.kind === "assistant" && item.done && changed && (
         <button className="turn-changes" title={[...changed.map((f) => f.path), changesHint(p.changes!)].filter(Boolean).join("\n")} onClick={p.onReview}>
-          ✎ 本轮改了{changesLabel(changed)}
+          <Glyph c="✎" size={14} /> 本轮改了{changesLabel(changed)}
           <span className="add">+{changed.reduce((n, f) => n + f.add, 0)}</span>
           <span className="del">−{changed.reduce((n, f) => n + f.del, 0)}</span>
           <span className="turn-changes-go">审查 ›</span>
@@ -252,7 +297,11 @@ export function ToolGroup(p: {
   // 后台子代理的「已启动」回执不算完成
   const state = (c: (typeof calls)[number]) =>
     isAgentTool(c.name) ? agentInfo(p.results[c.id], p.tasks[c.id]) : { running: !p.results[c.id], failed: !!p.results[c.id]?.isError };
-  const pending = calls.filter((c) => state(c).running).length;
+  const live = calls.filter((c) => state(c).running);
+  const pending = live.length;
+  // 简约：做的时候写当前这一步「正在运行 npx tsc」，做完写汇总「写入 1 个文件，运行 3 条命令」
+  const minimal = useMinimal();
+  const now = minimal && pending ? callText(live[pending - 1].name, live[pending - 1].input) : null;
   const failed = calls.filter((c) => state(c).failed).length;
   const shown = open || p.forceOpen;
   return (
@@ -260,11 +309,22 @@ export function ToolGroup(p: {
       {p.showRole && <ClaudeRole />}
       <div className={`tool-card tool-group-card ${pending ? "pending" : failed ? "error" : "ok"}`}>
         <div className="tool-head" onClick={() => setOpen(!shown)} title={shown ? "收起" : "展开每次调用"}>
-          <span className="tool-icon">{shown ? "▾" : "▸"}</span>
-          <b>{calls.length} 次工具调用</b>
-          <span className="tool-summary">{names}</span>
+          <span className="tool-icon"><Caret open={shown} /></span>
+          {now ? (
+            <>
+              <b>正在{now.act === "agent" ? "运行子代理" : now.verb}</b>
+              <span className="tool-summary">{now.target}</span>
+            </>
+          ) : minimal ? (
+            <b className="tool-group-sum">{groupText(calls)}</b>
+          ) : (
+            <>
+              <b>{calls.length} 次工具调用</b>
+              <span className="tool-summary">{names}</span>
+            </>
+          )}
           {failed > 0 && <span className="tool-group-err">{failed} 次失败</span>}
-          <span className="tool-status">{pending ? "RUN" : failed ? "ERR" : "OK"}</span>
+          {!now && <ToolStatus status={pending ? "pending" : failed ? "error" : "ok"} />}
         </div>
       </div>
       {shown && <div className="tool-group-body">{p.children}</div>}
@@ -371,7 +431,7 @@ export function ReadyScreen(p: {
             {p.recent.map((s) => (
               <li key={s.sessionId}>
                 <button onClick={() => p.onOpen(s)} title={`继续这个会话\n${p.titles[s.sessionId] ?? s.title}`}>
-                  <span className="ar">▸</span>
+                  <span className="ar"><Caret open={false} /></span>
                   <span className="t">{p.titles[s.sessionId] ?? s.title}</span>
                   <time title={tzLabel(tz)}>{hostDateTime(s.mtime, tz)}</time>
                 </button>
@@ -437,7 +497,7 @@ export function LimitAskCard(p: {
       <ul className="limit-options">
         {options.map((o, i) => (
           <li key={o.key} className={i === index ? "active" : ""} onMouseEnter={() => setIndex(i)} onClick={() => choose(i)}>
-            <span className="limit-caret">{i === index ? "▸" : " "}</span>
+            <span className="limit-caret">{i === index ? <Caret open={false} /> : " "}</span>
             <b>{o.label}</b>
             <span className="muted">{o.hint}</span>
           </li>
@@ -491,7 +551,7 @@ export function ColdNotice(p: {
   return (
     <div className={`cold-notice${p.armed ? " armed" : ""}${p.heavy ? " heavy" : ""}`}>
       <div className="cold-text">
-        {p.heavy && <div className="cold-head">⚠ 大会话冷启动：下一条消息会把整段上下文重新写入缓存</div>}
+        {p.heavy && <div className="cold-head"><Glyph c="⚠" size={14} /> 大会话冷启动：下一条消息会把整段上下文重新写入缓存</div>}
         此会话上下文约 <b>{Math.round(p.tokens / 1000)}k</b> tokens，已闲置 {idleText(p.idleMs)}，缓存已过期
         <span
           title={
@@ -507,7 +567,7 @@ export function ColdNotice(p: {
           先压缩成摘要约 <b>{pctText(p.compactPct)}</b>
         </span>
         ，之后每轮也更省，但细节只剩摘要；不需要旧上下文的话，新开会话不消耗额度。
-        {p.armed && <div className="cold-armed">⚠ 消息还没发出。再按一次发送（Enter）就按冷启动计费发出去。</div>}
+        {p.armed && <div className="cold-armed"><Glyph c="⚠" size={14} /> 消息还没发出。再按一次发送（Enter）就按冷启动计费发出去。</div>}
       </div>
       <div className="cold-actions">
         <button onClick={p.onCompact} title={p.hasDraft ? "先 /compact，压完自动发出输入框里的消息" : "执行 /compact；压缩期间发的消息会候补，压完自动发出"}>

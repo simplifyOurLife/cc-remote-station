@@ -1,11 +1,13 @@
 /** 技能：目录合并、输入框上方的技能选择器、消息里的技能标签、Skill 工具卡片的说明 */
 import { createContext, RefObject, useContext, useMemo, useState } from "react";
+import { Glyph } from "./LineIcon";
 import type { SkillFile } from "./api";
 import type { SkillDoc, SlashCommand } from "./chatModel";
 import { FileLinkContext } from "./fileLinks";
 import { Loading } from "./Loading";
 import { Markdown } from "./Markdown";
 import { PopupMenu } from "./PopupMenu";
+import { useMinimal } from "./theme";
 
 export const SKILL_ICON = "✺";
 
@@ -100,14 +102,15 @@ export const SkillContext = createContext<SkillLinks | null>(null);
 
 export function SkillChip({ name, onRemove }: { name: string; onRemove?: () => void }) {
   const links = useContext(SkillContext);
+  const minimal = useMinimal();
   return (
     <span className="skill-chip">
       <span className="skill-chip-name" title="查看技能说明" onClick={() => links?.open(name)}>
-        {SKILL_ICON} 技能 <b>{name}</b>
+        <Glyph c={SKILL_ICON} size={13} /> {!minimal && "技能 "}<b>{name}</b>
       </span>
       {onRemove && (
         <button className="icon" title="不用这个技能" onClick={onRemove}>
-          ×
+          <Glyph c="×" />
         </button>
       )}
     </span>

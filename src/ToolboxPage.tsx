@@ -1,8 +1,11 @@
 import { FormEvent, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Caret, Glyph } from "./LineIcon";
 import { api, BUILTIN_CLOUD_NAME, BUILTIN_NAME, defaultCloudName, errorText, KeyValue, ToolboxItem, ToolboxTest, ToolBrief } from "./api";
 import { ask } from "./modal";
 import { NumberInput } from "./NumberInput";
+import { EnableSwitch, Switch } from "./SetRow";
+import { getUiTheme } from "./theme";
 import { freePort, ToolboxImport } from "./ToolboxImport";
 
 /** 测试结果只留在内存里：切换页面不丢，重启后重新测。按来源配置（命令、地址、请求头等）记：
@@ -232,15 +235,15 @@ export function ToolboxPage({
     <section className="page-card toolbox">
       <div className="card-head">
         <div>
-          <h3>其他 MCP</h3>
-          <p className="muted">每个工具带一份主机默认映射（→ 名称 :云端端口）。哪台主机用哪些，在主机的「MCP 工具」里选。</p>
+          <h3 className="dup">其他 MCP</h3>
+          <p className="muted">每个工具带一份默认映射（→ 名称 :云端端口）；哪台主机用哪些，在主机的「MCP 工具」里选。</p>
         </div>
         <div className="card-head-actions">
           <button onClick={() => setImporting(true)} title="从本机 Claude Code / Claude Desktop / Cursor 的配置里批量导入">
-            ↓ 从本机导入
+            <Glyph c="↓" icon="download" size={14} /> 从本机导入
           </button>
-          <button className="primary" onClick={() => setEditing("new")}>
-            ＋ 添加 MCP
+          <button className={getUiTheme() === "minimal" ? "" : "primary"} onClick={() => setEditing("new")}>
+            <Glyph c="＋" size={14} /> 添加 MCP
           </button>
         </div>
       </div>
@@ -266,20 +269,15 @@ export function ToolboxPage({
                     {testing.has(sourceKey(item)) ? "测试中…" : "测试"}
                   </button>
                   <button onClick={() => setEditing(item)}>编辑</button>
-                  <label className="checkbox toolbox-switch" title="停用后云端暂时用不了它，不用重新配置主机">
-                    <input
-                      type="checkbox"
-                      checked={item.enabled}
-                      onChange={(e) => {
-                        const enabled = e.target.checked;
-                        save((cur) => cur.map((i) => (i.name === item.name ? { ...i, enabled } : i))).catch(() => {});
-                      }}
-                    />
-                    启用
-                  </label>
-                  <button className="icon" title="删除" onClick={() => remove(item)}>
-                    ×
+                  <button className="icon tool-del" title="删除" onClick={() => remove(item)}>
+                    <Glyph c="×" icon="trash" />
                   </button>
+                  <EnableSwitch
+                    name={item.name}
+                    title="停用后云端暂时用不了它，不用重新配置主机"
+                    checked={item.enabled}
+                    onChange={(enabled) => save((cur) => cur.map((i) => (i.name === item.name ? { ...i, enabled } : i))).catch(() => {})}
+                  />
                 </div>
               </div>
               <div className="tool-row-meta">
@@ -291,7 +289,7 @@ export function ToolboxPage({
                 </button>
                 {result ? (
                   <button className="link" onClick={() => toggleOpen(item.name)}>
-                    {result.tools.length} 个工具 {isOpen ? "▴" : "▾"}
+                    {result.tools.length} 个工具 <Caret open={isOpen} neon={["▴", "▾"]} />
                   </button>
                 ) : (
                   <span className="muted">未测试</span>
@@ -478,7 +476,7 @@ function ToolboxForm({
           <span className="upd-tag">{initial ? "EDIT TOOL" : "NEW TOOL"}</span>
           <h3>{initial ? `编辑 ${initial.name}` : "添加 MCP"}</h3>
           <button type="button" className="he-close" onClick={onCancel} title="关闭（Esc）">
-            ×
+            <Glyph c="×" />
           </button>
         </div>
         {/* 实时显示映射：本机来源 ⇄ 云主机端口 · Claude 里的名字 */}
@@ -548,13 +546,13 @@ function ToolboxForm({
                     <textarea rows={2} value={headersText} onChange={(e) => setHeadersText(e.target.value)} placeholder={"可选，每行一个\nAuthorization: Bearer xxxx"} spellCheck={false} />
                     <small className="muted">本机转发时加上，不发到云端（旧版 SSE 除外）</small>
                   </label>
-                  <label className="he-opt span2">
+                  <div className="he-opt span2">
                     <span>
                       <b>旧版 SSE 协议</b>
                       <small>地址一般以 /sse 结尾；不确定时先关着，测试失败再试。打开后直接转发，不过隐私网关</small>
                     </span>
-                    <input type="checkbox" className="set-switch" checked={legacySse} onChange={(e) => setLegacySse(e.target.checked)} />
-                  </label>
+                    <Switch label="旧版 SSE 协议" checked={legacySse} onChange={setLegacySse} />
+                  </div>
                 </>
               )}
             </div>

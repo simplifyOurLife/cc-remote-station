@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { Caret, Glyph } from "./LineIcon";
 import { Entry, kindOf, kindLabel, summarize } from "./ActivityPanel";
 import { api, ChatSession, commandModeLabel, ConnState, forwardState, Host, McpHostStatus, Settings } from "./api";
+import { ago } from "./chatShared";
 import { Checklist } from "./Checklist";
 import { localDay } from "./DayPicker";
 import type { McpGroup } from "./McpPage";
@@ -9,6 +11,7 @@ import { Logo } from "./Logo";
 import { Step } from "./onboarding";
 import { kbd } from "./platform";
 import { PopupMenu } from "./PopupMenu";
+import { getUiTheme } from "./theme";
 
 // 最多列这么多；窗口不够高时多出来的由 CSS 媒体查询藏掉（窗口一变立刻生效，不等重新渲染）
 const MAX_HOSTS = 8;
@@ -66,14 +69,6 @@ function customTitles(): Record<string, string> {
   }
 }
 
-function ago(mtime: number) {
-  const s = Math.max(0, Date.now() / 1000 - mtime);
-  if (s < 60) return "刚刚";
-  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
-  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
-  if (s < 86400 * 30) return `${Math.floor(s / 86400)} 天前`;
-  return new Date(mtime * 1000).toLocaleDateString();
-}
 
 /**
  * 工作区没有标签时的启动台：左栏「接着聊」是主角，右栏是紧凑的主机芯片（和主机页同一套状态）。
@@ -143,7 +138,7 @@ export function Launchpad({
   // 双击主机接入：装了 Claude 开对话，否则开终端；先播一下接入动画
   const jackIn = (h: Host) => {
     const open = () => (h.claude ? onChat(h) : onTerminal(h));
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return open();
+    if (getUiTheme() === "minimal" || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return open();
     setJacking(h.id);
     setTimeout(() => {
       setJacking(null);
@@ -168,8 +163,8 @@ export function Launchpad({
         </div>
         <span className="grow" />
         {claudeHosts.length > 0 && (
-          <button ref={newBtn} className="primary launchpad-new" title={kbd("Ctrl+Alt+N")} onClick={newChat}>
-            ＋ 新对话
+          <button ref={newBtn} className={getUiTheme() === "minimal" ? "" : "primary launchpad-new"} title={kbd("Ctrl+Alt+N")} onClick={newChat}>
+            <Glyph c="＋" size={14} /> 新对话
           </button>
         )}
         {pick && (
@@ -246,7 +241,7 @@ export function Launchpad({
                   return (
                     <li key={`${r.host.id}/${r.sessionId}`}>
                       <button onClick={() => onChat(r.host, r)} onMouseEnter={() => api.hostPreconnect(r.host.id)} title={`${title}\n${r.host.name}:${r.cwd}`}>
-                        <span className="ar">▸</span>
+                        <span className="ar"><Caret open={false} /></span>
                         <span className="t">{title}</span>
                         <span className="h">{r.host.name}</span>
                         <time>{ago(r.mtime)}</time>
@@ -303,7 +298,7 @@ export function Launchpad({
             </div>
             <div className="launchpad-hosts-foot">
               <button className="link" onClick={onAddHost}>
-                ＋ 添加主机
+                <Glyph c="＋" size={14} /> 添加主机
               </button>
               <button className="link" onClick={onImport}>
                 从 ssh config 导入

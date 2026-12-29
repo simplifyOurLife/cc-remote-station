@@ -1,9 +1,11 @@
 import type { ITheme } from "@xterm/xterm";
 import { kbd, modKey } from "./platform";
+import type { UiTheme } from "./theme";
 
 export interface TerminalPrefs {
   fontFamily: string;
   fontSize: number;
+  /** neon = 跟随界面主题（见 terminalTheme） */
   theme: "neon" | "dark" | "light";
   scrollback: number;
   /** 预测回显：网络延迟高时，打的字先在本地显示，云端回显后校正 */
@@ -157,7 +159,11 @@ export function setFileAlert(v: FileAlert) {
   }
 }
 
-export const themes: Record<TerminalPrefs["theme"], ITheme> = {
+/** 终端实际用的配色：选「跟随界面」时，霓虹界面配霓虹、简约界面配简约 */
+export const terminalTheme = (theme: TerminalPrefs["theme"], ui: UiTheme): ITheme =>
+  theme === "neon" && ui === "minimal" ? themes.minimal : themes[theme];
+
+const themes: Record<TerminalPrefs["theme"] | "minimal", ITheme> = {
   // 与界面同一套夜间配色：紫黑底、青电光标、洋红选区，ANSI 色调成霓虹但保证在深底上可读
   neon: {
     background: "#0a0817",
@@ -181,6 +187,30 @@ export const themes: Record<TerminalPrefs["theme"], ITheme> = {
     brightMagenta: "#ff7ab8",
     brightCyan: "#8cf0ff",
     brightWhite: "#ffffff",
+  },
+  // 简约界面：底色和界面一致的暖灰，ANSI 色压低饱和度
+  minimal: {
+    background: "#262624",
+    foreground: "#e3e0d6",
+    cursor: "#f0eee6",
+    cursorAccent: "#262624",
+    selectionBackground: "#ffffff2e",
+    black: "#3c3b38",
+    red: "#e5776d",
+    green: "#8fb573",
+    yellow: "#d9a94e",
+    blue: "#7fa6d6",
+    magenta: "#c793c4",
+    cyan: "#77b5b3",
+    white: "#c2c0b6",
+    brightBlack: "#85837b",
+    brightRed: "#f0968d",
+    brightGreen: "#a9cc8e",
+    brightYellow: "#e8c276",
+    brightBlue: "#a0c0e6",
+    brightMagenta: "#d9aed6",
+    brightCyan: "#97cccb",
+    brightWhite: "#faf9f5",
   },
   dark: {
     background: "#14161b",

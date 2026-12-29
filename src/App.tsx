@@ -13,11 +13,14 @@ import { HostForm } from "./HostForm";
 import { HostsPage } from "./HostsPage";
 import { HostMcpDialog, McpTab } from "./HostMcpDialog";
 import { ImportDialog } from "./ImportDialog";
+import { ChatIcon, Glyph, LineIcon } from "./LineIcon";
 import { Logo } from "./Logo";
 import { defaultPrefs, mergePrefs, UiPrefs } from "./prefs";
 import { PaneControl, TerminalView, tmuxSession } from "./TerminalView";
 import { TmuxDialog } from "./TmuxDialog";
 import { TooltipLayer } from "./Tooltip";
+import { TerminalIcon } from "./TerminalIcon";
+import { useMinimal } from "./theme";
 import { TitleBar } from "./TitleBar";
 import { PopupMenu } from "./PopupMenu";
 import { SshPromptHost } from "./SshPrompt";
@@ -171,7 +174,12 @@ function toggled(s: ReadonlySet<string>, key: string, on: boolean): ReadonlySet<
 
 export default function App() {
   const [page, setPage] = useState<Page>("hosts");
-  const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("terminal");
+  const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>("appearance");
+  const minimal = useMinimal();
+  /** 简约主题：左侧导航里放会话列表的位置，由当前对话窗格画进来 */
+  const [sideSlot, setSideSlot] = useState<HTMLElement | null>(null);
+  /** 简约主题：左下角放额度的位置，同样由当前对话窗格画进来（导航收起时也在） */
+  const [quotaSlot, setQuotaSlot] = useState<HTMLElement | null>(null);
   const [mcpGroup, setMcpGroup] = useState<McpGroup>("builtin");
   const [hosts, setHosts] = useState<Host[]>([]);
   const [tabs, setTabs] = useState<Tab[]>([]);
@@ -759,6 +767,8 @@ export default function App() {
   }, [activeKey, tabs.length, page]);
 
   const activeTab = tabs.find((t) => t.key === activeKey);
+  /** 会话列表归哪个窗格：选中的是对话就是它，否则取本标签的第一个对话 */
+  const sidePane = (activeTab?.panes.find((p) => p.key === activeTab.activePane && p.kind === "chat") ?? activeTab?.panes.find((p) => p.kind === "chat"))?.key;
   const onDesktop = activeTab?.panes.find((p) => p.key === activeTab.activePane)?.kind === "desktop";
 
   // 全局快捷键（捕获阶段，抢在 xterm 之前）：只用 F 键 / Ctrl+Alt / Ctrl+Shift / Alt+方向 这类不占 shell 的组合
@@ -806,7 +816,7 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <TitleBar crumbs={crumbs} />
+      <TitleBar crumbs={minimal ? crumbs.slice(0, 1) : crumbs} onToggleRail={minimal ? toggleRail : undefined} />
       <div className="app">
       <nav className={`rail ${railCollapsed ? "collapsed" : ""}`} aria-label="主导航">
         <div className="rail-brand" title={railCollapsed ? "cc-remote-station · 让云端 Claude 操作这台电脑" : undefined}>
@@ -871,28 +881,32 @@ export default function App() {
             </span>
           ),
         )}
-        <div className="grow" />
-        {updater.current && (
-          <button
-            className="rail-ver"
-            title="当前版本，点击检查更新、查看版本记录"
-            onClick={() => {
-              setSettingsGroup("about");
-              setPage("settings");
-              updater.check();
-            }}
-          >
-            v{updater.current}
-          </button>
-        )}
+        {minimal && !railCollapsed ? <div className="rail-sessions" ref={setSideSlot} /> : <div className="grow" />}
+        {/* 霓虹主题这层不参与布局 */}
+        <div className="rail-foot">
+          {minimal && <div className="rail-quota" ref={setQuotaSlot} />}
+          {updater.current && (
+            <button
+              className="rail-ver"
+              title="当前版本，点击检查更新、查看版本记录"
+              onClick={() => {
+                setSettingsGroup("about");
+                setPage("settings");
+                updater.check();
+              }}
+            >
+              v{updater.current}
+            </button>
+          )}
+        </div>
       </nav>
 
       <main className="main">
         {error && (
           <div className="app-error">
             {error}
-            <button className="icon" onClick={() => setError("")}>
-              ×
+            <button className="icon" title="关闭" onClick={() => setError("")}>
+              <Glyph c="×" />
             </button>
           </div>
         )}
@@ -992,7 +1006,7 @@ export default function App() {
                   ) : (
                     // 用图标区分，省掉类型文字：小机器人 = 对话，显示器 = 远程桌面，>_ = 终端
                     <span className={`tab-kind ${t.panes[0].kind}`} title={kindName(t.panes[0].kind)}>
-                      {t.panes[0].kind === "chat" ? <Logo size={14} /> : t.panes[0].kind === "desktop" ? <DesktopIcon /> : ">_"}
+                      {t.panes[0].kind === "chat" ? <ChatIcon size={14} /> : t.panes[0].kind === "desktop" ? <DesktopIcon /> : minimal ? <TerminalIcon size={14} /> : ">_"}
                     </span>
                   )}
                   <span className="tab-title">
@@ -1007,14 +1021,14 @@ export default function App() {
                       closeTab(t.key);
                     }}
                   >
-                    ×
+                    <Glyph c="×" />
                   </button>
                 </div>
                 );
               })}
               <div className="new-tab">
                 <button ref={newTabBtn} className="icon" title="新建标签" onClick={() => setShowNewTab(!showNewTab)}>
-                  ＋
+                  <Glyph c="＋" />
                 </button>
                 {/* 挂到 body：标签栏是横向滚动区，菜单放里面会被裁成 36px 高 */}
                 {showNewTab && (
@@ -1024,11 +1038,11 @@ export default function App() {
                       <div key={h.id} className="menu-item new-tab-row" onMouseEnter={() => api.hostPreconnect(h.id)}>
                         <span className="grow">{h.name}</span>
                         {h.claude && (
-                          <button className="primary" onClick={() => openTab(h, undefined, "chat")}>
+                          <button className={minimal ? "" : "primary"} onClick={() => openTab(h, undefined, "chat")}>
                             对话
                           </button>
                         )}
-                        <button className={h.claude ? "" : "primary"} onClick={() => openTab(h)}>
+                        <button className={h.claude || minimal ? "" : "primary"} onClick={() => openTab(h)}>
                           终端
                         </button>
                       </div>
@@ -1050,7 +1064,7 @@ export default function App() {
               <div className={`tab-tools${onDesktop ? " on-desktop" : ""}`}>
                 {onDesktop && <div className="desktop-tools" ref={setDeskTools} />}
                 <button className="act-btn" title="分屏：在当前窗格旁边开终端或对话、排成网格" onClick={(e) => splitMenu(e, activeTab, activeTab.activePane)}>
-                  <i>⊞</i>
+                  <i>{minimal ? <LineIcon name="split" /> : "⊞"}</i>
                   <span>分屏</span>
                 </button>
                 {/* 桌面里没有命令行可发 */}
@@ -1061,7 +1075,7 @@ export default function App() {
                     title="快捷命令：一键发送到当前终端，对话里则填进输入框（在「设置」里编辑）"
                     onClick={() => setShowSnippets((s) => !s)}
                   >
-                    <i>⚡</i>
+                    <i>{minimal ? <LineIcon name="bolt" /> : "⚡"}</i>
                     <span>快捷命令</span>
                   </button>
                   {showSnippets && (
@@ -1118,21 +1132,21 @@ export default function App() {
                         onContextMenu={(e) => splitMenu(e, t, p.key)}
                         title="拖到别的窗格上重新排列，双击放大 / 还原，中键点击关闭"
                       >
-                        <span className="pane-bar-kind">{p.kind === "chat" ? "◆" : p.kind === "desktop" ? <DesktopIcon size={14} /> : "▸"} {kindName(p.kind)}</span>
+                        <span className="pane-bar-kind">{p.kind === "desktop" ? <DesktopIcon size={14} /> : minimal ? null : p.kind === "chat" ? "◆" : "▸"} {kindName(p.kind)}</span>
                         <span className="pane-bar-index">#{idx + 1}</span>
                         <div className="grow" />
                         <button className="icon pane-bar-extra" title="分屏" onClick={(e) => splitMenu(e, t, p.key)}>
-                          ⊞
+                          <Glyph c="⊞" />
                         </button>
                         <button className="icon pane-bar-extra" title={zoomed ? "还原" : "放大这个窗格"} onClick={() => toggleZoom(t.key, p.key)}>
-                          {zoomed ? "❐" : "□"}
+                          <Glyph c={zoomed ? "❐" : "□"} />
                         </button>
                         <button
                           className="icon pane-close"
                           title={p.kind ? `关闭这个${kindName(p.kind)}窗格` : kbd("关闭这个终端窗格（Ctrl+Shift+W）")}
                           onClick={() => askClosePane(t, p)}
                         >
-                          ✕
+                          <Glyph c="✕" />
                         </button>
                       </div>
                     )}
@@ -1143,6 +1157,11 @@ export default function App() {
                       visible={page === "workspace" && t.key === activeKey}
                       focused={p.key === t.activePane}
                       onFocus={() => t.activePane !== p.key && patchTab(t.key, { activePane: p.key })}
+                      sideSlot={t.key === activeKey && p.key === sidePane ? sideSlot : null}
+                      quotaSlot={t.key === activeKey && p.key === sidePane ? quotaSlot : null}
+                      onToggleRail={toggleRail}
+                      onReveal={() => setPage("workspace")}
+                      title={p.title}
                       onTitle={(title) => patchTab(t.key, (tab) => ({ title, panes: tab.panes.map((x) => (x.key === p.key ? { ...x, title } : x)) }))}
                       onAttention={() => (t.key !== activeKey || page !== "workspace") && patchTab(t.key, { attention: true })}
                       onRunning={(on) => setPaneRunning(p.key, on)}

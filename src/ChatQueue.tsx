@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Glyph } from "./LineIcon";
 import { collapsePastes } from "./chatModel";
 import { isSendKey } from "./prefs";
 
@@ -108,29 +109,29 @@ export function ChatQueue(p: {
             ) : (
               <div className="chat-queue-text" title="双击编辑" onDoubleClick={() => edit(q)}>
                 {collapsePastes(q.text) || <span className="muted">（仅图片）</span>}
-                {q.images.length > 0 && <span className="chat-queue-img">🖼 {q.images.length}</span>}
+                {q.images.length > 0 && <span className="chat-queue-img"><Glyph c="🖼" size={13} /> {q.images.length}</span>}
               </div>
             )}
             <div className="chat-queue-ops">
               <button className="icon" title="上移" disabled={i === 0} onClick={() => move(i, i - 1)}>
-                ↑
+                <Glyph c="↑" />
               </button>
               <button className="icon" title="下移" disabled={i === p.items.length - 1} onClick={() => move(i, i + 1)}>
-                ↓
+                <Glyph c="↓" />
               </button>
               <button className="icon" title="编辑（Enter 保存，Esc 取消）" onClick={() => edit(q)}>
-                ✎
+                <Glyph c="✎" />
               </button>
               {p.running && (
                 <button className="icon" title="插话：不中断，插进正在进行的这一轮，Claude 在下一次工具调用前后看到" onClick={() => p.onSteer(q.id)}>
-                  ↪
+                  <Glyph c="↪" />
                 </button>
               )}
               <button className="icon" title="中断当前回答，立即发送这条" onClick={() => p.onSendNow(q.id)}>
-                ⚡
+                <Glyph c="⚡" />
               </button>
               <button className="icon danger" title="删除" onClick={() => p.onChange(p.items.filter((x) => x !== q))}>
-                ×
+                <Glyph c="×" icon="trash" />
               </button>
             </div>
           </div>

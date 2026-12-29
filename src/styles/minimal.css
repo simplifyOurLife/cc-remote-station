@@ -1,0 +1,2815 @@
+/* ---------- 简约主题（设置 → 外观；theme.ts 在 <html> 上写 data-theme="minimal"） ----------
+ * 暖灰底、一种点缀色（陶土橙：主按钮、未读、选中的开关），绿/黄/红只表示状态。没有光效、切角、扫描线。
+ * 大部分靠改变量完成；--fx: 0 关掉所有光晕和扫描线。后面只写变量改不了的。整份都在 html[data-theme="minimal"] 里 */
+
+html[data-theme="minimal"] {
+  --void: #262624;
+  --deck: #262624;
+  --deck-2: #30302e;
+  --deck-3: #3c3b38;
+  --wire: #3a3936;
+  --wire-hi: #55534d;
+  /* 正文用柔一点的米白，标题才用最亮的一档 */
+  --ink: #dedcd2;
+  --dim: #a09e95;
+  --cyan: #dedcd2;
+  --magenta: #d97757;
+  --amber: #d9a94e;
+  --red: #e5776d;
+  --mint: #8fb573;
+
+  --void-rgb: 38 38 36;
+  --deck-rgb: 42 41 39;
+  --deck-2-rgb: 48 48 46;
+  --wire-rgb: 58 57 54;
+  --wire-hi-rgb: 85 83 77;
+  --dim-rgb: 160 158 149;
+  --cyan-rgb: 240 238 230;
+  --magenta-rgb: 217 119 87;
+  --amber-rgb: 217 169 78;
+  --red-rgb: 229 119 109;
+  --mint-rgb: 143 181 115;
+
+  --white: #f0eee6;
+  --cyan-hi: #f0eee6;
+  --cyan-soft: #f0eee6;
+  --magenta-hi: #e08a6d;
+  --amber-soft: #f0eee6;
+  --red-hi: #ee8f86;
+  --red-soft: #f0b3ac;
+  --mint-soft: #b5d19f;
+  --faint: #8f8d84;
+  --sunken: #1f1e1d;
+  --titlebar: #1f1e1d;
+
+  /* 主按钮底色：白字压得住的深一档 */
+  --accent-btn: #c15f3c;
+  /* 开关、勾选框打开时：蓝色只表示「已打开」，橙色只表示「点这里」 */
+  --on: #4683c6;
+  --hover: rgb(255 255 255 / 0.05);
+  --active: rgb(255 255 255 / 0.09);
+  --r: 8px;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9.5l6 6 6-6'/%3E%3C/svg%3E");
+
+  --warn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4 2.8 20h18.4zM12 10v5M12 17.5h.01'/%3E%3C/svg%3E");
+  --check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+
+  --fx: 0;
+  --glow-cyan: 0 0 0 2px rgb(var(--magenta-rgb) / 0.65);
+  --glow-magenta: none;
+  --cut: 0px;
+  --cut-sm: 0px;
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  --font-data: var(--font-ui);
+}
+
+/* 全局：去掉切角、字的重影；装饰性动画一律停，只留转圈和呼吸提示（下面单独给） */
+html[data-theme="minimal"] :is(*, *::before, *::after) {
+  clip-path: none !important;
+  text-shadow: none !important;
+}
+html[data-theme="minimal"] :is(.zap, .zap::after, .refreshed, .chat-working, .cold-notice, .cold-head, .hot-compact, .link-alert, .link-alert-tag, .terminal-banner, .modal-error, .update-alert, .form-error, .app-error, .chat-system, .mcp-status b, .tab-needs, .rail-needs, .jump-latest-wrap, .jump-latest, .jump-arrow, .to-bottom, .chat-ready *, .host-bay *, .launchpad-host *, .lp-beam, .lp-ops li, .logo-eye, .logo-antenna, .cyber-tip, .q-chip, .upd-notes > li, .update-check-btn, .update-check-text) {
+  animation: none !important;
+}
+/* 纯装饰的伪元素：扫光、亮线、竖条、错位重影 */
+html[data-theme="minimal"] :is(.dialog, .glitch, .upd-to, .cyber-tip, .chat-sessions-head, .set-head, .page-card h3, .checklist, .permission-card, .chat-ready, .markdown :is(h1, h2, h3))::before,
+html[data-theme="minimal"] :is(.dialog, .glitch, .upd-to, .titlebar, .brand, .chat-session, .chat-sessions-head, .set-head, .tab.running, .jump-latest, .chat-msg.assistant, .chat-working, .tool-card.pending, .zap, .launchpad-title, .he-sec > header, .host-bay-face)::after,
+html[data-theme="minimal"] :is(.jack-glitch, .upd-scan, .set-tag, .cs-title small, .connect-stars, .connect-city, .connect-floor, .connect-horizon, .boot-ring, .boot-beam, .boot-shadow, .chat-ready-frame > i, .chat-ready-prompt, .titlebar-mark, .cyber-cursor, .hosts-search-prompt) {
+  display: none !important;
+}
+html[data-theme="minimal"] .logo {
+  filter: none !important;
+}
+
+/* 滚动条：灰色细条 */
+html[data-theme="minimal"] ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+html[data-theme="minimal"] ::-webkit-scrollbar-track {
+  background: none;
+}
+html[data-theme="minimal"] ::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  background: rgb(255 255 255 / 0.13) padding-box;
+  box-shadow: none;
+}
+html[data-theme="minimal"] ::-webkit-scrollbar-thumb:hover {
+  background: rgb(255 255 255 / 0.28) padding-box;
+}
+html[data-theme="minimal"] .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider::before {
+  background: rgb(255 255 255 / 0.2);
+  box-shadow: none;
+}
+
+/* ---------- 按钮、输入框 ---------- */
+html[data-theme="minimal"] button {
+  letter-spacing: 0;
+  font-weight: 400;
+  background-color: transparent;
+  border-color: var(--wire-hi);
+  border-radius: var(--r);
+}
+html[data-theme="minimal"] button:hover:not(:disabled) {
+  background-color: var(--hover);
+  border-color: var(--wire-hi);
+  box-shadow: none;
+}
+html[data-theme="minimal"] button:active:not(:disabled) {
+  transform: none;
+  filter: none;
+  box-shadow: none;
+}
+html[data-theme="minimal"] button:focus-visible {
+  box-shadow: var(--glow-cyan) !important;
+}
+html[data-theme="minimal"] button.primary,
+html[data-theme="minimal"] button.primary:hover:not(:disabled) {
+  color: #fff;
+  font-weight: 500;
+  background-color: var(--accent-btn);
+  border-color: transparent;
+}
+html[data-theme="minimal"] button.primary:hover:not(:disabled) {
+  background-color: #b05535;
+}
+html[data-theme="minimal"] button.danger:not(.icon),
+html[data-theme="minimal"] button.danger:not(.icon):hover:not(:disabled) {
+  color: #fff;
+  font-weight: 500;
+  background-color: #b5483e;
+  border-color: transparent;
+}
+html[data-theme="minimal"] button.icon:hover:not(:disabled) {
+  color: var(--ink);
+  background-color: var(--hover);
+  box-shadow: none;
+}
+html[data-theme="minimal"] button.icon:is(.danger, .del):hover:not(:disabled) {
+  color: var(--red);
+}
+/* 带文字的工具按钮只留图标，名称看悬停提示 */
+html[data-theme="minimal"] button.act-btn {
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 7px;
+  font-family: var(--font-ui);
+  border: none;
+}
+html[data-theme="minimal"] button.act-btn span {
+  display: none;
+}
+html[data-theme="minimal"] button.act-btn i {
+  font-size: 16px;
+}
+html[data-theme="minimal"] button.act-btn.on {
+  color: var(--ink);
+  background-color: var(--active);
+}
+html[data-theme="minimal"] button.link {
+  padding: 2px 6px;
+  background: none;
+  border-radius: 6px;
+}
+html[data-theme="minimal"] button.link::before,
+html[data-theme="minimal"] button.link::after {
+  content: none;
+}
+html[data-theme="minimal"] button.link:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
+html[data-theme="minimal"] :is(input, select, textarea, button.select) {
+  background-color: var(--sunken);
+  border-color: var(--wire);
+  border-radius: var(--r);
+}
+html[data-theme="minimal"] :is(input, select, textarea):focus {
+  border-color: #7d7a71;
+  box-shadow: none;
+}
+html[data-theme="minimal"] button.select:hover:not(:disabled) {
+  background-color: var(--sunken);
+}
+/* 数字框的上下小按钮：鼠标移到框上才淡入，不画分隔线；悬停的那个箭头变亮 */
+html[data-theme="minimal"] .number-steps {
+  border-left: none;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+html[data-theme="minimal"] .number-input:hover .number-steps {
+  opacity: 1;
+}
+html[data-theme="minimal"] .number-steps button,
+html[data-theme="minimal"] .number-steps button:hover:not(:disabled) {
+  background: none;
+  border: none;
+}
+html[data-theme="minimal"] .number-arrow {
+  border-color: var(--dim);
+}
+html[data-theme="minimal"] .number-steps button:hover:not(:disabled) .number-arrow {
+  border-color: var(--ink);
+}
+/* 下拉箭头：细线圆头，打开时不翻转、不移动，只在悬停和打开时变亮；模型、权限模式、选日期共用 */
+html[data-theme="minimal"] :is(.select-chevron, .select.open .select-chevron, .day-caret) {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  font-size: 0;
+  background: var(--dim);
+  border: none;
+  transform: none;
+  mask: var(--chevron) center / contain no-repeat;
+  transition: background-color 0.12s;
+}
+html[data-theme="minimal"] :is(.select:hover, .select.open, .combo-toggle:hover, .combo:focus-within, .day-picker > button:hover) :is(.select-chevron, .day-caret) {
+  background: var(--ink);
+}
+html[data-theme="minimal"] button.select.open {
+  border-color: #7d7a71;
+}
+/* 列表淡入；底色只跟着鼠标或键盘走，当前值只打勾 */
+html[data-theme="minimal"] .select-popup {
+  animation: minimal-in 0.12s ease-out;
+}
+html[data-theme="minimal"] .select-option.selected:not(.active) {
+  background: none;
+}
+/* 选项说明放在名称下面，太长就折行 */
+html[data-theme="minimal"] .select-option[role="option"] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 14px;
+}
+html[data-theme="minimal"] .select-option-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* 工具表格下面那句「在哪里改」 */
+html[data-theme="minimal"] .tools-where {
+  margin: 8px 0 4px;
+}
+html[data-theme="minimal"] .select-option-hint {
+  grid-area: 2 / 1;
+  margin-top: 1px;
+  white-space: normal;
+}
+/* 当前值：靠右居中的细线对勾，其他项不留空位 */
+html[data-theme="minimal"] .select-option[role="option"]::after {
+  content: none;
+}
+html[data-theme="minimal"] .select-option.selected[role="option"]::after {
+  content: "";
+  grid-area: 1 / 2 / 3 / 3;
+  align-self: center;
+  width: 16px;
+  height: 16px;
+  background: var(--ink);
+  mask: var(--check) center / contain no-repeat;
+}
+/* 模型面板里的对勾换成同一个图标 */
+html[data-theme="minimal"] .menu-item.selected .model-check {
+  height: 16px;
+  font-size: 0;
+  background: var(--ink);
+  mask: var(--check) center / 16px no-repeat;
+}
+html[data-theme="minimal"] .select-popup::-webkit-scrollbar {
+  width: 8px;
+}
+/* 说明文字里的跳转：带下划线，跟着文字走 */
+html[data-theme="minimal"] button.inline-link,
+html[data-theme="minimal"] button.inline-link:hover:not(:disabled) {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: 3px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+html[data-theme="minimal"] button.inline-link:hover:not(:disabled) {
+  color: var(--ink);
+}
+html[data-theme="minimal"] :is(.number-steps button, .combo-toggle) {
+  border-radius: 0;
+}
+/* 复选框：圆角方块，选中填点缀色 */
+html[data-theme="minimal"] input[type="checkbox"] {
+  border-radius: 4px;
+  border-color: var(--wire-hi);
+}
+html[data-theme="minimal"] input[type="checkbox"]::after {
+  width: 8px;
+  height: 4px;
+  margin-top: -2px;
+  background: none;
+  border: solid #fff;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg) scale(0);
+}
+html[data-theme="minimal"] input[type="checkbox"]:checked {
+  border-color: var(--on);
+  background: var(--on);
+}
+html[data-theme="minimal"] input[type="checkbox"]:checked::after {
+  transform: rotate(-45deg) scale(1);
+}
+html[data-theme="minimal"] input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--on);
+  outline-offset: 2px;
+}
+/* 拨动开关：圆点几乎撑满，开和关靠底色和圆点明暗区分 */
+html[data-theme="minimal"] input[type="checkbox"].set-switch {
+  width: 32px;
+  height: 18px;
+  border: none;
+  border-radius: 9px;
+  background: #4a4844;
+  /* 颜色立刻变，只有圆点滑一下：点下去马上有反应 */
+  transition: none;
+  cursor: pointer;
+}
+html[data-theme="minimal"] input[type="checkbox"].set-switch:checked {
+  background: var(--on);
+}
+/* 设置页的开关行：名称和说明在左，开关靠右（和上下行控件的右边对齐） */
+html[data-theme="minimal"] .set-switch-row {
+  grid-template-columns: minmax(0, 538px) auto;
+  color: var(--ink);
+}
+html[data-theme="minimal"] .set-switch-row small {
+  display: block;
+  max-width: 460px;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .set-switch-row input[type="checkbox"].set-switch {
+  margin: 0;
+}
+html[data-theme="minimal"] input[type="checkbox"].set-switch::before {
+  content: none;
+}
+html[data-theme="minimal"] input[type="checkbox"].set-switch::after {
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: none;
+  border-radius: 50%;
+  background: #c2c0b6;
+  clip-path: none;
+  transform: none;
+  transition: transform 0.1s ease-out;
+}
+html[data-theme="minimal"] input[type="checkbox"].set-switch:checked::after {
+  background: #fff;
+  transform: translateX(14px);
+}
+/* 工具组已写「N 次失败」，不再重复「失败」 */
+html[data-theme="minimal"] .tool-group-card.error .tool-status {
+  display: none;
+}
+/* 转圈代替信号条 */
+html[data-theme="minimal"] .spinner {
+  width: 13px;
+  height: 13px;
+  margin: 0 2px;
+  border: 2px solid var(--wire-hi);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  background: none;
+  transform: none;
+  animation: spin 0.8s linear infinite !important;
+}
+html[data-theme="minimal"] .spinner::before,
+html[data-theme="minimal"] .spinner::after {
+  content: none;
+}
+html[data-theme="minimal"] :is(.cyber-loading, .cyber-text) {
+  color: var(--dim);
+  letter-spacing: 0;
+}
+.line-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- 弹窗、菜单、提示 ---------- */
+html[data-theme="minimal"] :is(.terminal-overlay, .pane-overlay) {
+  background: rgb(0 0 0 / 0.5);
+  backdrop-filter: none;
+}
+html[data-theme="minimal"] .dialog,
+html[data-theme="minimal"] :is(.link-alert, .update-toast) {
+  background: var(--deck-2);
+  border: none;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--wire-hi), 0 16px 48px rgb(0 0 0 / 0.4);
+}
+html[data-theme="minimal"] :is(.menu, .select-popup, .outline-panel, .search-bar) {
+  background: var(--deck-2);
+  border: 1px solid var(--wire-hi);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+html[data-theme="minimal"] .menu.skill-menu {
+  padding-top: 0;
+}
+html[data-theme="minimal"] .skill-search {
+  background: var(--deck-2);
+}
+html[data-theme="minimal"] :is(.menu-item, .select-option, .outline-item) {
+  border-left: none;
+  border-radius: 7px;
+}
+html[data-theme="minimal"] :is(.menu-item:hover, .menu-item.selected, .select-option.active, .select-option.selected, button.outline-item:hover, button.outline-item.active) {
+  background: var(--active);
+}
+html[data-theme="minimal"] .menu-item.disabled:hover {
+  background: none;
+}
+html[data-theme="minimal"] .cyber-tip {
+  font-family: var(--font-ui);
+  background: #141413;
+  border: 1px solid var(--wire-hi);
+  border-radius: 8px;
+  padding: 6px 11px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+}
+/* 操作回执：窗口底部居中一条，只淡入，不移动 */
+html[data-theme="minimal"] .hud-receipt {
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  letter-spacing: 0;
+  color: var(--ink);
+  background: var(--deck-3);
+  border: 1px solid var(--wire-hi);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.4);
+  animation: minimal-in 0.15s ease-out;
+}
+html[data-theme="minimal"] .hud-receipt.fail {
+  max-width: min(640px, calc(100vw - 16px));
+  white-space: normal;
+  color: var(--red-soft);
+  background: #3b2a28;
+  border-color: rgb(var(--red-rgb) / 0.35);
+}
+/* 打字后的「✓ 已保存」：标题右侧一行灰字，原地淡入淡出 */
+html[data-theme="minimal"] .set-saved {
+  padding: 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  letter-spacing: 0;
+  color: var(--dim);
+  background: none;
+  border: none;
+  animation: minimal-saved 2s ease-out forwards;
+}
+@keyframes minimal-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes minimal-saved {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  10%,
+  75% {
+    opacity: 1;
+  }
+}
+/* 点按钮复制成功（copy.ts 挂 .copied）：原来的内容藏起来，原地盖一个 ✓，按钮大小不变 */
+html[data-theme="minimal"] button.copied {
+  color: transparent !important;
+}
+html[data-theme="minimal"] button.copied:not(.code-copy) {
+  position: relative;
+}
+html[data-theme="minimal"] button.copied > * {
+  visibility: hidden;
+}
+html[data-theme="minimal"] button.copied.copied::before {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--mint);
+}
+/* 代码块的「复制」本来就是 ::before 画的：换字，保持两个字宽 */
+html[data-theme="minimal"] .markdown button.code-copy.copied {
+  opacity: 1;
+}
+html[data-theme="minimal"] .markdown button.code-copy.copied::before {
+  position: static;
+  display: inline-block;
+  width: 2em;
+  text-align: center;
+}
+/* 左侧粗色条的提示块、列表项：改成圆角底色块 */
+html[data-theme="minimal"] :is(.agent-bar, .chat-queue, .cold-notice, .host-clock, .mcp-tip, .ana-hints, .update-alert, .modal-error .modal-text, .link-alert-hint, .command-confirm-cmd, .skill-chip, .quote-block, .plan-body, .paste-block, .he-opt, .si-item, .si-bar, .import-row, .toolbox-result, .default-map, .pv-items li, .lp-perms, .access-hosts li, .native-stale, .desktop-sizing-info, .hosts-empty) {
+  border: 1px solid var(--wire) !important;
+  border-radius: 10px;
+  box-shadow: none !important;
+}
+html[data-theme="minimal"] :is(.agent-bar, .chat-queue, .skill-chip, .host-clock, .cold-notice, .he-opt, .si-item, .import-row, .pv-items li) {
+  background: var(--deck-2) !important;
+}
+html[data-theme="minimal"] .dialog :is(.he-opt, .si-item, .import-row, .command-confirm-cmd) {
+  background: var(--deck) !important;
+}
+html[data-theme="minimal"] :is(.si-item, .import-row):is(.on, :has(input:checked)) {
+  border-color: #7d7a71 !important;
+}
+html[data-theme="minimal"] .import-group {
+  border-color: rgb(var(--amber-rgb) / 0.4) !important;
+}
+html[data-theme="minimal"] .cold-notice :is(b, .cold-head, .cold-armed) {
+  font-weight: 500;
+  color: var(--ink);
+}
+html[data-theme="minimal"] .cold-notice .i-warn {
+  color: var(--amber);
+}
+html[data-theme="minimal"] .cold-head .i-warn {
+  color: var(--red);
+}
+html[data-theme="minimal"] .limit-options li {
+  padding: 6px 8px;
+  border-radius: 7px;
+}
+html[data-theme="minimal"] .limit-options li.active {
+  background: var(--active);
+}
+html[data-theme="minimal"] .limit-options li.active b,
+html[data-theme="minimal"] .limit-caret {
+  color: var(--ink);
+}
+html[data-theme="minimal"] .limit-caret {
+  width: 13px;
+}
+/* 弹窗标题只留文字，不带前面的 ◆ ! ✕ 方块 */
+html[data-theme="minimal"] .modal-mark {
+  display: none;
+}
+html[data-theme="minimal"] .command-confirm-cmd {
+  font-family: var(--font-mono);
+}
+html[data-theme="minimal"] :is(.dialog.update-dialog, .dialog.host-edit) {
+  background: var(--deck-2);
+}
+/* 报错块：普通底色、普通字色，前面一个红色三角 */
+html[data-theme="minimal"] :is(p.form-error, div.form-error:not(.inline):not(.small), .app-error, .chat-system.error, .terminal-banner.error) {
+  padding: 9px 14px 9px 12px;
+  color: var(--ink);
+  background: var(--deck-2);
+  border: 1px solid var(--wire-hi);
+  border-radius: 10px;
+  box-shadow: none;
+}
+html[data-theme="minimal"] :is(p.form-error, div.form-error:not(.inline):not(.small), .app-error, .chat-system.error, .terminal-banner.error)::before {
+  content: "";
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin: 0 8px 0 0;
+  padding: 0;
+  vertical-align: -2px;
+  background: var(--red);
+  box-shadow: none;
+  mask: var(--warn) center / contain no-repeat;
+}
+html[data-theme="minimal"] .app-error button.icon {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .terminal-banner.error::before {
+  align-self: center;
+  margin: 0;
+}
+html[data-theme="minimal"] .terminal-banner {
+  border-color: var(--wire-hi);
+  border-radius: 10px;
+}
+html[data-theme="minimal"] .link-alert {
+  font-family: var(--font-ui);
+  color: var(--ink);
+}
+/* 连接失败：标题前一个小图标说明状态，其余都是普通字色 */
+html[data-theme="minimal"] .link-alert-tag {
+  display: none;
+}
+html[data-theme="minimal"] .link-alert h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0;
+  font-weight: 500;
+}
+html[data-theme="minimal"] .link-alert.fail h3 .line-icon {
+  color: var(--red);
+}
+html[data-theme="minimal"] .link-alert.exited h3 .line-icon {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .link-alert-msg {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--dim);
+}
+
+/* ---------- 标题栏、左侧栏 ---------- */
+html[data-theme="minimal"] .titlebar {
+  height: 34px;
+  padding-left: 8px;
+}
+html[data-theme="minimal"] .titlebar.mac {
+  height: 36px;
+  padding-left: 84px;
+}
+html[data-theme="minimal"] .titlebar-fold {
+  align-self: center;
+  width: 30px;
+  height: 28px;
+  margin-right: 10px;
+}
+html[data-theme="minimal"] .titlebar-crumbs .current {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .win-btn {
+  border-radius: 0;
+}
+html[data-theme="minimal"] .win-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background-color: var(--active);
+}
+html[data-theme="minimal"] .win-btn.close:hover:not(:disabled) {
+  background-color: #c42b1c;
+}
+html[data-theme="minimal"] .rail {
+  width: 260px;
+  padding: 6px 8px 8px;
+  background: var(--sunken);
+}
+html[data-theme="minimal"] .rail.collapsed {
+  width: 56px;
+  padding: 6px;
+}
+html[data-theme="minimal"] :is(.rail-brand, .rail-toggle) {
+  display: none;
+}
+html[data-theme="minimal"] .rail-item {
+  flex-shrink: 0;
+  padding: 7px 10px;
+  border: none;
+  font-size: 13.5px;
+  color: #c2c0b6;
+}
+html[data-theme="minimal"] .rail-item:hover:not(:disabled) {
+  background-color: var(--hover);
+}
+html[data-theme="minimal"] .rail-item.active {
+  color: var(--ink);
+  background-color: var(--active);
+}
+html[data-theme="minimal"] .rail-icon {
+  stroke: currentColor;
+}
+html[data-theme="minimal"] .rail-count {
+  color: var(--dim);
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+html[data-theme="minimal"] :is(.rail-needs, .rail-update) {
+  color: var(--magenta) !important;
+  background: none !important;
+}
+html[data-theme="minimal"] .rail-ver {
+  flex-shrink: 0;
+  align-self: flex-end;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  letter-spacing: 0;
+}
+html[data-theme="minimal"] .rail.collapsed .rail-ver {
+  align-self: center;
+  padding: 0;
+  font-size: 10px;
+}
+html[data-theme="minimal"] .rail.collapsed .rail-onboard {
+  display: none;
+}
+/* 会话列表：由当前对话窗格画进来 */
+html[data-theme="minimal"] .rail-sessions {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  margin-top: 14px;
+}
+html[data-theme="minimal"] .chat-sessions {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+html[data-theme="minimal"] .chat-sessions-head {
+  display: none;
+}
+/* 新对话：和导航项一样的一行，放在目录上面 */
+html[data-theme="minimal"] .chat-new {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+html[data-theme="minimal"] button.new-chat {
+  order: -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 7px 10px;
+  font-size: 13.5px;
+  font-weight: 400;
+  color: #c2c0b6;
+  background-color: transparent;
+  border: none;
+}
+html[data-theme="minimal"] button.new-chat:hover:not(:disabled) {
+  color: var(--ink);
+  background-color: var(--hover);
+}
+html[data-theme="minimal"] .chat-sessions :is(input) {
+  background-color: transparent;
+}
+html[data-theme="minimal"] .chat-session-list,
+html[data-theme="minimal"] .chat-session-list > div {
+  gap: 1px;
+}
+html[data-theme="minimal"] .chat-session {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r);
+  background: none;
+  box-shadow: none;
+  color: #c2c0b6;
+}
+html[data-theme="minimal"] .chat-session:hover {
+  background: var(--hover);
+}
+html[data-theme="minimal"] .chat-session.active {
+  color: var(--ink);
+  background: var(--active);
+}
+html[data-theme="minimal"] .chat-session-title {
+  flex: 1;
+  min-width: 0;
+}
+html[data-theme="minimal"] .chat-session-meta {
+  flex-shrink: 0;
+}
+html[data-theme="minimal"] .chat-session-time {
+  font: 11.5px var(--font-ui);
+}
+html[data-theme="minimal"] .chat-session-time::before {
+  content: none;
+}
+/* 悬停时操作按钮顶替时间，标题不跳动 */
+html[data-theme="minimal"] .chat-session-actions {
+  display: none;
+}
+html[data-theme="minimal"] .chat-session:hover .chat-session-actions {
+  display: flex;
+}
+html[data-theme="minimal"] .chat-session:hover .chat-session-time {
+  display: none;
+}
+html[data-theme="minimal"] .chat-session-list .group-head {
+  margin: 8px 0 2px 10px;
+  font: 12px var(--font-ui);
+  letter-spacing: 0;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .chat-session-list .group-head::after,
+html[data-theme="minimal"] .chat-session-list .group-head span::before {
+  content: none;
+}
+
+/* ---------- 标签栏、窗格 ---------- */
+html[data-theme="minimal"] .tabs {
+  height: 42px;
+}
+html[data-theme="minimal"] .tab-strip {
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+}
+html[data-theme="minimal"] .tab {
+  height: 30px;
+  padding: 0 4px 0 10px;
+  border: none;
+  border-radius: var(--r);
+  font-size: 13px;
+}
+html[data-theme="minimal"] .tab:hover {
+  background: var(--hover);
+}
+html[data-theme="minimal"] .tab.active {
+  color: var(--ink);
+  background: var(--active);
+  box-shadow: none;
+}
+html[data-theme="minimal"] .tab.running:not(.active) {
+  background: none;
+}
+html[data-theme="minimal"] .tab-kind {
+  color: inherit;
+}
+html[data-theme="minimal"] .spinner.tab-spinner {
+  margin: 0 1px;
+}
+html[data-theme="minimal"] :is(.tab-dot, .tab-needs, .mcp-dot, .mcp-state) {
+  border-radius: 50%;
+  transform: none;
+}
+html[data-theme="minimal"] .tab-dot {
+  background: var(--magenta);
+}
+html[data-theme="minimal"] :is(.mcp-dot.ok, .mcp-state.ok) {
+  background: var(--mint);
+}
+html[data-theme="minimal"] :is(.mcp-status-text.ok, .ok-text) {
+  color: var(--mint);
+}
+html[data-theme="minimal"] .tab-tools {
+  border: none;
+}
+html[data-theme="minimal"] .tab-body.multi .pane-slot.focused .terminal-pane {
+  box-shadow: none;
+}
+html[data-theme="minimal"] .pane-bar,
+html[data-theme="minimal"] .pane-slot.focused .pane-bar {
+  height: 38px;
+  padding: 0 8px 0 16px;
+  font-size: 12.5px;
+  background: none;
+  border: none;
+}
+html[data-theme="minimal"] .pane-slot.focused .pane-bar-kind {
+  color: var(--ink);
+}
+html[data-theme="minimal"] .pane-bar button.icon {
+  min-width: 28px;
+  min-height: 28px;
+}
+/* 对话窗格的标题栏和对话工具条叠成一行：左边标题处照样能拖，右边留给窗格按钮。开着右侧抽屉时不叠，免得盖住抽屉的关闭 */
+html[data-theme="minimal"] .pane-slot:has(> .chat-pane):not(:has(.file-preview)) {
+  isolation: isolate;
+}
+html[data-theme="minimal"] .pane-slot:has(> .chat-pane):not(:has(.file-preview)) .pane-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9;
+  pointer-events: none;
+}
+html[data-theme="minimal"] .pane-slot:has(> .chat-pane):not(:has(.file-preview)) .pane-bar button {
+  pointer-events: auto;
+}
+html[data-theme="minimal"] .pane-slot:has(> .chat-pane):not(:has(.file-preview)) .pane-bar-kind {
+  position: absolute;
+  inset: 0 230px 0 0;
+  opacity: 0;
+  pointer-events: auto;
+}
+html[data-theme="minimal"] .pane-slot:has(> .chat-pane):not(:has(.file-preview)) .pane-bar-index {
+  display: none;
+}
+html[data-theme="minimal"] .pane-slot:has(> .pane-bar):not(:has(.file-preview)) .chat-toolbar {
+  padding-right: 112px;
+}
+html[data-theme="minimal"] .placeholder {
+  background: var(--void);
+}
+/* 连接画面：只留居中的主机名和进度 */
+html[data-theme="minimal"] .connect-screen {
+  background: var(--void);
+}
+html[data-theme="minimal"] .connect-screen.leaving {
+  animation: minimal-fade 0.25s ease-out forwards;
+}
+@keyframes minimal-fade {
+  to {
+    opacity: 0;
+  }
+}
+html[data-theme="minimal"] .connect-card {
+  background: none;
+}
+html[data-theme="minimal"] .connect-card.with-robot {
+  flex-direction: column;
+  gap: 14px;
+  text-align: center;
+  padding-left: 36px;
+}
+html[data-theme="minimal"] .with-robot :is(.connect-label, .connect-progress) {
+  justify-content: center;
+}
+html[data-theme="minimal"] .connect-card::before,
+html[data-theme="minimal"] .connect-label::before,
+html[data-theme="minimal"] .connect-label::after {
+  content: none;
+}
+html[data-theme="minimal"] :is(.boot-float, .logo-boot) {
+  animation: none;
+}
+html[data-theme="minimal"] .boot-robot {
+  width: auto;
+  height: auto;
+}
+html[data-theme="minimal"] .boot-robot svg {
+  width: 40px;
+  height: 40px;
+}
+html[data-theme="minimal"] .connect-label {
+  letter-spacing: 0;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .connect-host {
+  font-size: 24px;
+  font-weight: 500;
+}
+html[data-theme="minimal"] .connect-progress {
+  background: none;
+}
+html[data-theme="minimal"] .connect-timer {
+  color: var(--dim);
+}
+
+/* ---------- 对话 ---------- */
+html[data-theme="minimal"] .chat-toolbar {
+  height: 38px;
+  gap: 6px;
+  padding: 0 8px 0 16px;
+  border: none;
+}
+.chat-title {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+html[data-theme="minimal"] .chat-cwd {
+  margin-left: 4px;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .chat-messages {
+  /* 没有滚动条时也留出位置，和输入框始终对齐 */
+  scrollbar-gutter: stable;
+  padding: 12px 24px 24px;
+}
+html[data-theme="minimal"] .chat-msg {
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+html[data-theme="minimal"] .chat-msg.assistant {
+  padding-left: 0;
+}
+/* 角色标：Claude 的不要，自己的只在悬停时显示发送时间 */
+html[data-theme="minimal"] .msg-role:not(.user-role) {
+  display: none;
+}
+html[data-theme="minimal"] .msg-role.user-role {
+  height: 11px;
+  margin: 0 8px 0 0;
+  font-size: 0;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+html[data-theme="minimal"] .chat-msg:hover .msg-role.user-role {
+  opacity: 1;
+}
+html[data-theme="minimal"] .user-avatar {
+  display: none;
+}
+html[data-theme="minimal"] .msg-time {
+  font-size: 11.5px;
+  letter-spacing: 0;
+}
+html[data-theme="minimal"] .chat-msg.user .user-text {
+  max-width: 85%;
+  background: #141413;
+  border: none;
+  border-radius: 14px;
+  box-shadow: none;
+}
+html[data-theme="minimal"] .chat-msg.user .chat-image {
+  padding: 0;
+  background: none;
+  border: none;
+  border-radius: 12px;
+  box-shadow: none;
+}
+html[data-theme="minimal"] .chat-msg.user .msg-actions {
+  right: 0;
+}
+html[data-theme="minimal"] .msg-actions button.icon,
+html[data-theme="minimal"] .msg-actions button.icon:hover:not(:disabled) {
+  background-color: var(--deck-2);
+  box-shadow: inset 0 0 0 1px var(--wire-hi);
+}
+html[data-theme="minimal"] :is(.turn-done, .turn-changes, .review-stat) {
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+html[data-theme="minimal"] .turn-changes {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 9px 14px;
+  font-size: 13px;
+  color: #c2c0b6;
+  background: none;
+  border-color: var(--wire);
+  border-radius: 10px;
+}
+html[data-theme="minimal"] .turn-changes-go {
+  margin-left: auto;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .chat-system {
+  border: none;
+  padding-left: 0;
+}
+html[data-theme="minimal"] .chat-system.error {
+  padding: 8px 14px;
+}
+html[data-theme="minimal"] .chat-system:not(.error)::before {
+  content: none;
+}
+html[data-theme="minimal"] .chat-working {
+  padding-left: 0;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .thinking,
+html[data-theme="minimal"] .thinking[open] {
+  padding: 2px 0;
+  border: none;
+  background: none;
+}
+html[data-theme="minimal"] .thinking summary {
+  font-size: 13px;
+  color: var(--dim);
+}
+/* 点开看全文的折叠块：统一用细线箭头，收起朝右、展开朝下 */
+html[data-theme="minimal"] details:not(.update-fold) > summary {
+  list-style: none;
+}
+html[data-theme="minimal"] details:not(.update-fold) > summary::-webkit-details-marker {
+  display: none;
+}
+html[data-theme="minimal"] details:not(.update-fold) > summary::before {
+  content: "";
+  display: inline-block;
+  flex-shrink: 0;
+  width: 13px;
+  height: 13px;
+  margin-right: 5px;
+  vertical-align: -2px;
+  background: currentColor;
+  mask: var(--chevron) center / contain no-repeat;
+  transform: rotate(-90deg);
+}
+html[data-theme="minimal"] details:not(.update-fold)[open] > summary::before {
+  transform: none;
+}
+html[data-theme="minimal"] .selection-quote {
+  background-color: var(--deck-3);
+  color: var(--ink);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.4);
+}
+/* 工作区首页顶部：窗口窄时标题和按钮不折行 */
+html[data-theme="minimal"] .launchpad-head :is(h2, button) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* Markdown：标题只比正文大一点，不抢眼 */
+html[data-theme="minimal"] .markdown h1 {
+  font-size: 19px;
+}
+html[data-theme="minimal"] .markdown h2 {
+  font-size: 17px;
+}
+html[data-theme="minimal"] .markdown h3 {
+  font-size: 15.5px;
+}
+html[data-theme="minimal"] .markdown pre {
+  background: var(--sunken);
+  border: 1px solid var(--wire);
+  border-radius: 10px;
+  box-shadow: none;
+}
+html[data-theme="minimal"] .markdown :not(pre) > code {
+  color: var(--ink);
+  background: rgb(255 255 255 / 0.07);
+  border-radius: 5px;
+  box-shadow: none;
+}
+html[data-theme="minimal"] .markdown .code-copy {
+  right: 8px;
+  background-color: var(--deck-3);
+}
+html[data-theme="minimal"] .markdown a {
+  color: #9db8d9;
+  text-decoration-color: rgb(157 184 217 / 0.4);
+}
+html[data-theme="minimal"] .markdown blockquote {
+  border-color: var(--wire-hi);
+  background: none;
+}
+html[data-theme="minimal"] .markdown hr {
+  background: var(--wire);
+}
+/* 输出中：不要方块光标，末尾几个字由淡变实（streamFx.tsx 按离末尾的远近分四档，颜色同 --ink） */
+html[data-theme="minimal"] .streaming .markdown::after {
+  content: none;
+}
+::highlight(ccws-fade-0) {
+  color: rgb(222 220 210 / 0.12);
+}
+::highlight(ccws-fade-1) {
+  color: rgb(222 220 210 / 0.35);
+}
+::highlight(ccws-fade-2) {
+  color: rgb(222 220 210 / 0.58);
+}
+::highlight(ccws-fade-3) {
+  color: rgb(222 220 210 / 0.8);
+}
+/* 等待：星芒缓慢呼吸，文字上一道柔光扫过 */
+.work-star {
+  flex-shrink: 0;
+  fill: none;
+  stroke: var(--magenta);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  animation: work-breathe 2.4s ease-in-out infinite;
+}
+@keyframes work-breathe {
+  50% {
+    opacity: 0.55;
+    transform: scale(0.72) rotate(45deg);
+  }
+}
+html[data-theme="minimal"] .work-text {
+  color: transparent;
+  background: linear-gradient(100deg, var(--dim) 40%, var(--white) 50%, var(--dim) 60%) 100% 0 / 250% 100%;
+  background-clip: text;
+  animation: work-shine 2.4s linear infinite;
+}
+@keyframes work-shine {
+  to {
+    background-position: 0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-star,
+  html[data-theme="minimal"] .work-text {
+    animation: none;
+  }
+}
+/* 工具调用：平铺一行灰字，展开的内容才有框 */
+html[data-theme="minimal"] .tool-card {
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+html[data-theme="minimal"] .tool-head {
+  min-height: 28px;
+  padding: 2px 8px 2px 0;
+  font-size: 13.5px;
+  color: #c2c0b6;
+  border-radius: 6px;
+}
+html[data-theme="minimal"] .tool-head:hover {
+  color: var(--ink);
+  background: none;
+}
+html[data-theme="minimal"] .tool-head b {
+  flex-shrink: 0;
+  font-weight: 400;
+}
+html[data-theme="minimal"] .tool-icon {
+  width: 12px;
+  text-align: center;
+  color: inherit;
+}
+html[data-theme="minimal"] .tool-summary {
+  font-size: 12.5px;
+  color: #aeaca2;
+}
+html[data-theme="minimal"] .tool-head:hover .tool-summary {
+  color: inherit;
+}
+html[data-theme="minimal"] .tool-status {
+  padding: 0;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  border: none;
+  background: none !important;
+}
+html[data-theme="minimal"] .tool-card.pending .tool-status {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .tool-body {
+  margin: 2px 0 8px 21px;
+  padding: 10px 14px;
+  background: var(--sunken);
+  border: 1px solid var(--wire);
+  border-radius: 10px;
+}
+html[data-theme="minimal"] .tool-group-body {
+  gap: 2px;
+  margin-left: 5px;
+  padding-left: 15px;
+  border-left: 1px solid var(--wire);
+}
+html[data-theme="minimal"] :is(.tool-output, .diff):last-child {
+  margin-bottom: 0;
+}
+/* 长输出限高，在框里滚 */
+html[data-theme="minimal"] :is(.tool-body, .permission-card) :is(.tool-output, .diff) {
+  max-height: 320px;
+}
+/* 摘要跟在动作后面，行数、失败紧跟着它，不甩到最右边 */
+html[data-theme="minimal"] .tool-head .tool-summary {
+  flex: 0 1 auto;
+}
+/* 组的汇总太长时截断 */
+html[data-theme="minimal"] .tool-head b.tool-group-sum {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 改动行数 +12 −3 */
+html[data-theme="minimal"] .tool-stat {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme="minimal"] .tool-stat .add {
+  color: var(--mint-soft);
+}
+html[data-theme="minimal"] .tool-stat .del {
+  color: var(--red-soft);
+}
+/* 展开后第一行：完整路径 / 命令的工作目录 */
+html[data-theme="minimal"] :is(.tool-body, .permission-card) .tool-path {
+  margin-bottom: 6px;
+  color: var(--dim);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+/* 压缩点：横线中间一行小字，点开看摘要 */
+html[data-theme="minimal"] .compact-divider {
+  align-self: center;
+  width: 100%;
+  max-width: min(var(--chat-width, 900px), 100% - 16px);
+  color: var(--dim);
+  font-size: 12.5px;
+}
+html[data-theme="minimal"] .compact-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+html[data-theme="minimal"] .compact-line::before,
+html[data-theme="minimal"] .compact-line::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--wire-hi);
+}
+html[data-theme="minimal"] .compact-line button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: none;
+  border-radius: 6px;
+}
+html[data-theme="minimal"] .compact-line button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+html[data-theme="minimal"] .compact-summary {
+  max-height: 420px;
+  margin-top: 10px;
+  padding: 12px 16px;
+  overflow: auto;
+  color: var(--ink);
+  background: var(--sunken);
+  border: 1px solid var(--wire);
+  border-radius: 10px;
+}
+html[data-theme="minimal"] :is(.permission-card, .checklist) {
+  background: var(--deck-2);
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--wire-hi);
+}
+html[data-theme="minimal"] .permission-title {
+  color: var(--ink);
+  font-weight: 500;
+}
+html[data-theme="minimal"] .permission-card :is(.tool-output, .diff) {
+  padding: 10px 14px;
+  background: var(--sunken);
+  border: 1px solid var(--wire);
+  border-radius: 10px;
+}
+html[data-theme="minimal"] .question-tag {
+  border-radius: 5px;
+}
+html[data-theme="minimal"] .question-options .option.on {
+  box-shadow: none;
+}
+html[data-theme="minimal"] :is(.jump-latest, .to-bottom) {
+  color: var(--ink);
+  background-color: var(--deck-3);
+  background-image: none;
+  border-radius: 17px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
+}
+html[data-theme="minimal"] :is(.jump-latest, .to-bottom):hover:not(:disabled) {
+  color: var(--white);
+  background-color: #4a4945;
+}
+html[data-theme="minimal"] .jump-arrow,
+html[data-theme="minimal"] .jump-latest:hover .jump-arrow {
+  color: inherit;
+}
+html[data-theme="minimal"] :is(.chat-resize::after, .pane-divider:hover::after, .pane-divider.on::after) {
+  background: var(--wire-hi);
+}
+/* 就绪屏 */
+html[data-theme="minimal"] .chat-ready {
+  margin: -12px -24px;
+}
+html[data-theme="minimal"] .chat-ready-host {
+  font: 500 26px/1.3 var(--font-ui);
+  letter-spacing: 0;
+}
+html[data-theme="minimal"] .chat-ready-status {
+  margin-top: 8px;
+}
+html[data-theme="minimal"] :is(.chat-ready-status, .chat-ready-caps) {
+  font-family: var(--font-ui);
+}
+html[data-theme="minimal"] .chat-ready-status .dot {
+  border-radius: 50%;
+}
+html[data-theme="minimal"] .chat-ready.ok {
+  --st: var(--mint);
+}
+html[data-theme="minimal"] .chat-ready-status .st {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .chat-ready-caps b {
+  color: var(--dim);
+  font-weight: 400;
+}
+html[data-theme="minimal"] .chat-ready-examples button {
+  background: none;
+  border-color: var(--wire);
+}
+html[data-theme="minimal"] :is(.chat-recent h3, .chat-recent time, .launchpad-recent .ar) {
+  color: var(--dim);
+}
+
+/* ---------- 输入框：一个圆角框，按钮在里面，用量在下面 ---------- */
+.chat-box {
+  display: contents;
+}
+/* 右边多留 10px：消息区那边有滚动条，两边才对得齐 */
+html[data-theme="minimal"] .chat-input {
+  padding: 8px 34px 10px 24px;
+  border: none;
+}
+html[data-theme="minimal"] .chat-input > * {
+  width: 100%;
+  max-width: min(var(--chat-width, 900px), 100% - 16px);
+  align-self: center;
+}
+html[data-theme="minimal"] .chat-input > .menu.completion {
+  width: auto;
+}
+html[data-theme="minimal"] .chat-box {
+  display: block;
+  padding: 10px 10px 8px;
+  background: var(--deck-2);
+  border: 1px solid var(--wire);
+  border-radius: 16px;
+}
+html[data-theme="minimal"] .chat-box:focus-within {
+  border-color: var(--wire-hi);
+}
+html[data-theme="minimal"] .chat-box textarea,
+html[data-theme="minimal"] .chat-box textarea:focus {
+  display: block;
+  padding: 2px 6px 6px;
+  font-size: 14.5px;
+  background: none;
+  border: none;
+  box-shadow: none;
+}
+html[data-theme="minimal"] .chat-input-actions {
+  align-items: center;
+  gap: 2px;
+}
+html[data-theme="minimal"] .chat-input-actions button:not(.primary) {
+  height: 30px;
+  min-width: 30px;
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--dim);
+  background-color: transparent;
+  border: none;
+}
+html[data-theme="minimal"] .chat-input-actions button:not(.primary):hover:not(:disabled) {
+  color: var(--ink);
+  background-color: var(--hover);
+}
+html[data-theme="minimal"] .chat-input-actions .attach-btn {
+  order: -1;
+  font-size: 16px;
+}
+html[data-theme="minimal"] .chat-input-actions .btn-text {
+  display: none;
+}
+html[data-theme="minimal"] .chat-input-actions button.primary {
+  min-width: 32px;
+  height: 32px;
+  margin-left: 6px;
+  padding: 0 9px;
+}
+html[data-theme="minimal"] .chat-input-actions .chat-model {
+  min-width: 0;
+  flex-shrink: 1;
+  gap: 8px;
+}
+html[data-theme="minimal"] .chat-status.mode {
+  padding: 0;
+  min-width: 0;
+  flex-shrink: 0;
+}
+html[data-theme="minimal"] .chat-input-actions .mode-chip {
+  font-weight: 400;
+  box-shadow: none;
+}
+html[data-theme="minimal"] .chat-input-actions .mode-chip.mode-bypassPermissions {
+  color: var(--amber);
+}
+html[data-theme="minimal"] :is(.mode-chip kbd, .mode-glyph) {
+  display: none;
+}
+html[data-theme="minimal"] .mode-default {
+  --mode: var(--dim);
+}
+/* 和旁边的模型按钮一样带个小箭头（伪元素不能写进 :is()，单独一份） */
+html[data-theme="minimal"] .mode-chip::after {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: var(--dim);
+  mask: var(--chevron) center / contain no-repeat;
+}
+html[data-theme="minimal"] .mode-chip:hover::after {
+  background: var(--ink);
+}
+html[data-theme="minimal"] .mode-dot::before {
+  border-radius: 50%;
+}
+/* 上下文：输入框里的小圆环，占得多才变色，数字悬停看 */
+html[data-theme="minimal"] .chat-status.context {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 0;
+}
+html[data-theme="minimal"] .chat-input-actions button.ctx-ring {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  padding: 0;
+}
+html[data-theme="minimal"] .chat-input-actions button.ctx-ring.warn {
+  color: var(--amber);
+}
+html[data-theme="minimal"] .chat-input-actions button.ctx-ring.crit {
+  color: var(--red);
+}
+.ctx-ring svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: rgb(255 255 255 / 0.16);
+  stroke-width: 2.5;
+  transform: rotate(-90deg);
+}
+.ctx-ring .ctx-ring-fill {
+  stroke: currentColor;
+  transition: stroke-dasharray 0.4s ease-out;
+}
+/* 预估值：淡一点 */
+.ctx-ring.est .ctx-ring-fill {
+  opacity: 0.5;
+}
+/* 额度：左下角一行小字，和版本号同一行，接近上限才变色 */
+html[data-theme="minimal"] .rail-foot {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+html[data-theme="minimal"] .chat-status.quota {
+  flex-wrap: nowrap;
+  gap: 14px;
+  padding: 0 0 0 6px;
+  white-space: nowrap;
+}
+/* 导航收起：窄条里竖着排，名称在上、数字在下 */
+html[data-theme="minimal"] .rail.collapsed .rail-foot {
+  flex-direction: column;
+}
+html[data-theme="minimal"] .rail.collapsed .chat-status.quota {
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+}
+html[data-theme="minimal"] .rail.collapsed .q-chip {
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+}
+html[data-theme="minimal"] .rail.collapsed .q-chip :is(b, .q-val) {
+  font-size: 11px;
+}
+html[data-theme="minimal"] .q-chip,
+html[data-theme="minimal"] .q-chip.clickable:hover {
+  gap: 4px;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+html[data-theme="minimal"] .q-chip::after,
+html[data-theme="minimal"] .q-reset {
+  display: none;
+}
+html[data-theme="minimal"] .q-chip :is(b, .q-val) {
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .q-chip.warn :is(b, .q-val) {
+  color: var(--amber);
+}
+html[data-theme="minimal"] .q-chip:is(.crit, .bad) :is(b, .q-val) {
+  color: var(--red);
+}
+html[data-theme="minimal"] .q-chip.clickable:hover :is(b, .q-val) {
+  color: var(--ink);
+}
+html[data-theme="minimal"] .chat-input-actions button.hot-compact {
+  color: var(--amber);
+}
+@container (max-width: 560px) {
+  html[data-theme="minimal"] :is(.chat-cwd, .hot-compact) {
+    display: none;
+  }
+  html[data-theme="minimal"] .chat-title {
+    flex: 1;
+  }
+  html[data-theme="minimal"] .chat-input {
+    padding: 8px 12px;
+  }
+}
+
+/* ---------- 主机页：列表 ---------- */
+html[data-theme="minimal"] :is(.page > *, .page.wide > *) {
+  max-width: 1040px;
+}
+html[data-theme="minimal"] .page.settings-page > * {
+  max-width: none;
+}
+html[data-theme="minimal"] :is(.page-head h1, .set-nav h1, .launchpad-head h2) {
+  font-weight: 500;
+  letter-spacing: 0;
+}
+html[data-theme="minimal"] .hosts-search input {
+  padding-left: 10px;
+  font-family: var(--font-ui);
+}
+html[data-theme="minimal"] .host-rack-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .host-bays {
+  gap: 0;
+  padding: 0;
+  background: none;
+  border: 1px solid var(--wire);
+  border-radius: 12px;
+  box-shadow: none;
+  overflow: hidden;
+}
+html[data-theme="minimal"] .host-bay {
+  --st: #6b6963;
+  min-height: 62px;
+}
+html[data-theme="minimal"] .host-bay.ok {
+  --st: var(--mint);
+}
+html[data-theme="minimal"] .host-bay.wait {
+  --st: var(--amber);
+}
+html[data-theme="minimal"] .host-bay.error {
+  --st: var(--red);
+}
+html[data-theme="minimal"] .host-bay + .host-bay {
+  border-top: 1px solid var(--wire);
+}
+html[data-theme="minimal"] .host-bay:hover {
+  background: var(--hover);
+}
+/* 状态灯只留一个圆点，文字在右边那栏 */
+html[data-theme="minimal"] .host-bay-face {
+  width: 32px;
+  padding: 0 0 0 16px;
+  font-size: 0;
+  background: none;
+  box-shadow: none;
+}
+html[data-theme="minimal"] :is(.host-led, .launchpad-host .led) {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+html[data-theme="minimal"] .host-chip-track {
+  padding: 0;
+}
+html[data-theme="minimal"] .host-chip,
+html[data-theme="minimal"] .host-bay .host-chip {
+  grid-template-columns: minmax(150px, 1.1fr) minmax(0, 1fr) auto;
+  padding: 8px 10px 8px 0;
+  background: none;
+  box-shadow: none;
+  transform: none;
+}
+html[data-theme="minimal"] .host-contacts {
+  display: none;
+}
+html[data-theme="minimal"] .host-chip-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+html[data-theme="minimal"] .host-bay.error .host-state {
+  color: var(--red);
+}
+html[data-theme="minimal"] button.host-mcp,
+html[data-theme="minimal"] button.host-mcp.on {
+  color: var(--dim);
+  border-radius: 4px;
+}
+html[data-theme="minimal"] button.host-mcp:hover:not(:disabled) {
+  color: var(--ink);
+  background: none;
+}
+html[data-theme="minimal"] .host-actions {
+  gap: 2px;
+}
+html[data-theme="minimal"] button.host-open,
+html[data-theme="minimal"] button.host-open:hover:not(:disabled) {
+  width: 34px;
+  height: 32px;
+  border: none;
+}
+html[data-theme="minimal"] button.host-open {
+  color: var(--dim);
+}
+html[data-theme="minimal"] button.host-open:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--active);
+}
+@media (max-width: 900px) {
+  html[data-theme="minimal"] .rail:not(.collapsed) {
+    width: 212px;
+  }
+  html[data-theme="minimal"] .host-chip,
+  html[data-theme="minimal"] .host-bay .host-chip {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+/* ---------- 启动台 ---------- */
+html[data-theme="minimal"] .launchpad-title p {
+  font-weight: 400;
+}
+html[data-theme="minimal"] .lp-node i {
+  display: none;
+}
+html[data-theme="minimal"] .lp-node.lp-node {
+  background-color: transparent;
+  border-color: var(--wire);
+}
+html[data-theme="minimal"] .lp-link.live .lp-node b,
+html[data-theme="minimal"] .lp-beam-label.lp-beam-label {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .lp-beam-label.lp-beam-label {
+  font-family: var(--font-ui);
+  letter-spacing: 0;
+}
+html[data-theme="minimal"] .lp-link .lp-beam.lp-beam {
+  height: 1px;
+  background: var(--wire-hi);
+}
+html[data-theme="minimal"] .launchpad-recent button {
+  padding: 8px 10px;
+  border-bottom: none;
+}
+html[data-theme="minimal"] .launchpad-recent button:hover:not(:disabled) {
+  background: var(--hover);
+}
+html[data-theme="minimal"] .launchpad-recent button:hover .ar {
+  transform: none;
+}
+html[data-theme="minimal"] .launchpad-recent .h {
+  font-family: var(--font-ui);
+  color: var(--dim);
+  box-shadow: none;
+}
+html[data-theme="minimal"] .launchpad-recent time {
+  font-family: var(--font-ui);
+}
+html[data-theme="minimal"] .launchpad-hosts {
+  gap: 0;
+}
+html[data-theme="minimal"] .launchpad-host,
+html[data-theme="minimal"] .launchpad-host:hover {
+  padding: 5px 10px;
+  background: none;
+  border-radius: var(--r);
+  box-shadow: none;
+  transform: none;
+}
+html[data-theme="minimal"] .launchpad-host:hover {
+  background: var(--hover);
+}
+html[data-theme="minimal"] .launchpad-host.ok {
+  --st: var(--mint);
+}
+html[data-theme="minimal"] .launchpad-host .name {
+  font-weight: 500;
+}
+html[data-theme="minimal"] .lp-ops i {
+  border-radius: 4px;
+}
+html[data-theme="minimal"] kbd {
+  border-radius: 4px;
+}
+
+/* ---------- 设置页、工具箱 ---------- */
+html[data-theme="minimal"] .page-card {
+  background: none;
+  border: 1px solid var(--wire);
+  border-radius: 12px;
+  box-shadow: none;
+}
+html[data-theme="minimal"] .page-card h3 {
+  font-size: 15px;
+  font-weight: 500;
+}
+html[data-theme="minimal"] .set-nav-item {
+  padding: 7px 12px;
+  border: none;
+  color: #c2c0b6;
+}
+html[data-theme="minimal"] .set-nav-item.active {
+  color: var(--ink);
+  background: var(--active);
+}
+html[data-theme="minimal"] .set-row:not(:last-child) {
+  border-bottom-style: solid;
+}
+html[data-theme="minimal"] .font-preview {
+  border-radius: var(--r);
+}
+html[data-theme="minimal"] .mcp-status {
+  background: none;
+  border-radius: 12px;
+  overflow: hidden;
+}
+html[data-theme="minimal"] .mcp-status button {
+  font-family: var(--font-ui);
+  border-radius: 0;
+}
+/* 数字和文字都用普通字色，异常只在前面点一个小圆点 */
+html[data-theme="minimal"] .mcp-status button,
+html[data-theme="minimal"] .mcp-status .dim b {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .mcp-status b {
+  font-weight: 500;
+  color: var(--ink);
+}
+html[data-theme="minimal"] .mcp-status :is(.bad, .warn)::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  vertical-align: 1px;
+  background: var(--amber);
+  border-radius: 50%;
+}
+html[data-theme="minimal"] .mcp-status .bad::before {
+  background: var(--red);
+}
+/* 多选一（带说明）：一个列表框，每行一项，选中的右边打勾 */
+html[data-theme="minimal"] .seg {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--wire);
+  border-radius: 10px;
+  overflow: hidden;
+}
+html[data-theme="minimal"] .seg button,
+html[data-theme="minimal"] .seg button:hover:not(:disabled) {
+  position: relative;
+  flex: none;
+  padding: 9px 44px 9px 14px;
+  border: none;
+  border-radius: 0;
+}
+html[data-theme="minimal"] .seg button:not(:hover) {
+  background: none;
+}
+html[data-theme="minimal"] .seg button + button,
+html[data-theme="minimal"] .seg button + button:hover:not(:disabled) {
+  border-top: 1px solid var(--wire);
+}
+html[data-theme="minimal"] .seg button.active {
+  box-shadow: none;
+}
+html[data-theme="minimal"] .seg button.active::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  width: 16px;
+  height: 16px;
+  background: var(--ink);
+  mask: var(--check) center / contain no-repeat;
+  translate: 0 -50%;
+}
+html[data-theme="minimal"] .checklist-mark {
+  border-radius: 50%;
+}
+html[data-theme="minimal"] .checklist-steps li.done .checklist-mark {
+  background: var(--mint);
+  border-color: var(--mint);
+}
+html[data-theme="minimal"] .checklist-progress > span {
+  background: var(--mint);
+}
+html[data-theme="minimal"] :is(.meter-bar, .meter-bar i, .ctx-bar, .checklist-progress, .checklist-progress > span, .update-bar-fill) {
+  border-radius: 4px;
+}
+html[data-theme="minimal"] .meter {
+  --c: #a8a59a;
+}
+html[data-theme="minimal"] .meter.warn {
+  --c: var(--amber);
+}
+html[data-theme="minimal"] .meter.bad {
+  --c: var(--red);
+}
+/* 快捷命令（PrefsPanel.tsx 的 SnippetList）：一行一条，输入框平时像普通文字，悬停、编辑或没填时才有框 */
+html[data-theme="minimal"] .snippet-list {
+  margin-bottom: 14px;
+  overflow: visible;
+}
+html[data-theme="minimal"] .snippet-row {
+  position: relative;
+  gap: 6px;
+  margin: 0;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--wire);
+}
+html[data-theme="minimal"] .snippet-row input {
+  height: 32px;
+}
+html[data-theme="minimal"] .snippet-row input:not(:hover, :focus, :placeholder-shown) {
+  background-color: transparent;
+  border-color: transparent;
+}
+html[data-theme="minimal"] .snippet-row .snippet-name {
+  flex-shrink: 0;
+  width: 150px;
+}
+html[data-theme="minimal"] .snippet-command {
+  position: relative;
+}
+html[data-theme="minimal"] .snippet-command input {
+  padding-right: 38px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+/* ↵：亮 = 发送后自动回车，暗 = 只填入 */
+html[data-theme="minimal"] button.snippet-run {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  color: var(--wire-hi);
+  translate: 0 -50%;
+}
+html[data-theme="minimal"] button.snippet-run.on {
+  color: var(--ink);
+}
+/* 手柄放在行左边的留白里，不占列宽 */
+html[data-theme="minimal"] button.snippet-grip {
+  position: absolute;
+  left: -23px;
+  min-width: 22px;
+  padding: 0;
+  cursor: grab;
+  touch-action: none;
+}
+html[data-theme="minimal"] .snippet-grip path {
+  stroke-width: 2.4;
+}
+html[data-theme="minimal"] .snippet-row:not(:hover, .dragging) :is(.snippet-grip, .snippet-del):not(:focus-visible) {
+  opacity: 0;
+}
+html[data-theme="minimal"] .snippet-list.sorting,
+html[data-theme="minimal"] .snippet-list.sorting * {
+  cursor: grabbing;
+  user-select: none;
+}
+/* 拖动中：只有被拖的那行垫亮、显示手柄 */
+html[data-theme="minimal"] .snippet-row.dragging {
+  background: var(--active);
+  border-radius: var(--r);
+}
+html[data-theme="minimal"] .snippet-list.sorting .snippet-row:not(.dragging) :is(.snippet-grip, .snippet-del) {
+  opacity: 0;
+}
+/* 在线升级：版本号 + 一句状态 + 按钮，都是普通文字 */
+html[data-theme="minimal"] .update-ver {
+  padding: 0;
+  font-family: var(--font-ui);
+  font-weight: 500;
+  color: var(--ink);
+  border: none;
+}
+html[data-theme="minimal"] :is(.update-ver-label, .update-prompt, .update-readout .caret, .update-alert-tag) {
+  display: none;
+}
+html[data-theme="minimal"] :is(.update-readout, .update-alert, .rel-item) {
+  font-family: var(--font-ui);
+  letter-spacing: 0;
+}
+html[data-theme="minimal"] .update-readout.scan {
+  color: var(--dim);
+}
+html[data-theme="minimal"] button.update-check-btn,
+html[data-theme="minimal"] button.update-check-btn:hover:not(:disabled) {
+  gap: 6px;
+  min-width: 96px;
+  font-family: var(--font-ui);
+  color: var(--ink);
+  border-color: var(--wire-hi);
+}
+html[data-theme="minimal"] button.update-check-btn:hover:not(:disabled) {
+  background: var(--hover);
+}
+html[data-theme="minimal"] .update-alert-msg::before,
+html[data-theme="minimal"] .upd-sub::before {
+  content: none;
+}
+html[data-theme="minimal"] button.rel-item,
+html[data-theme="minimal"] button.rel-item.active {
+  border: none;
+  border-radius: 7px;
+}
+html[data-theme="minimal"] button.rel-item.active,
+html[data-theme="minimal"] button.rel-item.active:hover:not(:disabled) {
+  background: var(--active);
+}
+html[data-theme="minimal"] .rel-list {
+  padding-right: 8px;
+}
+html[data-theme="minimal"] .rel-current {
+  border-radius: 4px;
+}
+/* 新版本弹窗 */
+html[data-theme="minimal"] :is(.upd-top, .upd-tag, .upd-blink, .upd-rule, .chat-queue-tag, .pv-text > .pv-tag) {
+  display: none;
+}
+html[data-theme="minimal"] :is(.dialog h3.upd-title, .upd-label, .upd-idx, .upd-sub, .upd-progress-head, .pv-tag) {
+  font-family: var(--font-ui);
+  letter-spacing: 0;
+}
+html[data-theme="minimal"] .dialog h3.upd-title {
+  font-weight: 500;
+}
+html[data-theme="minimal"] .upd-from {
+  text-decoration: none;
+}
+html[data-theme="minimal"] .upd-arrow {
+  color: var(--dim);
+  letter-spacing: 0;
+}
+html[data-theme="minimal"] .upd-to {
+  font-size: 22px;
+}
+html[data-theme="minimal"] .upd-ago {
+  padding: 0;
+  font-size: 12px;
+  letter-spacing: 0;
+  color: var(--dim);
+  border: none;
+}
+html[data-theme="minimal"] .upd-label {
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .upd-item,
+html[data-theme="minimal"] .upd-item:hover {
+  background: none;
+  border-left: none;
+}
+html[data-theme="minimal"] .upd-item + .upd-item {
+  border-top: 1px solid var(--wire);
+}
+html[data-theme="minimal"] .upd-idx {
+  font-weight: 400;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .upd-sub {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+html[data-theme="minimal"] .upd-notes code {
+  color: var(--ink);
+  border-radius: 4px;
+}
+html[data-theme="minimal"] .upd-warn {
+  border-left: none;
+  border-radius: 8px;
+}
+html[data-theme="minimal"] .upd-warn-tag {
+  border-radius: 50%;
+}
+html[data-theme="minimal"] .upd-progress-head {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .update-bar {
+  height: 6px;
+  padding: 0;
+  background: var(--deck-3);
+  border: none;
+  border-radius: 4px;
+}
+html[data-theme="minimal"] .update-bar-fill {
+  background: var(--accent-btn);
+}
+/* MCP 徽标悬停：只垫一层淡底，字色不变 */
+html[data-theme="minimal"] button.mcp-badge:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover);
+}
+html[data-theme="minimal"] button.mcp-badge.warn:hover:not(:disabled) {
+  color: var(--red);
+}
+/* 运行中不硬闪；连接画面、读取会话的遮罩只淡入，不闪白 */
+html[data-theme="minimal"] .tool-card.pending .tool-status {
+  animation: none;
+}
+html[data-theme="minimal"] :is(.connect-screen:not(.leaving), .session-loading) {
+  animation: minimal-in 0.2s ease-out;
+}
+html[data-theme="minimal"] :is(.audit-chip, .host-tools-table-wrap, .file-preview-body .diff) {
+  border-radius: var(--r);
+}
+/* 多选一按钮：一条暗槽，选中的那格垫亮，不描边 */
+html[data-theme="minimal"] :is(.segmented, .he-seg) {
+  gap: 2px;
+  padding: 3px;
+  background: var(--sunken);
+  border-radius: var(--r);
+}
+html[data-theme="minimal"] :is(.segmented, .he-seg) button {
+  margin: 0;
+  padding: 3px 12px;
+  color: var(--dim);
+  border: none;
+  border-radius: 6px;
+}
+html[data-theme="minimal"] :is(.segmented, .he-seg) button:hover:not(:disabled) {
+  color: var(--ink);
+}
+html[data-theme="minimal"] :is(.segmented, .he-seg) button.on,
+html[data-theme="minimal"] :is(.segmented, .he-seg) button.on:hover:not(:disabled) {
+  color: var(--ink);
+  background-color: var(--deck-3);
+}
+/* 操作记录、主机 MCP 弹窗的页签：文字加下划线，和下面的筛选分出主次 */
+html[data-theme="minimal"] :is(.segmented.activity-tabs, .mcp-steps) {
+  gap: 20px;
+  padding: 0;
+  background: none;
+  border-bottom: 1px solid var(--wire);
+  border-radius: 0;
+}
+html[data-theme="minimal"] :is(.segmented.activity-tabs, .mcp-steps) button,
+html[data-theme="minimal"] :is(.segmented.activity-tabs, .mcp-steps) button:hover:not(:disabled) {
+  margin-bottom: -1px;
+  padding: 4px 0 9px;
+  font-size: 14px;
+  background: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+}
+html[data-theme="minimal"] .mcp-steps button.active,
+html[data-theme="minimal"] .mcp-steps button.active:hover:not(:disabled),
+html[data-theme="minimal"] .segmented.activity-tabs button.on,
+html[data-theme="minimal"] .segmented.activity-tabs button.on:hover:not(:disabled) {
+  border-bottom-color: var(--ink);
+}
+/* 选日期：和旁边的暗槽同色，选了某天才垫亮 */
+html[data-theme="minimal"] .day-picker > button {
+  color: var(--dim);
+  background-color: var(--sunken);
+  border-color: transparent;
+}
+html[data-theme="minimal"] .day-picker > button:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: transparent;
+}
+html[data-theme="minimal"] .day-picker > button.on {
+  color: var(--ink);
+  background-color: var(--deck-3);
+}
+html[data-theme="minimal"] .day-icon {
+  stroke: currentColor;
+}
+html[data-theme="minimal"] .day-pop {
+  border-radius: 12px;
+}
+/* 类型标签：淡底色块，不描边 */
+html[data-theme="minimal"] button.audit-chip,
+html[data-theme="minimal"] button.audit-chip:hover:not(:disabled) {
+  background-color: var(--hover);
+  border-color: transparent;
+}
+html[data-theme="minimal"] button.audit-chip:hover:not(:disabled) {
+  color: var(--ink);
+}
+html[data-theme="minimal"] button.audit-chip.on,
+html[data-theme="minimal"] button.audit-chip.on:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--k) 24%, transparent);
+}
+html[data-theme="minimal"] button.audit-chip::before,
+html[data-theme="minimal"] .audit-dot {
+  border-radius: 50%;
+}
+html[data-theme="minimal"] .file-preview {
+  background: var(--deck);
+}
+
+/* ---------- 主机 MCP 弹窗 ---------- */
+html[data-theme="minimal"] .mcp-step {
+  color: var(--dim);
+  border: none;
+}
+html[data-theme="minimal"] .mcp-step.active {
+  color: var(--ink);
+  box-shadow: none;
+}
+html[data-theme="minimal"] .mcp-step-num {
+  display: none;
+}
+html[data-theme="minimal"] .mcp-tab-lead {
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+html[data-theme="minimal"] .host-mcp-dialog .set-switch-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+/* 开关和下拉两种行：名称在左、控件在右，细线隔开 */
+html[data-theme="minimal"] .host-mcp-dialog :is(.set-switch-row, .host-command-mode) {
+  margin: 0;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--wire);
+}
+html[data-theme="minimal"] .host-mcp-dialog .host-command-mode {
+  justify-content: space-between;
+}
+html[data-theme="minimal"] .host-mcp-dialog .host-command-mode .select {
+  flex: 0 1 300px;
+}
+html[data-theme="minimal"] .host-mcp-dialog .host-tools-table-wrap {
+  margin: 14px 0 6px;
+}
+html[data-theme="minimal"] .host-mcp-dialog .host-tools-table-wrap + .host-command-mode {
+  border-bottom: none;
+}
+html[data-theme="minimal"] .host-tools-table th {
+  font-weight: 400;
+  color: var(--dim);
+}
+/* 映射状态：小圆点 + 普通文字 */
+html[data-theme="minimal"] .fwd-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+}
+html[data-theme="minimal"] .fwd-via {
+  padding: 0;
+  font-family: var(--font-ui);
+  color: var(--dim);
+}
+
+/* 主机、工具的编辑表单：分组标题只留文字，提示和预览不要粗左边 */
+html[data-theme="minimal"] .he-sec {
+  margin-top: 18px;
+}
+html[data-theme="minimal"] .he-sec > header {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+html[data-theme="minimal"] .he-sec > header b {
+  display: none;
+}
+html[data-theme="minimal"] .he-cmd {
+  color: var(--dim);
+  background: var(--sunken);
+  border-left: none;
+  border-radius: var(--r);
+}
+html[data-theme="minimal"] .he-cmd i {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .he-note {
+  padding: 8px 0;
+  background: none;
+  border-left: none;
+}
+html[data-theme="minimal"] .he-hint {
+  visibility: hidden;
+}
+html[data-theme="minimal"] button.he-close,
+html[data-theme="minimal"] button.he-close:hover:not(:disabled) {
+  border-color: transparent;
+}
+html[data-theme="minimal"] button.he-close:hover:not(:disabled) {
+  color: var(--ink);
+}
+/* 保持会话：点整行接回，「接回」和垃圾桶在悬停或键盘走到时才显示 */
+html[data-theme="minimal"] .root-list:not(.access-hosts) li:has(> .tmux-row) {
+  gap: 2px;
+  padding: 3px 0;
+}
+html[data-theme="minimal"] button.tmux-row,
+html[data-theme="minimal"] button.tmux-row:hover:not(:disabled) {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 12px;
+  align-items: center;
+  padding: 7px 10px;
+  text-align: left;
+  border: none;
+}
+/* 列表会裁掉伸出去的部分，焦点框往里收 */
+html[data-theme="minimal"] button.tmux-row:focus-visible {
+  box-shadow: inset var(--glow-cyan) !important;
+}
+html[data-theme="minimal"] .tmux-row small {
+  grid-row: 2;
+  font-size: 12px;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .tmux-go {
+  grid-area: 1 / 2 / 3 / 3;
+  font-size: 12.5px;
+  color: var(--dim);
+}
+html[data-theme="minimal"] li:not(:hover) > .tmux-row:not(:focus-visible) .tmux-go {
+  opacity: 0;
+}
+/* /model、/config 里的多选一：按内容宽，不撑满整行 */
+html[data-theme="minimal"] :is(.model-panel, .config-panel) .segmented {
+  width: fit-content;
+}
+html[data-theme="minimal"] .config-bool {
+  align-items: center;
+}
+/* 候补消息：编号是灰字，操作按钮鼠标移上去才显示 */
+html[data-theme="minimal"] .chat-queue-item {
+  align-items: center;
+}
+html[data-theme="minimal"] .chat-queue-item:not(:last-child) {
+  border-bottom-style: solid;
+}
+html[data-theme="minimal"] .chat-queue-item.dragging {
+  background: var(--active);
+  box-shadow: none;
+}
+html[data-theme="minimal"] .chat-queue-grip {
+  padding-top: 0;
+  font-family: var(--font-ui);
+  color: var(--dim);
+}
+html[data-theme="minimal"] .chat-queue-item:not(:hover, :focus-within) .chat-queue-ops {
+  opacity: 0;
+}
+html[data-theme="minimal"] .mcp-tools code {
+  border-radius: 5px;
+}
+
+/* ---------- 图标、列表行 ---------- */
+html[data-theme="minimal"] .line-icon {
+  flex-shrink: 0;
+  vertical-align: -0.18em;
+}
+html[data-theme="minimal"] button.icon .line-icon {
+  display: block;
+}
+html[data-theme="minimal"] .i-more path {
+  stroke-width: 2.6;
+}
+html[data-theme="minimal"] :is(.attach-remove, .skill-chip button, .review-note button) .line-icon {
+  width: 13px;
+  height: 13px;
+}
+html[data-theme="minimal"] .tab button.icon .line-icon {
+  width: 14px;
+  height: 14px;
+}
+html[data-theme="minimal"] .set-nav-icon {
+  display: grid;
+  place-items: center;
+  color: inherit;
+}
+html[data-theme="minimal"] .titlebar-sep {
+  color: var(--dim);
+}
+html[data-theme="minimal"] :is(.launchpad-recent, .chat-recent) button:hover .ar {
+  color: var(--dim);
+  transform: none;
+}
+html[data-theme="minimal"] .turn-changes > .line-icon {
+  color: var(--dim);
+}
+/* 删除按钮：鼠标移到这一行、或键盘走到时才显示 */
+html[data-theme="minimal"] .root-list li:not(:hover) button.icon:not(:focus-visible),
+html[data-theme="minimal"] .tool-row:not(:hover) .tool-del:not(:focus-visible) {
+  opacity: 0;
+}
+/* 目录、规则列表：细线分行，不要粗左边和底色块 */
+html[data-theme="minimal"] .root-list:not(.access-hosts) li {
+  margin: 0;
+  padding: 6px 4px 6px 2px;
+  background: none;
+  border-left: none;
+  border-bottom: 1px solid var(--wire);
+}
+html[data-theme="minimal"] .root-list:not(.access-hosts) li:last-child {
+  border-bottom: none;
+}
+html[data-theme="minimal"] .toolbox-kind {
+  padding: 0;
+  color: var(--dim);
+  border: none;
+}
+html[data-theme="minimal"] label.checkbox.toolbox-switch {
+  margin: 0 0 0 4px;
+}
+/* 卡片标题和页面标题相同的不再写一遍 */
+html[data-theme="minimal"] .page-card h3.dup {
+  display: none;
+}
+html[data-theme="minimal"] .page-card h3.dup + * {
+  margin-top: 0;
+}
+/* 行内的小字、开关和旁边的名称居中对齐 */
+html[data-theme="minimal"] :is(.toolbox-switch input, .tool-row-main .small, .seg .small, .limit-remember input) {
+  margin: 0;
+}
+html[data-theme="minimal"] .seg button {
+  gap: 4px;
+}
+html[data-theme="minimal"] .seg + .field-title {
+  margin-top: 20px;
+}
+html[data-theme="minimal"] .command-rule-add + p.muted {
+  margin: 10px 0 0;
+}
+html[data-theme="minimal"] .limit-remember {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* 默认映射：平时是普通灰字，悬停才变亮，表示可以点 */
+html[data-theme="minimal"] button.cloud-name {
+  padding: 0;
+  color: var(--dim);
+  border: none;
+}
+html[data-theme="minimal"] button.cloud-name:hover:not(:disabled) {
+  color: var(--ink);
+  background: none;
+}
+/* 隐私处理项：各卡片自己的高度，开没开看开关，不靠边框 */
+html[data-theme="minimal"] .pv-items {
+  align-items: start;
+}
+html[data-theme="minimal"] .pv-tag {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .pv-more {
+  padding: 0 4px;
+  font-size: 12px;
+}
+
+/* ---------- 附件：输入框里待发的、消息里已发的 ---------- */
+html[data-theme="minimal"] .chat-box .attach-tray {
+  align-items: flex-start;
+  gap: 8px;
+  max-height: min(240px, 35vh);
+  /* 上、右留一点，卡片角上的 × 不被裁掉 */
+  margin: -4px -4px 6px 0;
+  padding: 6px 6px 0 4px;
+}
+/* 引用：一条灰字，前面一个折线箭头 */
+html[data-theme="minimal"] .attach-quoted {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  align-self: stretch;
+  gap: 8px;
+  height: 26px;
+  padding: 0 2px;
+  font-size: 13px;
+  color: #c2c0b6;
+}
+html[data-theme="minimal"] .attach-quoted .line-icon {
+  color: var(--dim);
+}
+html[data-theme="minimal"] .attach-quoted .attach-text {
+  flex: 0 1 auto;
+}
+html[data-theme="minimal"] .attach-quoted .muted {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+html[data-theme="minimal"] .attach-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+html[data-theme="minimal"] .file-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 176px;
+  height: 58px;
+  padding: 8px 11px;
+  text-align: left;
+  background: var(--deck);
+  border: 1px solid var(--wire);
+  border-radius: 10px;
+}
+html[data-theme="minimal"] .file-card.clickable {
+  cursor: pointer;
+}
+html[data-theme="minimal"] :is(.file-card.clickable:hover, .file-card.on) {
+  border-color: var(--wire-hi);
+}
+html[data-theme="minimal"] .file-card-name {
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-theme="minimal"] .file-card-kind {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .file-card.failed .file-card-kind {
+  color: var(--red);
+}
+html[data-theme="minimal"] .file-card.uploading {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .attach-image {
+  width: 58px;
+  height: 58px;
+}
+html[data-theme="minimal"] .attach-image img,
+html[data-theme="minimal"] .attach-image:hover img {
+  border-color: var(--wire);
+  border-radius: 10px;
+}
+/* 移除：角上一个小圆 ×，鼠标移上去、键盘走到才显示 */
+html[data-theme="minimal"] .attach-cards button.attach-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--ink);
+  background: var(--deck-3);
+  border: 1px solid var(--wire-hi);
+  border-radius: 50%;
+  opacity: 0;
+}
+html[data-theme="minimal"] .attach-cards button.attach-remove .line-icon {
+  width: 11px;
+  height: 11px;
+}
+html[data-theme="minimal"] .attach-quoted button.attach-remove {
+  opacity: 0;
+}
+html[data-theme="minimal"] :is(.file-card, .attach-image, .attach-quoted):hover button.attach-remove,
+html[data-theme="minimal"] button.attach-remove:focus-visible {
+  opacity: 1;
+}
+/* 技能标签：图标加名字，不写「技能」二字 */
+html[data-theme="minimal"] .skill-chip {
+  height: 26px;
+  gap: 2px;
+  padding: 0 9px;
+  font-size: 13px;
+  background: var(--deck) !important;
+  border-radius: 8px;
+}
+html[data-theme="minimal"] .skill-chip:has(button) {
+  padding-right: 3px;
+}
+html[data-theme="minimal"] .skill-chip-name b {
+  font-family: var(--font-ui);
+}
+html[data-theme="minimal"] .skill-chip-name:hover,
+html[data-theme="minimal"] .skill-chip-name:hover b {
+  color: var(--white);
+}
+/* 已发消息：附件靠右排在气泡上面 */
+html[data-theme="minimal"] .chat-msg.user .attach-cards {
+  justify-content: flex-end;
+  max-width: 85%;
+  margin-bottom: 6px;
+}
+html[data-theme="minimal"] .chat-msg.user .attach-image {
+  width: 112px;
+  height: 112px;
+}
+html[data-theme="minimal"] .chat-msg.user .paste-full {
+  align-self: stretch;
+  max-height: 320px;
+  margin: 0 0 6px;
+  padding: 10px 14px;
+  overflow: auto;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--sunken);
+  border: 1px solid var(--wire);
+  border-radius: 10px;
+}
+html[data-theme="minimal"] .chat-msg.user .quote-block {
+  max-width: 85%;
+  padding: 2px 0 2px 12px;
+  background: none;
+  border: none !important;
+  border-left: 2px solid var(--wire-hi) !important;
+  border-radius: 0;
+}
+
+/* ---------- 单选菜单：名称在上、说明在下，当前项右边打勾（模型、权限模式、输出风格） ---------- */
+html[data-theme="minimal"] .menu-item.pick {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  gap: 1px 14px;
+  padding: 7px 10px;
+}
+html[data-theme="minimal"] .menu-item.pick > :first-child {
+  color: var(--ink);
+}
+html[data-theme="minimal"] .menu-item.pick > :nth-child(2) {
+  grid-area: 2 / 1;
+  margin: 0;
+  font-size: 12px;
+  text-align: left;
+  color: var(--dim);
+  white-space: normal;
+}
+html[data-theme="minimal"] .menu-item.pick.selected::after {
+  content: "";
+  grid-area: 1 / 2 / span 2 / 3;
+  align-self: center;
+  width: 16px;
+  height: 16px;
+  background: var(--ink);
+  mask: var(--check) center / contain no-repeat;
+}
+/* 当前项只打勾，底色跟着鼠标走 */
+html[data-theme="minimal"] .menu-item.pick.selected:not(:hover) {
+  background: none;
+}
+html[data-theme="minimal"] .menu-item.pick .mode-dot::before {
+  display: none;
+}
+html[data-theme="minimal"] .menu-item.pick .mode-bypassPermissions {
+  color: var(--amber);
+}
+html[data-theme="minimal"] .menu.model-menu {
+  width: 300px;
+  min-width: 0;
+}
+html[data-theme="minimal"] .model-menu .menu-item:not(.pick) {
+  align-items: center;
+  color: #c2c0b6;
+}
+html[data-theme="minimal"] .model-effort {
+  display: grid;
+  gap: 6px;
+  padding: 5px 8px 7px;
+  font-size: 12px;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .model-effort .segmented {
+  display: flex;
+}
+html[data-theme="minimal"] .model-effort .segmented button {
+  flex: 1;
+  padding: 4px 0;
+  font-size: 12.5px;
+}
+
+/* 只看的弹窗：右上角 ×，和刷新排在一起 */
+html[data-theme="minimal"] button.dialog-x {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-left: 6px;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .mcp-panel > .dialog-x,
+html[data-theme="minimal"] .dialog-tools {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+}
+html[data-theme="minimal"] .dialog-tools {
+  display: flex;
+  align-items: center;
+}
+/* 技能列表里的「说明」：移到那一行才显示 */
+html[data-theme="minimal"] .skill-item:not(:hover) .link:not(:focus-visible) {
+  opacity: 0;
+}
+
+/* ---------- 主题选择卡（设置 → 外观，两种主题共用） ---------- */
+.theme-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+}
+button.theme-card {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 12px;
+  text-align: left;
+  word-break: normal;
+}
+button.theme-card .muted {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.6;
+}
+/* 带上 :hover：刚点完鼠标还停在上面，选中边框不能被悬停样式盖掉 */
+button.theme-card.active,
+html[data-theme] button.theme-card.active:hover:not(:disabled) {
+  border-color: var(--magenta);
+  box-shadow: inset 0 0 0 1px var(--magenta);
+}
+/* 缩略图：侧栏、内容、主按钮三块，颜色写死成各自主题的（不随当前主题变） */
+.theme-swatch {
+  display: grid;
+  grid-template: 1fr 14px / 54px 1fr;
+  gap: 8px;
+  height: 92px;
+  margin-bottom: 6px;
+  padding: 8px;
+  background: #0a0817;
+  border: 1px solid #2e2852;
+}
+.theme-swatch i {
+  background: #1b1736;
+}
+.theme-swatch i:first-child {
+  grid-row: 1 / 3;
+  border-left: 2px solid #ff3d9a;
+}
+.theme-swatch i:nth-child(2) {
+  border-left: 2px solid #2de2ff;
+}
+.theme-swatch i:last-child {
+  width: 46px;
+  justify-self: end;
+  background: #ff3d9a;
+}
+.theme-swatch.minimal {
+  background: #262624;
+  border-color: #55534d;
+  border-radius: 8px;
+}
+.theme-swatch.minimal i {
+  background: #3c3b38;
+  border: none;
+  border-radius: 5px;
+}
+.theme-swatch.minimal i:first-child {
+  background: #1f1e1d;
+}
+.theme-swatch.minimal i:last-child {
+  background: #c15f3c;
+}

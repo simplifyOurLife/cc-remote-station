@@ -1,5 +1,6 @@
 /** 子代理查看：Agent 卡片上的进度、输入框上方的运行中汇总条、右侧按完整对话展示子代理的抽屉 */
 import { createContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Glyph } from "./LineIcon";
 import { api, errorText } from "./api";
 import { agentInfo, ChatState, findToolUse, itemText, runningAgents, subFromLines, SubAgent, subToolCount } from "./chatModel";
 import { duration } from "./chatShared";
@@ -36,7 +37,7 @@ export function AgentBar({ state, onOpen }: { state: ChatState; onOpen: (id: str
   if (!list.length) return null;
   return (
     <div className="agent-bar">
-      <span className="agent-bar-title">✦ {list.length} 个子代理运行中</span>
+      <span className="agent-bar-title"><Glyph c="✦" size={14} /> {list.length} 个子代理运行中</span>
       {list.map((a) => (
         <button key={a.id} className="agent-chip" title={String(a.input.prompt ?? "")} onClick={() => onOpen(a.id)}>
           <span className="agent-chip-name">{agentLabel(a.input)}</span>
@@ -107,7 +108,7 @@ export function SubAgentPanel(p: {
       <div className="file-preview-resize" title="拖动调整宽度 · 双击恢复默认" onPointerDown={startResize} onDoubleClick={resetWidth} />
       <div className="file-preview-head">
         <div className="file-preview-title">
-          <b>✦ {agentLabel(input)}</b>
+          <b><Glyph c="✦" size={14} /> {agentLabel(input)}</b>
           <span className="muted">
             <span className={`agent-status ${info.running ? "pending" : info.failed ? "error" : "ok"}`}>{status}</span>
             <AgentProgress sub={sub} info={info} />
@@ -115,7 +116,7 @@ export function SubAgentPanel(p: {
           </span>
         </div>
         <button className="icon" title="关闭（Esc）" onClick={p.onClose}>
-          ×
+          <Glyph c="×" />
         </button>
       </div>
       <div

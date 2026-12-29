@@ -17,13 +17,43 @@
   --red: #ff5470;
   --mint: #5cf2b0;
 
-  --glow-cyan: 0 0 0 1px var(--cyan), 0 0 14px rgb(45 226 255 / 0.35);
-  --glow-magenta: 0 0 12px rgb(255 61 154 / 0.45);
+  /* 上面几个颜色的 r g b 分量，写半透明用：rgb(var(--cyan-rgb) / 0.3) */
+  --void-rgb: 10 8 23;
+  --deck-rgb: 18 15 38;
+  --deck-2-rgb: 27 23 54;
+  --wire-rgb: 46 40 82;
+  --wire-hi-rgb: 70 62 122;
+  --dim-rgb: 138 132 184;
+  --cyan-rgb: 45 226 255;
+  --magenta-rgb: 255 61 154;
+  --amber-rgb: 255 193 77;
+  --red-rgb: 255 84 112;
+  --mint-rgb: 92 242 176;
+  --white-rgb: 255 255 255;
+  /* 同色系的亮一档 / 浅一档，和几处专用底色 */
+  --white: #fff;
+  --cyan-hi: #6aeaff;
+  --cyan-soft: #effeff;
+  --magenta-hi: #ff5aab;
+  --amber-soft: #fff6e0;
+  --red-hi: #ff7088;
+  --red-soft: #ffc9d3;
+  --mint-soft: #9cf7cf;
+  --faint: #5f5990;
+  --sunken: #070512;
+  --titlebar: #0d0a1e;
+
+  --glow-cyan: 0 0 0 calc(1px * var(--fx)) var(--cyan), 0 0 calc(14px * var(--fx)) rgb(var(--cyan-rgb) / 0.35);
+  --glow-magenta: 0 0 calc(12px * var(--fx)) rgb(var(--magenta-rgb) / 0.45);
+  /* 光晕和扫描线的开关：霓虹 1，简约 0（minimal.css） */
+  --fx: 1;
   --cut: 10px;
   --cut-sm: 6px;
 
   --font-ui: "Chakra Petch", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, Menlo, "SF Mono", "Microsoft YaHei UI", "PingFang SC", monospace;
+  /* 界面里当「终端数据」用的等宽字：角标、状态行、报错；代码本身用 --font-mono */
+  --font-data: "JetBrains Mono", Consolas, Menlo, monospace;
 
   color-scheme: dark;
   font-family: var(--font-ui);
@@ -54,7 +84,7 @@ body,
 }
 
 ::selection {
-  background: rgb(255 61 154 / 0.35);
+  background: rgb(var(--magenta-rgb) / 0.35);
 }
 
 /* 霓虹细滚动条：中间一根圆头暗色导轨，滑块是洋红到青色的胶囊（平时 4px，悬停 5px，靠透明边框留白）；
@@ -75,10 +105,10 @@ body,
 ::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 8px;
-  background: linear-gradient(180deg, rgb(255 61 154 / 0.45), rgb(45 226 255 / 0.45)) padding-box;
+  background: linear-gradient(180deg, rgb(var(--magenta-rgb) / 0.45), rgb(var(--cyan-rgb) / 0.45)) padding-box;
 }
 ::-webkit-scrollbar-thumb:horizontal {
-  background: linear-gradient(90deg, rgb(255 61 154 / 0.45), rgb(45 226 255 / 0.45)) padding-box;
+  background: linear-gradient(90deg, rgb(var(--magenta-rgb) / 0.45), rgb(var(--cyan-rgb) / 0.45)) padding-box;
 }
 :hover::-webkit-scrollbar-thumb {
   background: linear-gradient(180deg, var(--magenta), var(--cyan)) padding-box;
@@ -89,12 +119,12 @@ body,
 ::-webkit-scrollbar-thumb:hover,
 ::-webkit-scrollbar-thumb:active {
   border-width: 1.5px;
-  background: linear-gradient(180deg, #ff5aab, #6aeaff) padding-box;
-  box-shadow: inset 0 0 4px rgb(255 255 255 / 0.5);
+  background: linear-gradient(180deg, var(--magenta-hi), var(--cyan-hi)) padding-box;
+  box-shadow: inset 0 0 calc(4px * var(--fx)) rgb(var(--white-rgb) / 0.5);
 }
 ::-webkit-scrollbar-thumb:horizontal:hover,
 ::-webkit-scrollbar-thumb:horizontal:active {
-  background: linear-gradient(90deg, #ff5aab, #6aeaff) padding-box;
+  background: linear-gradient(90deg, var(--magenta-hi), var(--cyan-hi)) padding-box;
 }
 /* 终端（xterm 6 自绘的滚动条，不走上面的规则，宽度由 xterm 定）：滑块本体透明，居中画一根同样的胶囊 */
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
@@ -109,7 +139,7 @@ body,
   width: 4px;
   transform: translateX(-50%);
   border-radius: 8px;
-  background: linear-gradient(180deg, rgb(255 61 154 / 0.45), rgb(45 226 255 / 0.45));
+  background: linear-gradient(180deg, rgb(var(--magenta-rgb) / 0.45), rgb(var(--cyan-rgb) / 0.45));
 }
 .xterm:hover .xterm-scrollable-element > .scrollbar.vertical > .slider::before {
   background: linear-gradient(180deg, var(--magenta), var(--cyan));
@@ -117,8 +147,8 @@ body,
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:hover::before,
 .xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active::before {
   width: 5px;
-  background: linear-gradient(180deg, #ff5aab, #6aeaff);
-  box-shadow: inset 0 0 4px rgb(255 255 255 / 0.5);
+  background: linear-gradient(180deg, var(--magenta-hi), var(--cyan-hi));
+  box-shadow: inset 0 0 calc(4px * var(--fx)) rgb(var(--white-rgb) / 0.5);
 }
 /* 横竖滚动条交汇的角：不设会露出浅色小方块 */
 ::-webkit-scrollbar-corner {
@@ -145,18 +175,18 @@ button {
 }
 button:hover:not(:disabled) {
   border-color: var(--cyan);
-  color: #fff;
+  color: var(--white);
 }
 /* 按下：轻微下沉 + 青色电光边（切角按钮的外发光会被裁掉，改用提亮） */
 button:active:not(:disabled) {
   transform: translateY(1px) scale(0.98);
   border-color: var(--cyan);
-  box-shadow: 0 0 0 1px var(--cyan), 0 0 14px rgb(45 226 255 / 0.55);
+  box-shadow: 0 0 0 calc(1px * var(--fx)) var(--cyan), 0 0 calc(14px * var(--fx)) rgb(var(--cyan-rgb) / 0.55);
 }
 button.primary:active:not(:disabled),
 button.danger:active:not(:disabled) {
   filter: brightness(1.25) saturate(1.2);
-  box-shadow: inset 0 0 0 1px #fff;
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--white);
 }
 /* 主按钮点击后：一道扫描光带从左到右扫过（main.tsx 挂 .zap） */
 button.primary,
@@ -171,7 +201,7 @@ button.danger.zap::after {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 0.75) 48%, rgb(45 226 255 / 0.6) 52%, transparent 70%);
+  background: linear-gradient(100deg, transparent 30%, rgb(var(--white-rgb) / 0.75) 48%, rgb(var(--cyan-rgb) / 0.6) 52%, transparent 70%);
   mix-blend-mode: screen;
   animation: btn-sweep 0.4s ease-out;
 }
@@ -197,18 +227,18 @@ button.danger.zap {
 }
 @keyframes btn-hit {
   0% {
-    color: #fff;
+    color: var(--white);
     border-color: var(--cyan);
-    background-color: rgb(45 226 255 / 0.22);
-    box-shadow: 0 0 0 1px var(--cyan), 0 0 16px rgb(45 226 255 / 0.6);
+    background-color: rgb(var(--cyan-rgb) / 0.22);
+    box-shadow: 0 0 0 calc(1px * var(--fx)) var(--cyan), 0 0 calc(16px * var(--fx)) rgb(var(--cyan-rgb) / 0.6);
   }
 }
 @keyframes btn-rgb {
   0% {
-    text-shadow: -2px 0 rgb(255 61 154 / 0.9), 2px 0 rgb(45 226 255 / 0.9);
+    text-shadow: -2px 0 rgb(var(--magenta-rgb) / 0.9), 2px 0 rgb(var(--cyan-rgb) / 0.9);
   }
   50% {
-    text-shadow: 2px 0 rgb(255 61 154 / 0.9), -2px 0 rgb(45 226 255 / 0.9);
+    text-shadow: 2px 0 rgb(var(--magenta-rgb) / 0.9), -2px 0 rgb(var(--cyan-rgb) / 0.9);
   }
   100% {
     text-shadow: none;
@@ -227,17 +257,17 @@ button.danger.zap {
   font-family: var(--font-mono);
   font-size: 11.5px;
   letter-spacing: 0.03em;
-  background: rgb(10 8 23 / 0.85);
+  background: rgb(var(--void-rgb) / 0.85);
   border-left: 2px solid currentColor;
   animation: hud-float 1.3s ease-out forwards;
 }
 .hud-receipt.ok {
   color: var(--cyan);
-  text-shadow: 0 0 8px rgb(45 226 255 / 0.7);
+  text-shadow: 0 0 8px rgb(var(--cyan-rgb) / 0.7);
 }
 .hud-receipt.fail {
   color: var(--red);
-  text-shadow: 0 0 8px rgb(255 84 112 / 0.7);
+  text-shadow: 0 0 8px rgb(var(--red-rgb) / 0.7);
 }
 button.copy-flash {
   animation: copy-flash 0.5s ease-out;
@@ -249,14 +279,14 @@ button.copy-flash-fail {
   0% {
     color: var(--cyan);
     border-color: var(--cyan);
-    box-shadow: 0 0 0 1px var(--cyan), 0 0 16px rgb(45 226 255 / 0.6);
+    box-shadow: 0 0 0 calc(1px * var(--fx)) var(--cyan), 0 0 calc(16px * var(--fx)) rgb(var(--cyan-rgb) / 0.6);
   }
 }
 @keyframes copy-flash-fail {
   0% {
     color: var(--red);
     border-color: var(--red);
-    box-shadow: 0 0 0 1px var(--red), 0 0 16px rgb(255 84 112 / 0.6);
+    box-shadow: 0 0 0 calc(1px * var(--fx)) var(--red), 0 0 calc(16px * var(--fx)) rgb(var(--red-rgb) / 0.6);
   }
 }
 /* 设置页「会话缓存」（ChatCachePanel.tsx） */
@@ -289,7 +319,7 @@ button.refresh-btn .spinner {
   0% {
     opacity: 0;
     transform: translateX(-6px);
-    background: rgb(45 226 255 / 0.18);
+    background: rgb(var(--cyan-rgb) / 0.18);
   }
   40% {
     opacity: 1;
@@ -304,11 +334,11 @@ button.refresh-btn .spinner {
 /* 乱码跳动：红青错位 + 轻微抖动；失败时横向撕裂（检查更新按钮用） */
 @keyframes glitch-text {
   0% {
-    text-shadow: -2px 0 rgb(255 61 154 / 0.9), 2px 0 rgb(45 226 255 / 0.9);
+    text-shadow: -2px 0 rgb(var(--magenta-rgb) / 0.9), 2px 0 rgb(var(--cyan-rgb) / 0.9);
     transform: translateX(0);
   }
   50% {
-    text-shadow: 2px 0 rgb(255 61 154 / 0.9), -2px 0 rgb(45 226 255 / 0.9);
+    text-shadow: 2px 0 rgb(var(--magenta-rgb) / 0.9), -2px 0 rgb(var(--cyan-rgb) / 0.9);
     transform: translateX(1px);
   }
 }
@@ -347,11 +377,11 @@ button.refresh-btn .spinner {
 }
 .save-hud.ok {
   color: var(--cyan);
-  text-shadow: 0 0 8px rgb(45 226 255 / 0.7);
+  text-shadow: 0 0 8px rgb(var(--cyan-rgb) / 0.7);
 }
 .save-hud.fail {
   color: var(--red);
-  text-shadow: 0 0 8px rgb(255 84 112 / 0.7);
+  text-shadow: 0 0 8px rgb(var(--red-rgb) / 0.7);
 }
 @keyframes hud-float {
   0% {
@@ -391,13 +421,13 @@ button.primary {
 }
 button.primary:hover:not(:disabled) {
   color: var(--void);
-  background: #ff5aab;
+  background: var(--magenta-hi);
   box-shadow: var(--glow-magenta);
 }
 /* 切角按钮的外发光会被 clip-path 裁掉，键盘焦点改用内圈白边 */
 button.primary:focus-visible,
 button.danger:focus-visible {
-  box-shadow: inset 0 0 0 2px #fff;
+  box-shadow: inset 0 0 0 calc(2px * var(--fx)) var(--white);
 }
 /* 不可撤销的操作（删除等） */
 button.danger {
@@ -409,8 +439,8 @@ button.danger {
 }
 button.danger:hover:not(:disabled) {
   color: var(--void);
-  background: #ff7088;
-  box-shadow: 0 0 12px rgb(255 84 112 / 0.55);
+  background: var(--red-hi);
+  box-shadow: 0 0 calc(12px * var(--fx)) rgb(var(--red-rgb) / 0.55);
 }
 /* 图标按钮：至少 24×24 的点击区，悬停时青色底 + 内描边，看得出是可点的按钮（原来只变字色，太小不显眼） */
 button.icon {
@@ -427,21 +457,21 @@ button.icon {
 }
 button.icon:hover:not(:disabled) {
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.1);
-  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.45);
+  background: rgb(var(--cyan-rgb) / 0.1);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--cyan-rgb) / 0.45);
 }
 button.icon.danger:hover:not(:disabled),
 button.icon.del:hover:not(:disabled) {
   color: var(--red);
-  background: rgb(255 84 112 / 0.12);
-  box-shadow: inset 0 0 0 1px rgb(255 84 112 / 0.5);
+  background: rgb(var(--red-rgb) / 0.12);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--red-rgb) / 0.5);
 }
 /* 图标按钮按下：悬停样式优先级更高，会盖掉通用的按下电光，这里单独给：下沉 + 提亮底色 + 青色外发光 */
 button.icon:active:not(:disabled) {
   transform: translateY(1px) scale(0.92);
-  color: #fff;
-  background: rgb(45 226 255 / 0.25);
-  box-shadow: inset 0 0 0 1px var(--cyan), 0 0 12px rgb(45 226 255 / 0.55);
+  color: var(--white);
+  background: rgb(var(--cyan-rgb) / 0.25);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--cyan), 0 0 calc(12px * var(--fx)) rgb(var(--cyan-rgb) / 0.55);
 }
 /* 图标按钮忙碌中（刷新、下载）：转圈代替图标，青色、不可再点 */
 button.icon.busy:disabled {
@@ -458,7 +488,7 @@ button.icon.busy:disabled {
   height: 16px;
   font: 600 12px/1 var(--font-mono);
   color: var(--dim);
-  box-shadow: inset 0 0 0 1px var(--wire);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--wire);
   clip-path: polygon(5px 0, 100% 0, 100% 100%, 0 100%, 0 5px);
   transition: color 0.15s, box-shadow 0.15s, background 0.15s;
 }
@@ -472,9 +502,9 @@ button.fold-btn {
 }
 button:hover:not(:disabled) > .fold-chip {
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.08);
-  box-shadow: inset 0 0 0 1px var(--cyan);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.7);
+  background: rgb(var(--cyan-rgb) / 0.08);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) var(--cyan);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.7);
 }
 button.fold-btn:active:not(:disabled),
 button.rail-toggle:active:not(:disabled) {
@@ -507,8 +537,8 @@ button.act-btn:hover:not(:disabled),
 button.act-btn.on {
   color: var(--cyan);
   border-color: var(--cyan);
-  background: rgb(45 226 255 / 0.06);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.5);
+  background: rgb(var(--cyan-rgb) / 0.06);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.5);
 }
 /*
  * 文字链接式按钮（刷新、查看全部目录、管理工具箱…）：等宽字 + 暗色方括号；
@@ -517,7 +547,7 @@ button.act-btn.on {
 button.link {
   position: relative;
   padding: 2px 4px;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.03em;
@@ -548,14 +578,14 @@ button.link::after {
 }
 button.link:hover:not(:disabled) {
   color: var(--cyan);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.6);
   background-size: 100% 1px, auto;
-  background-color: rgb(45 226 255 / 0.07);
+  background-color: rgb(var(--cyan-rgb) / 0.07);
 }
 button.link:hover:not(:disabled)::before,
 button.link:hover:not(:disabled)::after {
   color: var(--magenta);
-  text-shadow: 0 0 6px rgb(255 61 168 / 0.7);
+  text-shadow: 0 0 6px rgb(var(--magenta-rgb) / 0.7);
 }
 button.link:disabled {
   opacity: 0.4;
@@ -585,7 +615,7 @@ textarea:focus {
 }
 input::placeholder,
 textarea::placeholder {
-  color: #5f5990;
+  color: var(--faint);
 }
 code {
   font-family: var(--font-mono);
@@ -631,16 +661,16 @@ div.form-error:not(.inline):not(.small),
   position: relative;
   margin: 8px 0;
   padding: 8px 14px 8px 12px;
-  color: #ffc9d3;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  color: var(--red-soft);
+  font-family: var(--font-data);
   font-size: 12.5px;
   line-height: 1.6;
-  text-shadow: 0 0 6px rgb(255 84 112 / 0.6);
+  text-shadow: 0 0 6px rgb(var(--red-rgb) / 0.6);
   white-space: pre-wrap;
   word-break: break-word;
   background:
-    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.18) 0 1px, transparent 1px 3px),
-    linear-gradient(90deg, rgb(255 84 112 / 0.2), rgb(255 84 112 / 0.06) 55%, rgb(255 84 112 / 0.02));
+    repeating-linear-gradient(0deg, rgb(0 0 0 / calc(0.18 * var(--fx))) 0 1px, transparent 1px 3px),
+    linear-gradient(90deg, rgb(var(--red-rgb) / 0.2), rgb(var(--red-rgb) / 0.06) 55%, rgb(var(--red-rgb) / 0.02));
   border: none;
   border-left: 3px solid var(--red);
   box-shadow: -4px 0 14px -6px var(--red);
@@ -662,7 +692,7 @@ div.form-error:not(.inline):not(.small)::before,
   color: var(--void);
   text-shadow: none;
   background: var(--red);
-  box-shadow: 0 0 8px rgb(255 84 112 / 0.8);
+  box-shadow: 0 0 calc(8px * var(--fx)) rgb(var(--red-rgb) / 0.8);
   vertical-align: 1px;
 }
 /* 出现时：横向抖动 + 闪烁 + RGB 错位，然后稳住 */
@@ -691,7 +721,7 @@ div.form-error:not(.inline):not(.small)::before,
 }
 .form-error.inline,
 .form-error.small {
-  text-shadow: 0 0 6px rgb(255 84 112 / 0.5);
+  text-shadow: 0 0 6px rgb(var(--red-rgb) / 0.5);
 }
 /* /mcp 面板、工具箱列表里缩进在行下的报错 */
 div.form-error.mcp-error {

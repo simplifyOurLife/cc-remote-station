@@ -1,3 +1,4 @@
+import { Glyph } from "./LineIcon";
 import { useEffect, useRef, useState } from "react";
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -57,13 +58,13 @@ export function DayPicker({ value, counts, onPick }: { value: string | null; cou
         <div className="day-pop">
           <div className="day-head">
             <button className="icon" onClick={() => shift(-1)}>
-              ‹
+              <Glyph c="‹" />
             </button>
             <span>
               {y} 年 {m} 月
             </span>
             <button className="icon" onClick={() => shift(1)}>
-              ›
+              <Glyph c="›" />
             </button>
           </div>
           <div className="day-grid">

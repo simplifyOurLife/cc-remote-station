@@ -147,4 +147,14 @@ export function loadTitles(): Record<string, string> {
     return {};
   }
 }
+/** 距今多久：刚刚 / N 分钟前 / N 小时前 / N 天前，超过 30 天写日期 */
+export function ago(mtime: number) {
+  const s = Math.max(0, Date.now() / 1000 - mtime);
+  if (s < 60) return "刚刚";
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)} 天前`;
+  return new Date(mtime * 1000).toLocaleDateString();
+}
+
 export const basename = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;

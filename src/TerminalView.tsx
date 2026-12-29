@@ -11,11 +11,13 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
 import "@xterm/xterm/css/xterm.css";
+import { Glyph } from "./LineIcon";
 import { api, CmdError, ConnState, errorText, Host, NeedSecret, TrustedKey } from "./api";
 import { isMac, kbd, keychainName, modKey } from "./platform";
 import { openMenu } from "./ContextMenu";
 import { copyText } from "./copy";
-import { TerminalPrefs, themes } from "./prefs";
+import { TerminalPrefs, terminalTheme } from "./prefs";
+import { getUiTheme, useUiTheme } from "./theme";
 import { ConnectScreen } from "./ConnectScreen";
 import { LinkAlert } from "./LinkAlert";
 import { TypeAhead } from "./typeahead";
@@ -73,6 +75,7 @@ interface Props {
 
 export function TerminalView(props: Props) {
   const { host, visible, focused, prefs } = props;
+  const uiTheme = useUiTheme();
   const boxRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -117,7 +120,7 @@ export function TerminalView(props: Props) {
       fontFamily: prefs.fontFamily,
       fontSize: prefs.fontSize,
       scrollback: prefs.scrollback,
-      theme: themes[prefs.theme],
+      theme: terminalTheme(prefs.theme, getUiTheme()),
       cursorBlink: true,
       allowProposedApi: true,
     });
@@ -147,7 +150,7 @@ export function TerminalView(props: Props) {
     };
     reloadWebgl.current();
     fit.fit();
-    const typeAhead = new TypeAhead(term, () => themes[propsRef.current.prefs.theme]);
+    const typeAhead = new TypeAhead(term, () => terminalTheme(propsRef.current.prefs.theme, getUiTheme()));
     typeAhead.enabled = prefs.predictiveEcho;
     typeAheadRef.current = typeAhead;
 
@@ -319,19 +322,19 @@ export function TerminalView(props: Props) {
     };
   }, []);
 
-  // 终端设置变化时实时生效
+  // 终端设置、界面主题变化时实时生效
   useEffect(() => {
     const term = termRef.current!;
     term.options.fontFamily = prefs.fontFamily;
     term.options.fontSize = prefs.fontSize;
     term.options.scrollback = prefs.scrollback;
-    term.options.theme = themes[prefs.theme];
+    term.options.theme = terminalTheme(prefs.theme, uiTheme);
     fitRef.current?.fit();
     if (typeAheadRef.current) {
       typeAheadRef.current.enabled = prefs.predictiveEcho;
       if (!prefs.predictiveEcho) typeAheadRef.current.clear();
     }
-  }, [prefs]);
+  }, [prefs, uiTheme]);
 
   // 断线后按退避间隔自动重连
   const scheduleRetry = () => {
@@ -469,7 +472,7 @@ export function TerminalView(props: Props) {
             }}
           />
           <button className="icon" onClick={closeSearch}>
-            ×
+            <Glyph c="×" />
           </button>
         </div>
       )}

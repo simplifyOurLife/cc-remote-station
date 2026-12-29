@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "react";
+import { LineIcon } from "./LineIcon";
 import { Loading } from "./Loading";
+import { ask } from "./modal";
+import { useMinimal } from "./theme";
+import { DialogX } from "./NativePanels";
 import { RefreshButton } from "./RefreshButton";
 import { hostDateTime, tzLabel, useHostTz } from "./hostTime";
 import { api, errorText, Host, TmuxSession } from "./api";
@@ -49,6 +53,8 @@ export function TmuxDialog({
   const refresh = () => load().then((list) => (list ? `> 已刷新 · ${list.length} 个会话` : false));
 
   const kill = async (name: string) => {
+    const ok = await ask(`结束会话 ${name}？\n里面正在运行的程序会一起停掉，不能恢复。`, { title: "结束会话", kind: "warning", okLabel: "结束" });
+    if (!ok) return;
     try {
       await api.tmuxKill(host.id, name);
     } catch (e) {
@@ -59,6 +65,13 @@ export function TmuxDialog({
     setKillError("");
     load();
   };
+
+  const minimal = useMinimal();
+  const info = (s: TmuxSession) => (
+    <>
+      {s.attached ? "已有终端连着" : "未连接"} · 最后活动 <span title={tzLabel(tz)}>{hostDateTime(s.activity, tz)}</span>
+    </>
+  );
 
   return (
     <div className="terminal-overlay" onKeyDown={(e) => e.key === "Escape" && onClose()}>
@@ -76,27 +89,38 @@ export function TmuxDialog({
         <ul className="root-list" key={round}>
           {sessions?.map((s, i) => (
             <li key={s.name} className={round ? "refreshed" : undefined} style={{ animationDelay: `${i * 40}ms` }}>
-              <span>
-                <code>{s.name}</code>
-                <span className="muted">
-                  {" "}
-                  {s.attached ? "已有终端连着" : "未连接"} · 最后活动 <span title={tzLabel(tz)}>{hostDateTime(s.activity, tz)}</span>
-                </span>
-              </span>
-              <span className="row tmux-actions">
-                <button className="primary" onClick={() => onAttach(s.name)}>
-                  接回
-                </button>
-                <button className="danger" onClick={() => kill(s.name)}>
-                  结束
-                </button>
-              </span>
+              {minimal ? (
+                <>
+                  <button className="tmux-row" title="接回这个会话" onClick={() => onAttach(s.name)}>
+                    <code>{s.name}</code>
+                    <small>{info(s)}</small>
+                    <span className="tmux-go">接回</span>
+                  </button>
+                  <button className="icon del" title="结束会话" onClick={() => kill(s.name)}>
+                    <LineIcon name="trash" />
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span>
+                    <code>{s.name}</code> <span className="muted">{info(s)}</span>
+                  </span>
+                  <span className="row tmux-actions">
+                    <button className="primary" onClick={() => onAttach(s.name)}>
+                      接回
+                    </button>
+                    <button className="danger" onClick={() => kill(s.name)}>
+                      结束
+                    </button>
+                  </span>
+                </>
+              )}
             </li>
           ))}
         </ul>
-        <div className="dialog-actions">
-          <RefreshButton onClick={refresh} onDone={() => setRound((n) => n + 1)} />
-          <button onClick={onClose}>关闭</button>
+        <div className={minimal ? "dialog-tools" : "dialog-actions"}>
+          <RefreshButton className={minimal ? "link" : undefined} onClick={refresh} onDone={() => setRound((n) => n + 1)} />
+          {minimal ? <DialogX onClose={onClose} /> : <button onClick={onClose}>关闭</button>}
         </div>
       </div>
     </div>

@@ -1,4 +1,6 @@
 import { copyText } from "./copy";
+import { LineIcon } from "./LineIcon";
+import { useMinimal } from "./theme";
 
 /** 常见连接错误的一句「怎么办」；认不出来就不显示 */
 const HINTS: [RegExp, (port: number) => string][] = [
@@ -53,6 +55,7 @@ export function LinkAlert({
   onRetry: () => void;
   onEditHost?: () => void;
 }) {
+  const minimal = useMinimal();
   const time = (ms: number) => new Date(ms).toLocaleTimeString("zh-CN", { hour12: false });
   if (kind === "retry")
     return (
@@ -60,7 +63,9 @@ export function LinkAlert({
         <span className="link-alert-tag">
           <span className="spinner" /> 正在重连
         </span>
-        <h3>正在连接 {hostName}</h3>
+        <h3>
+          {minimal && <span className="spinner" />}正在连接 {hostName}
+        </h3>
         <pre className="link-alert-msg">{target}</pre>
       </div>
     );
@@ -68,7 +73,9 @@ export function LinkAlert({
     return (
       <div className="link-alert exited" role="alert">
         <span className="link-alert-tag">■ 已退出</span>
-        <h3>会话已结束</h3>
+        <h3>
+          {minimal && <LineIcon name="info" size={18} />}会话已结束
+        </h3>
         <pre className="link-alert-msg">远端程序已退出（退出码 {exitCode ?? "未知"}）</pre>
         <p className="link-alert-meta">{target}</p>
         <div className="link-alert-actions">
@@ -83,7 +90,10 @@ export function LinkAlert({
   return (
     <div className="link-alert fail" role="alert">
       <span className="link-alert-tag">✕ 连接失败</span>
-      <h3>{title ?? `连不上 ${hostName}`}</h3>
+      <h3>
+        {minimal && <LineIcon name="warn" size={18} />}
+        {title ?? `连不上 ${hostName}`}
+      </h3>
       <pre className="link-alert-msg">{message}</pre>
       {hint && <p className="link-alert-hint">{hint}</p>}
       <p className="link-alert-meta">

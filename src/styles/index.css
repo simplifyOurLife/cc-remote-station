@@ -16,3 +16,5 @@
 @import "./chat-content.css";
 @import "./attachments.css";
 @import "./toolbox.css";
+/* 简约主题：覆盖上面各份，必须放最后 */
+@import "./minimal.css";

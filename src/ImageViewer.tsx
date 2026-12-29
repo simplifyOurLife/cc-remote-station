@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { save } from "@tauri-apps/plugin-dialog";
+import { Glyph } from "./LineIcon";
 import { api, errorText } from "./api";
 
 const MIN = 0.05;
@@ -189,10 +190,10 @@ export function ImageViewer({ src, list, onClose }: { src: string; list?: string
       {images.length > 1 && (
         <>
           <button className="image-viewer-nav prev" title="上一张（←）" onPointerDown={stop} onPointerUp={stop} onClick={() => go(-1)}>
-            ‹
+            <Glyph c="‹" />
           </button>
           <button className="image-viewer-nav next" title="下一张（→）" onPointerDown={stop} onPointerUp={stop} onClick={() => go(1)}>
-            ›
+            <Glyph c="›" />
           </button>
         </>
       )}
@@ -206,19 +207,19 @@ export function ImageViewer({ src, list, onClose }: { src: string; list?: string
           </>
         )}
         <button className="icon" title="缩小（-）" onClick={() => zoomAt(view.s / 1.25)}>
-          −
+          <Glyph c="−" />
         </button>
         <button className="image-viewer-pct" title="实际大小（1）" onClick={() => zoomAt(1)}>
           {Math.round(view.s * 100)}%
         </button>
         <button className="icon" title="放大（+）" onClick={() => zoomAt(view.s * 1.25)}>
-          +
+          <Glyph c="+" />
         </button>
         <button className={view.fit ? "on" : ""} title="适应窗口（0 / 双击）" onClick={() => fit()}>
           适应
         </button>
         <button className="icon" title="向右旋转 90°（R）" onClick={rotate}>
-          ⟳
+          <Glyph c="⟳" />
         </button>
         <i />
         <button title="复制图片（Ctrl+C）" onClick={copy}>
@@ -234,7 +235,7 @@ export function ImageViewer({ src, list, onClose }: { src: string; list?: string
           </span>
         )}
         <button className="icon" title="关闭（Esc）" onClick={onClose}>
-          ×
+          <Glyph c="×" />
         </button>
         {tip && <span className="image-viewer-tip">{tip}</span>}
       </div>

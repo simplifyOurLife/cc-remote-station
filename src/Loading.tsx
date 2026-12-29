@@ -1,4 +1,5 @@
 import { CSSProperties, useEffect, useState } from "react";
+import { useMinimal } from "./theme";
 
 const GLYPHS = "アイウエカキクサシスセタチツナニ0123456789ABCDEF<>/\\#$%*+=";
 const SEGMENTS = 10;
@@ -45,8 +46,24 @@ function useFill() {
   return Math.min(count, SEGMENTS);
 }
 
+interface Props {
+  text: string;
+  className?: string;
+}
+
+/** 加载行：霓虹主题是流光条 + 解码文字，简约主题是一个转圈 + 文字 */
+export function Loading(p: Props) {
+  if (!useMinimal()) return <CyberLoading {...p} />;
+  return (
+    <div className={`cyber-loading ${p.className ?? ""}`} role="status">
+      <span className="spinner" aria-hidden="true" />
+      <span className="cyber-text">{p.text}</span>
+    </div>
+  );
+}
+
 /** 赛博风的加载行：逐格增长的流光斜切条 + 解码文字 + 闪烁光标 */
-export function Loading({ text, className }: { text: string; className?: string }) {
+function CyberLoading({ text, className }: Props) {
   const shown = useDecode(text);
   const count = useFill();
   return (

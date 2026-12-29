@@ -12,7 +12,8 @@ export type Item =
   /** done：这条是一轮的最后一条回复时，这轮的结束时间和耗时（毫秒） */
   | { kind: "assistant"; key: string; messageId: string; blocks: Block[]; done?: { at: number; ms: number } }
   /** team：队友（Agent Teams）发来的消息，渲染成队友卡片；text 是给搜索/复制用的纯文字 */
-  | { kind: "system"; key: string; text: string; tone: "info" | "error"; team?: TeamMsg[] };
+  /** compact：压缩点，pre 为压缩前的 token 数，summary 为 Claude 留下的摘要 */
+  | { kind: "system"; key: string; text: string; tone: "info" | "error"; team?: TeamMsg[]; compact?: { pre?: number; summary?: string } };
 
 /** 队友发来的一条：直接说的话（message），或空闲（idle）/失败（failed）通知 */
 export interface TeamMsg {
@@ -305,6 +306,8 @@ export interface ChatState {
   permissions: PermissionRequest[];
   /** 一轮对话是否在进行（进程在轮与轮之间不退出，不能拿进程存活当忙碌） */
   running: boolean;
+  /** CLI 报告正在压缩上下文（自动压缩也会报） */
+  compacting: boolean;
   sessionId: string | null;
   model: string | null;
   /** 可用斜杠命令：initialize 回执带说明，init 事件只有名字 */
@@ -336,6 +339,7 @@ export const emptyState: ChatState = {
   tasks: {},
   permissions: [],
   running: false,
+  compacting: false,
   sessionId: null,
   model: null,
   slashCommands: [],
@@ -407,7 +411,7 @@ const CMD_NOTE = new RegExp(String.raw`^<(command-message|local-command-caveat)>
 
 /** 用户消息里可能混着 tool_result（工具回传）和真正的用户输入 */
 function addUser(s: ChatState, content: any, at?: number, compactSummary?: boolean, toolUseResult?: any): ChatState {
-  // CLI 塞进对话的本地记录：压缩摘要不显示（压缩点另有提示），本地命令的回显丢掉、输出转成系统提示
+  // CLI 塞进对话的本地记录：压缩摘要挂到压缩点上，本地命令的回显丢掉、输出转成系统提示
   const text = typeof content === "string" ? content : content?.length === 1 && content[0].type === "text" ? String(content[0].text) : null;
   // 摘要/注入的记忆在不同 CLI 版本里可能是字符串、单块或多块：只看第一个文本块的开头
   // （带 tool_result 的不算，免得把工具结果一起丢了）
@@ -418,7 +422,8 @@ function addUser(s: ChatState, content: any, at?: number, compactSummary?: boole
         ? String(content.find((b: any) => b?.type === "text")?.text ?? "")
         : ""
   ).trimStart();
-  if (compactSummary || /^(This session is being continued from a previous conversation|<system-reminder>)/.test(first)) return s;
+  if (compactSummary || /^This session is being continued from a previous conversation/.test(first)) return withSummary(s, first);
+  if (first.startsWith("<system-reminder>")) return s;
   if (text !== null) {
     const t = text.trim();
     const note = taskNote(t);
@@ -573,9 +578,32 @@ export function addSteer(s: ChatState, text: string, images: string[]): ChatStat
 
 const afterCompact = (s: ChatState): ChatState => ({ ...s, usage: { ...s.usage, contextUsed: null } });
 
-function compactNote(preTokens: unknown): string {
-  const k = typeof preTokens === "number" ? `（压缩前约 ${Math.round(preTokens / 1000)}k tokens）` : "";
-  return `上下文已压缩${k}，更早的细节 Claude 可能记不清了`;
+/** 插一个压缩点 */
+function addCompact(s: ChatState, preTokens: unknown): ChatState {
+  const pre = typeof preTokens === "number" ? preTokens : undefined;
+  const k = pre ? `（压缩前约 ${Math.round(pre / 1000)}k tokens）` : "";
+  const text = `上下文已压缩${k}，更早的细节 Claude 可能记不清了`;
+  return { ...afterCompact(s), compacting: false, items: [...s.items, { kind: "system", key: key(), text, tone: "info", compact: { pre } }] };
+}
+
+/** 摘要在压缩点后面到（中间可能隔着别的记录）：去掉 CLI 加的头尾套话，挂到最近的压缩点上 */
+function withSummary(s: ChatState, raw: string): ChatState {
+  let i = s.items.length - 1;
+  while (i >= 0 && !(s.items[i] as { compact?: object }).compact) i--;
+  const it = s.items[i];
+  if (it?.kind !== "system" || it.compact!.summary) return s;
+  const summary = raw
+    .replace(/^This session is being continued[^\n]*\n+(Summary:\s*)?/, "")
+    .replace(/\n+If you need specific details from before compaction[\s\S]*$/, "")
+    .trim();
+  return { ...s, items: [...s.items.slice(0, i), { ...it, compact: { ...it.compact, summary: summary || undefined } }, ...s.items.slice(i + 1)] };
+}
+
+/** 正在压缩上下文：CLI 报了状态，或刚发出的就是 /compact */
+export function isCompacting(s: ChatState): boolean {
+  if (!s.running) return false;
+  const last = s.items[s.items.length - 1];
+  return s.compacting || (last?.kind === "user" && last.blocks.some((b) => b.type === "text" && /^\/compact(\s|$)/.test(b.text)));
 }
 
 export function system(s: ChatState, text: string, tone: "info" | "error" = "info"): ChatState {
@@ -602,7 +630,11 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
         };
       }
       // 压缩不产生 assistant 回复，上下文大小不会自己更新：先清空，ChatView 随即查 get_context_usage 补上实际值
-      if (e.subtype === "compact_boundary") return system(afterCompact(s), compactNote(e.compact_metadata?.pre_tokens));
+      if (e.subtype === "compact_boundary") return addCompact(s, e.compact_metadata?.pre_tokens);
+      if (e.subtype === "status") {
+        const compacting = e.status === "compacting";
+        return compacting === s.compacting ? s : { ...s, compacting };
+      }
       // 后台子代理的进度：只记 Agent 调用的（后台命令也会报，记了也不显示）
       if (e.tool_use_id && (e.subtype === "task_started" || e.subtype === "task_progress" || e.subtype === "task_notification")) {
         const u = e.usage ?? {};
@@ -650,7 +682,7 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
       const start = lastUserAt(s.items);
       const ms = typeof e.duration_ms === "number" ? e.duration_ms : start ? now - start : null;
       const items = ms !== null ? markTurnEnd(s.items, now, ms) : s.items;
-      const next = { ...s, items, running: false, streaming: "", usage, lastActive: now };
+      const next = { ...s, items, running: false, compacting: false, streaming: "", usage, lastActive: now };
       return e.is_error ? system(next, `本轮出错：${e.result ?? e.subtype}`, "error") : next;
     }
     case "control_request":
@@ -726,7 +758,7 @@ export function reduce(s: ChatState, e: Record<string, any>): ChatState {
     case "stdout":
       return system(s, e.text);
     case "exit": {
-      const next = { ...s, running: false, streaming: "", permissions: [] };
+      const next = { ...s, running: false, compacting: false, streaming: "", permissions: [] };
       if (e.code === 0 || e.code === null) return next;
       const detail = s.stderr.join("\n").trim() || "（无输出）";
       return system(next, `云端 claude 异常退出（退出码 ${e.code}）：\n${detail}`, "error");
@@ -819,7 +851,7 @@ export function fromHistory(lines: Record<string, any>[]): ChatState {
       s = { ...s, items: [...s.items, { kind: "user", key: key(), blocks: [{ type: "text", text: l.attachment.prompt }], at: t || undefined, steer: true }] };
     } else if (l.type === "system" && l.subtype === "compact_boundary") {
       // 压缩点之后若没有回复，记录里最后一条用量还是压缩前的
-      s = system(afterCompact(s), compactNote(l.compactMetadata?.preTokens ?? l.preTokens));
+      s = addCompact(s, l.compactMetadata?.preTokens ?? l.preTokens);
     } else if (l.type === "assistant") {
       if (t) lastReply = t;
       // 历史里的 assistant 记录带着当时的用量，取最后一条就是继续会话时的上下文大小

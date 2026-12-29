@@ -1,8 +1,10 @@
 import { useRef } from "react";
+import { Glyph } from "./LineIcon";
 import { SlashCommand } from "./chatModel";
 import { LOCAL_COMMANDS, NativePanel, PANEL_MENU } from "./chatConfig";
 import { PopupMenu } from "./PopupMenu";
 import { SKILL_ICON } from "./Skills";
+import { useMinimal } from "./theme";
 
 /** 工具栏上的「⌘ 命令」按钮和菜单：压缩、清空、原生面板、技能选择和云端的其余斜杠命令。选了哪项都先收起菜单 */
 export function CommandsMenu(p: {
@@ -17,7 +19,10 @@ export function CommandsMenu(p: {
   onSkills: () => void;
   /** 其余命令：填进输入框 */
   onCommand: (name: string) => void;
+  /** 简约主题：工具栏收起来的操作（MCP、导出、分叉），列在菜单最前面 */
+  extra?: { label: string; hint: string; disabled?: boolean; onClick: () => void }[];
 }) {
+  const minimal = useMinimal();
   const btn = useRef<HTMLButtonElement>(null);
   const pick = (run: () => void) => () => {
     p.onOpen(false);
@@ -28,15 +33,22 @@ export function CommandsMenu(p: {
       <button
         ref={btn}
         className={`act-btn${p.open ? " on" : ""}`}
-        title="常用命令：压缩上下文、用量、模型、设置等（输入框打 / 也能用）"
+        title={minimal ? "更多：MCP、导出、分叉和常用命令" : "常用命令：压缩上下文、用量、模型、设置等（输入框打 / 也能用）"}
         onClick={() => p.onOpen(!p.open)}
       >
-        <i>⌘</i>
-        <span>命令</span>
+        <i><Glyph c="⌘" icon="more" /></i>
+        <span>{minimal ? "更多" : "命令"}</span>
       </button>
       {p.open && (
         // 挂到 body 上并按窗口边界定位：原来右对齐向左长，说明一长就把左半边顶出窗格被裁掉
         <PopupMenu anchor={btn} onClose={() => p.onOpen(false)} className="commands-menu">
+          {p.extra?.map((x) => (
+            <div key={x.label} className={`menu-item${x.disabled ? " disabled" : ""}`} onClick={x.disabled ? undefined : pick(x.onClick)}>
+              <span>{x.label}</span>
+              <span className="muted menu-hint">{x.hint}</span>
+            </div>
+          ))}
+          {p.extra && <div className="menu-sep" />}
           <div className="menu-item" onClick={pick(p.onCompact)}>
             <span>压缩上下文</span>
             <code className="muted">/compact</code>
@@ -53,7 +65,7 @@ export function CommandsMenu(p: {
           ))}
           {p.skillCount > 0 && (
             <div className="menu-item" onClick={pick(p.onSkills)}>
-              <span>{SKILL_ICON} 选择技能…</span>
+              <span><Glyph c={SKILL_ICON} size={14} /> 选择技能…</span>
               <span className="muted menu-hint">共 {p.skillCount} 个，技能不在下面的命令里重复列出</span>
             </div>
           )}

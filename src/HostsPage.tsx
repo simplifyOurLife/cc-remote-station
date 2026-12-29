@@ -1,9 +1,10 @@
 import { CSSProperties, useCallback, useMemo, useRef, useState } from "react";
 import { api, ConnState, describeForwards, forwardState, Host, hostToolbox, McpHostStatus, toolLabel } from "./api";
 import { DesktopIcon } from "./DesktopIcon";
-import { Logo } from "./Logo";
+import { ChatIcon, Glyph } from "./LineIcon";
 import { PopupMenu } from "./PopupMenu";
 import { TerminalIcon } from "./TerminalIcon";
+import { useMinimal } from "./theme";
 
 const UNGROUPED = "未分组";
 
@@ -56,6 +57,7 @@ interface Props {
  * 连着时主机名亮起霓虹。双击 = 接入：芯片推到底 → 指示灯亮青 → 整屏故障闪 → 打开对话。
  */
 export function HostsPage(p: Props) {
+  const minimal = useMinimal();
   const [filter, setFilter] = useState("");
   const [menu, setMenu] = useState<string | null>(null);
   /** 正在播接入动画的主机 */
@@ -84,7 +86,7 @@ export function HostsPage(p: Props) {
   const jackIn = (h: Host) => {
     if (jacking) return;
     const open = () => (h.claude ? p.onChat(h) : p.onTerminal(h));
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return open();
+    if (minimal || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return open();
     setJacking(h.id);
     setTimeout(() => {
       glitchFlash();
@@ -132,6 +134,7 @@ export function HostsPage(p: Props) {
                 {h.dir || <span className="muted">未设默认目录</span>}
               </div>
               <div className="host-traits">
+            {minimal && <span className="host-state">{label}</span>}
             {h.jump && <span title="经跳板机连接">经跳板机</span>}
             {h.tmux && <span title="断线后可以接回之前的终端">保持会话</span>}
             {h.claude ? (
@@ -156,7 +159,7 @@ export function HostsPage(p: Props) {
             )}
             {h.claude && (
               <button className="host-open chat" title="开始对话" aria-label="开始对话" onClick={() => p.onChat(h)}>
-                <Logo size={20} />
+                <ChatIcon size={20} />
               </button>
             )}
             <button className="host-open" title="打开终端" aria-label="打开终端" onClick={() => p.onTerminal(h)}>
@@ -170,7 +173,7 @@ export function HostsPage(p: Props) {
               aria-expanded={menu === h.id}
               onClick={() => setMenu(menu === h.id ? null : h.id)}
             >
-              ⋯
+              <Glyph c="⋯" />
             </button>
             {menu === h.id && (
               <PopupMenu anchor={menuBtn} onClose={closeMenu}>
@@ -208,7 +211,7 @@ export function HostsPage(p: Props) {
           <h1>主机</h1>
           <p className="muted">
             {p.hosts.length
-              ? `${p.hosts.length} 台主机${live ? `，${live} 台已连接` : ""}。双击芯片接入。`
+              ? `${p.hosts.length} 台主机${live ? `，${live} 台已连接` : ""}。${minimal ? "双击一行直接开始对话" : "双击芯片接入"}。`
               : "添加一台云主机，让云端 Claude 操作你的电脑。"}
           </p>
         </div>
@@ -224,12 +227,12 @@ export function HostsPage(p: Props) {
               />
               {filter && (
                 <button className="icon" title="清空（Esc）" aria-label="清空搜索" onClick={() => setFilter("")}>
-                  ✕
+                  <Glyph c="✕" />
                 </button>
               )}
             </div>
             <button onClick={p.onImport}>从 ssh config 导入</button>
-            <button className="primary" onClick={p.onAdd}>
+            <button className={minimal ? "" : "primary"} onClick={p.onAdd}>
               添加主机
             </button>
           </div>

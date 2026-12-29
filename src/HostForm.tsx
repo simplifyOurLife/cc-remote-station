@@ -1,4 +1,6 @@
 import { FormEvent, useState } from "react";
+import { Switch } from "./SetRow";
+import { Glyph } from "./LineIcon";
 import { api, Auth, BUILTIN_NAME, CmdError, errorText, Host } from "./api";
 import { NumberInput } from "./NumberInput";
 import { Combo, Select } from "./Select";
@@ -63,13 +65,13 @@ export function HostForm({
   const jumpName = hosts.find((h) => h.id === host.jump)?.name;
   // 选项卡：标题 + 一行短说明，完整说明放悬停提示
   const opt = (checked: boolean, onChange: (v: boolean) => void, title: string, desc: string, tip: string) => (
-    <label className="he-opt" title={tip}>
+    <div className="he-opt" title={tip}>
       <span>
         <b>{title}</b>
         <small>{desc}</small>
       </span>
-      <input type="checkbox" className="set-switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
-    </label>
+      <Switch label={title} checked={checked} onChange={onChange} />
+    </div>
   );
 
   return (
@@ -80,7 +82,7 @@ export function HostForm({
           <span className="upd-tag">{isNew ? "NEW NODE" : "EDIT NODE"}</span>
           <h3>{isNew ? "新建主机" : `编辑 ${initial.name}`}</h3>
           <button type="button" className="he-close" onClick={onCancel} title="关闭（Esc）">
-            ×
+            <Glyph c="×" />
           </button>
         </div>
         {/* 实时拼出等效的 ssh 命令，填完一眼核对 */}

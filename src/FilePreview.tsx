@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import hljs from "highlight.js/lib/common";
 import { save } from "@tauri-apps/plugin-dialog";
+import { Glyph } from "./LineIcon";
 import { api, errorText, FilePreviewData } from "./api";
 import { copyText, hud } from "./copy";
 import type { PreviewTarget } from "./fileLinks";
@@ -234,7 +235,7 @@ export function FilePreview({
           </span>
         </div>
         <button className="icon" title="复制路径" onClick={() => copyText(fullPath, "路径")}>
-          ⧉
+          <Glyph c="⧉" />
         </button>
         <RefreshButton icon title="刷新" onClick={load} onDone={(ok) => ok && setFlash((n) => n + 1)} />
         <button
@@ -243,13 +244,13 @@ export function FilePreview({
           disabled={!data || downloading}
           onClick={download}
         >
-          {downloading ? <span className="spinner" /> : "⤓"}
+          {downloading ? <span className="spinner" /> : <Glyph c="⤓" />}
         </button>
         <button className="icon" title="在新终端标签打开所在目录" disabled={!data} onClick={() => data && onOpenTerminal(dirname(data.path))}>
-          ❯_
+          <Glyph c="❯_" />
         </button>
         <button className="icon" title="关闭（Esc）" onClick={onClose}>
-          ×
+          <Glyph c="×" />
         </button>
       </div>
       {modes.length > 1 && (

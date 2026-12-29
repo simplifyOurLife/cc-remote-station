@@ -1,6 +1,9 @@
 import { ReactNode } from "react";
+import { Glyph, LineIcon } from "./LineIcon";
 import { fileName, lineCount, pasteName, quoteTitle } from "./chatModel";
+import { FileCard, pasteCard, RemoteFileCard } from "./FileCard";
 import { SkillChip } from "./Skills";
+import { useMinimal } from "./theme";
 
 /** 一类内容一行：左边固定宽的类型和数量，右边是内容；两个以上时可以整行清空 */
 function Row(p: { label: string; count?: number; onClear?: () => void; className: string; children: ReactNode }) {
@@ -22,8 +25,8 @@ function Row(p: { label: string; count?: number; onClear?: () => void; className
 
 function Remove(p: { onClick: () => void }) {
   return (
-    <button className="icon attach-remove" title="移除" onClick={p.onClick}>
-      ×
+    <button className="icon attach-remove" title="移除" onClick={(e) => (e.stopPropagation(), p.onClick())}>
+      <Glyph c="×" />
     </button>
   );
 }
@@ -69,7 +72,74 @@ export function InputAttachments(p: {
   onRetry: (path: string) => void;
 }) {
   const { skill, quotes, pastes, files, images, failed } = p;
+  const minimal = useMinimal();
   if (!skill && !quotes.length && !pastes.length && !files.length && !images.length && !failed.length && !p.uploading) return null;
+  // 简约：画在输入框里面，不分行写类型。引用一条一行，图片和文件排成一行卡片，技能紧挨着要打的字
+  if (minimal)
+    return (
+      <div className="attach-tray">
+        {quotes.map((text, i) => (
+          <div key={`q${i}`} className="attach-quoted" title={clip(text)}>
+            <LineIcon name="steer" size={15} />
+            <span className="attach-text">{quoteTitle(text)}</span>
+            {lineCount(text) > 1 && <span className="muted">{lineCount(text)} 行</span>}
+            <Remove onClick={() => p.onQuotes(without(quotes, i))} />
+          </div>
+        ))}
+        {(images.length > 0 || files.length > 0 || pastes.length > 0 || failed.length > 0 || p.uploading) && (
+          <div className="attach-cards">
+            {images.map((src, i) => (
+              <div key={`i${i}`} className="attach-image">
+                <img src={src} title="点击查看大图" onClick={() => p.onViewImage(src)} />
+                <Remove onClick={() => p.onImages(without(images, i))} />
+              </div>
+            ))}
+            {files.map((path, i) => (
+              <RemoteFileCard key={path} path={path}>
+                <Remove onClick={() => p.onFiles(without(files, i))} />
+              </RemoteFileCard>
+            ))}
+            {pastes.map((text, i) => (
+              <FileCard
+                key={`p${i}`}
+                {...pasteCard(text)}
+                title={`${clip(text)}\n\n点击放回输入框编辑`}
+                onClick={() => {
+                  p.onEditPaste(text);
+                  p.onPastes(without(pastes, i));
+                }}
+              >
+                <Remove onClick={() => p.onPastes(without(pastes, i))} />
+              </FileCard>
+            ))}
+            {failed.map((f, i) => (
+              <FileCard
+                key={f.path}
+                name={f.path.split(/[\\/]/).pop()!}
+                title={`${f.path}\n${f.error}`}
+                className="failed"
+                kind={
+                  <>
+                    没传上去 ·{" "}
+                    <button className="inline-link" disabled={p.uploading} onClick={() => p.onRetry(f.path)}>
+                      重试
+                    </button>
+                  </>
+                }
+              >
+                <Remove onClick={() => p.onFailed(without(failed, i))} />
+              </FileCard>
+            ))}
+            {p.uploading && (
+              <div className="file-card uploading">
+                <span className="spinner" /> 上传中…
+              </div>
+            )}
+          </div>
+        )}
+        {skill && <SkillChip name={skill} onRemove={p.onRemoveSkill} />}
+      </div>
+    );
   return (
     <div className="attach-tray">
       {skill && (

@@ -45,10 +45,10 @@ export function changesHint(c: TurnChanges): string {
 /** Claude 自己的记忆笔记（云主机上） */
 const isMemory = (path: string) => /\/\.claude\/projects\/[^/]+\/memory\//.test(path);
 
-const lines = (s: string) => (s ? s.split("\n").length : 0);
+export const lines = (s: string) => (s ? s.split("\n").length : 0);
 
 /** 片段改动的行数：去掉首尾相同的行，剩下的算删、加 */
-function count(oldText: string, newText: string): [number, number] {
+export function count(oldText: string, newText: string): [number, number] {
   const a = oldText.split("\n");
   const b = newText.split("\n");
   let i = 0;

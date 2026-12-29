@@ -1,4 +1,5 @@
 import { ReactNode, useEffect, useState } from "react";
+import { Glyph } from "./LineIcon";
 import { hud } from "./copy";
 
 /** 请求已作废（如刷新途中切到了别的文件）：只停止转圈，不提示、不闪 */
@@ -57,7 +58,7 @@ export function RefreshButton(p: {
   if (p.icon)
     return (
       <button className={`icon${active ? " busy" : ""} ${p.className ?? ""}`} title={active ? "刷新中" : p.title} onClick={click} disabled={active}>
-        {active ? <span className="spinner" /> : (p.children ?? "⟳")}
+        {active ? <span className="spinner" /> : (p.children ?? <Glyph c="⟳" />)}
       </button>
     );
   return (

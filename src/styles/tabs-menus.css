@@ -33,7 +33,7 @@
 }
 /* 当前标签：切掉右上角 + 底部洋红光线 */
 .tab.active {
-  color: #fff;
+  color: var(--white);
   background: var(--void);
   border-right-color: transparent;
   clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
@@ -43,10 +43,10 @@
 .tab.running {
   position: relative;
   color: var(--ink);
-  background: linear-gradient(180deg, transparent 40%, rgb(45 226 255 / 0.08));
+  background: linear-gradient(180deg, transparent 40%, rgb(var(--cyan-rgb) / 0.08));
 }
 .tab.running.active {
-  background: linear-gradient(180deg, var(--void) 40%, rgb(45 226 255 / 0.1));
+  background: linear-gradient(180deg, var(--void) 40%, rgb(var(--cyan-rgb) / 0.1));
 }
 .tab.running::after {
   content: "";
@@ -55,8 +55,8 @@
   right: 0;
   bottom: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent, var(--cyan), #fff, var(--cyan), transparent) -70% 0 / 40% 2px no-repeat;
-  filter: drop-shadow(0 0 4px var(--cyan));
+  background: linear-gradient(90deg, transparent, var(--cyan), var(--white), var(--cyan), transparent) -70% 0 / 40% 2px no-repeat;
+  filter: drop-shadow(0 0 calc(4px * var(--fx)) var(--cyan));
   animation: tab-scan 1.6s linear infinite;
   pointer-events: none;
 }
@@ -77,7 +77,7 @@
 .tab.dragging {
   opacity: 0.75;
   cursor: grabbing;
-  background: rgb(45 226 255 / 0.12);
+  background: rgb(var(--cyan-rgb) / 0.12);
 }
 .tab-title {
   max-width: 180px;
@@ -91,7 +91,7 @@
   flex-shrink: 0;
   transform: rotate(45deg);
   background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--cyan);
 }
 /* 在等你处理（权限确认、提问、额度选项）：比「回答完了」更醒目，呼吸闪烁 */
 .tab-needs {
@@ -104,7 +104,7 @@
   text-align: center;
   color: var(--void);
   background: var(--amber);
-  box-shadow: 0 0 10px var(--amber);
+  box-shadow: 0 0 calc(10px * var(--fx)) var(--amber);
   animation: needs-pulse 1.6s ease-in-out infinite;
 }
 .tab.needs {
@@ -115,12 +115,12 @@
   cursor: pointer;
   color: var(--void);
   background: var(--amber);
-  box-shadow: 0 0 8px rgb(255 193 77 / 0.6);
+  box-shadow: 0 0 calc(8px * var(--fx)) rgb(var(--amber-rgb) / 0.6);
   animation: needs-pulse 1.6s ease-in-out infinite;
 }
 @keyframes needs-pulse {
   50% {
-    box-shadow: 0 0 2px var(--amber);
+    box-shadow: 0 0 calc(2px * var(--fx)) var(--amber);
     opacity: 0.75;
   }
 }

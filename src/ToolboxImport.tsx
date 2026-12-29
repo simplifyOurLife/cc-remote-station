@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Caret, Glyph } from "./LineIcon";
 import { api, BUILTIN_CLOUD_NAME, BUILTIN_NAME, errorText, ImportCandidate, ToolboxItem, ToolSource } from "./api";
 import { Loading } from "./Loading";
 
@@ -139,7 +140,7 @@ export function ToolboxImport({
           <span className="upd-tag">IMPORT MCP</span>
           <h3>从本机导入 MCP</h3>
           <button type="button" className="he-close" autoFocus disabled={busy} onClick={onCancel} title="关闭（Esc）">
-            ×
+            <Glyph c="×" />
           </button>
         </div>
         <p className="ti-note">扫描 Claude Code（全局和各项目）、Claude Desktop、Cursor 的配置，只读取，不改动</p>
@@ -212,7 +213,7 @@ export function ToolboxImport({
         {skipped.length > 0 && (
           <div className="import-skipped">
             <button type="button" className="link" onClick={() => setShowSkipped(!showSkipped)}>
-              {skipped.length} 个无法导入 {showSkipped ? "▴" : "▾"}
+              {skipped.length} 个无法导入 <Caret open={showSkipped} neon={["▴", "▾"]} />
             </button>
             {showSkipped &&
               skipped.map((c, i) => (

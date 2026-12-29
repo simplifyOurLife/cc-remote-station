@@ -3,19 +3,19 @@
   width: min(580px, calc(100vw - 32px));
   padding: 18px 22px 18px;
   background:
-    radial-gradient(120% 60% at 100% 0%, rgb(255 61 154 / 0.12), transparent 60%),
-    radial-gradient(90% 50% at 0% 100%, rgb(45 226 255 / 0.08), transparent 60%),
-    linear-gradient(rgb(45 226 255 / 0.035) 1px, transparent 1px) 0 0 / 100% 22px,
+    radial-gradient(120% 60% at 100% 0%, rgb(var(--magenta-rgb) / 0.12), transparent 60%),
+    radial-gradient(90% 50% at 0% 100%, rgb(var(--cyan-rgb) / 0.08), transparent 60%),
+    linear-gradient(rgb(var(--cyan-rgb) / 0.035) 1px, transparent 1px) 0 0 / 100% 22px,
     var(--deck);
   box-shadow:
-    inset 0 0 0 1px rgb(255 61 154 / 0.45),
-    inset 0 0 40px rgb(255 61 154 / 0.06);
+    inset 0 0 0 calc(1px * var(--fx)) rgb(var(--magenta-rgb) / 0.45),
+    inset 0 0 calc(40px * var(--fx)) rgb(var(--magenta-rgb) / 0.06);
 }
 /* 顶边亮线换成品红 → 青的渐变，更长 */
 .dialog.update-dialog::before {
   width: 180px;
   background: linear-gradient(90deg, var(--magenta), var(--cyan));
-  box-shadow: 0 0 12px var(--magenta);
+  box-shadow: 0 0 calc(12px * var(--fx)) var(--magenta);
 }
 /* 右下切角旁一道青色短线 */
 .dialog.update-dialog::after {
@@ -26,14 +26,14 @@
   width: 64px;
   height: 2px;
   background: var(--cyan);
-  box-shadow: 0 0 10px var(--cyan);
+  box-shadow: 0 0 calc(10px * var(--fx)) var(--cyan);
 }
 /* 一道很淡的扫描光从上往下走 */
 .upd-scan {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(180deg, transparent, rgb(45 226 255 / 0.06) 50%, transparent) 0 -120px / 100% 120px no-repeat;
+  background: linear-gradient(180deg, transparent, rgb(var(--cyan-rgb) / 0.06) 50%, transparent) 0 -120px / 100% 120px no-repeat;
   animation: upd-scan 5s linear infinite;
 }
 @keyframes upd-scan {
@@ -81,13 +81,13 @@
   font-weight: 400;
   letter-spacing: 0.1em;
   color: var(--cyan);
-  border: 1px solid rgb(45 226 255 / 0.4);
-  box-shadow: inset 0 0 8px rgb(45 226 255 / 0.08);
+  border: 1px solid rgb(var(--cyan-rgb) / 0.4);
+  box-shadow: inset 0 0 calc(8px * var(--fx)) rgb(var(--cyan-rgb) / 0.08);
 }
 .upd-from {
   font-size: 15px;
   color: var(--dim);
-  text-decoration: line-through rgb(138 132 184 / 0.6);
+  text-decoration: line-through rgb(var(--dim-rgb) / 0.6);
 }
 .upd-arrow {
   font-size: 13px;
@@ -100,10 +100,10 @@
   position: relative;
   font-size: 30px;
   line-height: 1;
-  color: #fff;
+  color: var(--white);
   text-shadow:
-    0 0 6px var(--cyan),
-    0 0 18px rgb(45 226 255 / 0.6);
+    0 0 calc(6px * var(--fx)) var(--cyan),
+    0 0 calc(18px * var(--fx)) rgb(var(--cyan-rgb) / 0.6);
 }
 .upd-to::before,
 .upd-to::after {
@@ -144,7 +144,7 @@
 .upd-rule {
   flex: 1;
   height: 1px;
-  background: linear-gradient(90deg, rgb(45 226 255 / 0.5), transparent);
+  background: linear-gradient(90deg, rgb(var(--cyan-rgb) / 0.5), transparent);
 }
 .upd-count {
   color: var(--dim);
@@ -177,10 +177,10 @@
   transition: background 0.15s, border-color 0.15s;
 }
 .upd-item + .upd-item {
-  border-top: 1px dashed rgb(70 62 122 / 0.6);
+  border-top: 1px dashed rgb(var(--wire-hi-rgb) / 0.6);
 }
 .upd-item:hover {
-  background: rgb(45 226 255 / 0.05);
+  background: rgb(var(--cyan-rgb) / 0.05);
   border-left-color: var(--cyan);
 }
 .upd-idx {
@@ -190,14 +190,14 @@
   font-size: 12px;
   font-weight: 700;
   color: var(--magenta);
-  text-shadow: 0 0 6px rgb(255 61 154 / 0.5);
+  text-shadow: 0 0 6px rgb(var(--magenta-rgb) / 0.5);
 }
 .upd-notes code {
   padding: 0 4px;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.08);
+  background: rgb(var(--cyan-rgb) / 0.08);
 }
 .upd-sub {
   margin: 12px 0 2px;
@@ -250,11 +250,11 @@ button.rel-item {
   border-left: 2px solid transparent;
 }
 button.rel-item:hover {
-  background: rgb(45 226 255 / 0.05);
+  background: rgb(var(--cyan-rgb) / 0.05);
 }
 button.rel-item.active {
-  color: #fff;
-  background: linear-gradient(90deg, rgb(45 226 255 / 0.14), transparent);
+  color: var(--white);
+  background: linear-gradient(90deg, rgb(var(--cyan-rgb) / 0.14), transparent);
   border-left-color: var(--cyan);
 }
 .rel-current {
@@ -262,7 +262,7 @@ button.rel-item.active {
   font-size: 11px;
   line-height: 16px;
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.12);
+  background: rgb(var(--cyan-rgb) / 0.12);
 }
 .rel-date {
   margin-left: auto;
@@ -282,7 +282,7 @@ button.rel-item.active {
   font-size: 12px;
   line-height: 1.6;
   color: var(--dim);
-  background: rgb(255 193 77 / 0.05);
+  background: rgb(var(--amber-rgb) / 0.05);
   border-left: 2px solid var(--amber);
 }
 .upd-warn-tag {
@@ -322,12 +322,12 @@ button.rel-item.active {
   padding: 2px;
   overflow: hidden;
   background: var(--void);
-  border: 1px solid rgb(45 226 255 / 0.35);
+  border: 1px solid rgb(var(--cyan-rgb) / 0.35);
 }
 .update-bar-fill {
   height: 100%;
   background: repeating-linear-gradient(90deg, var(--cyan) 0 6px, transparent 6px 8px);
-  filter: drop-shadow(0 0 4px var(--cyan));
+  filter: drop-shadow(0 0 calc(4px * var(--fx)) var(--cyan));
   transition: width 0.2s;
 }
 .update-bar-fill.indeterminate {
@@ -362,7 +362,7 @@ button.rel-item.active {
   align-items: center;
   gap: 14px;
   padding: 9px 2px;
-  border-bottom: 1px solid rgb(255 255 255 / 0.05);
+  border-bottom: 1px solid rgb(var(--white-rgb) / 0.05);
 }
 .tool-switches li:last-child {
   border-bottom: none;
@@ -406,14 +406,14 @@ button.rel-item.active {
   overflow-y: auto;
   white-space: pre-wrap;
   word-break: break-word;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 12px;
   color: var(--cyan);
   background: var(--void);
   border-left: 2px solid var(--cyan);
 }
 .ssh-prompt input {
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 16px;
   letter-spacing: 0.2em;
 }
@@ -493,18 +493,18 @@ button.rel-item.active {
   width: min(680px, calc(100vw - 32px));
   padding: 14px 20px 14px;
   background:
-    radial-gradient(110% 50% at 100% 0%, rgb(45 226 255 / 0.1), transparent 60%),
-    radial-gradient(90% 40% at 0% 100%, rgb(255 61 154 / 0.08), transparent 60%),
-    linear-gradient(rgb(45 226 255 / 0.03) 1px, transparent 1px) 0 0 / 100% 22px,
+    radial-gradient(110% 50% at 100% 0%, rgb(var(--cyan-rgb) / 0.1), transparent 60%),
+    radial-gradient(90% 40% at 0% 100%, rgb(var(--magenta-rgb) / 0.08), transparent 60%),
+    linear-gradient(rgb(var(--cyan-rgb) / 0.03) 1px, transparent 1px) 0 0 / 100% 22px,
     var(--deck);
   box-shadow:
-    inset 0 0 0 1px rgb(45 226 255 / 0.35),
-    inset 0 0 40px rgb(45 226 255 / 0.05);
+    inset 0 0 0 calc(1px * var(--fx)) rgb(var(--cyan-rgb) / 0.35),
+    inset 0 0 calc(40px * var(--fx)) rgb(var(--cyan-rgb) / 0.05);
 }
 .dialog.host-edit::before {
   width: 180px;
   background: linear-gradient(90deg, var(--cyan), var(--magenta));
-  box-shadow: 0 0 12px var(--cyan);
+  box-shadow: 0 0 calc(12px * var(--fx)) var(--cyan);
 }
 .dialog.host-edit::after {
   content: "";
@@ -514,7 +514,7 @@ button.rel-item.active {
   width: 64px;
   height: 2px;
   background: var(--magenta);
-  box-shadow: 0 0 10px var(--magenta);
+  box-shadow: 0 0 calc(10px * var(--fx)) var(--magenta);
 }
 .he-top {
   display: flex;
@@ -556,7 +556,7 @@ button.rel-item.active {
   padding: 7px 12px;
   font: 13px/1.4 var(--font-mono);
   color: var(--cyan);
-  text-shadow: 0 0 6px rgb(45 226 255 / 0.5);
+  text-shadow: 0 0 6px rgb(var(--cyan-rgb) / 0.5);
   background: var(--void);
   border-left: 2px solid var(--cyan);
   white-space: nowrap;
@@ -604,8 +604,7 @@ button.rel-item.active {
   grid-template-columns: 1fr 1fr;
   gap: 8px 14px;
 }
-.host-edit .he-grid label,
-.host-edit .he-grid .he-field {
+.host-edit .he-grid :is(label, .he-field, .he-opt) {
   margin: 0;
   font-size: 12px;
 }
@@ -640,10 +639,10 @@ button.rel-item.active {
 }
 /* 边框和相邻按钮叠在一起：亮着的那个盖在上面，四条边都看得见 */
 .he-seg button.on {
-  color: #fff;
+  color: var(--white);
   border-color: var(--magenta);
-  background: rgb(255 61 154 / 0.14);
-  text-shadow: 0 0 6px rgb(255 61 154 / 0.7);
+  background: rgb(var(--magenta-rgb) / 0.14);
+  text-shadow: 0 0 6px rgb(var(--magenta-rgb) / 0.7);
   position: relative;
   z-index: 1;
 }
@@ -674,15 +673,11 @@ button.rel-item.active {
   padding: 8px 10px;
   background: var(--deck-2);
   border-left: 2px solid var(--wire-hi);
-  cursor: pointer;
   transition: background 0.15s, border-color 0.15s;
-}
-.host-edit .he-opt:hover {
-  background: var(--deck-3);
 }
 .host-edit .he-opt:has(input:checked) {
   border-left-color: var(--cyan);
-  background: linear-gradient(90deg, rgb(45 226 255 / 0.08), var(--deck-2) 60%);
+  background: linear-gradient(90deg, rgb(var(--cyan-rgb) / 0.08), var(--deck-2) 60%);
 }
 .he-opt > span {
   flex: 1;
@@ -817,7 +812,7 @@ button.rel-item.active {
 }
 .si-bar b.hot {
   color: var(--magenta);
-  text-shadow: 0 0 6px rgb(255 61 154 / 0.7);
+  text-shadow: 0 0 6px rgb(var(--magenta-rgb) / 0.7);
 }
 .si-list {
   display: grid;
@@ -840,7 +835,7 @@ button.rel-item.active {
 }
 .si-item:has(input:checked) {
   border-left-color: var(--magenta);
-  background: linear-gradient(90deg, rgb(255 61 154 / 0.1), var(--deck-2) 55%);
+  background: linear-gradient(90deg, rgb(var(--magenta-rgb) / 0.1), var(--deck-2) 55%);
 }
 .si-item.exists:not(:has(input:checked)) {
   opacity: 0.55;
@@ -853,13 +848,13 @@ button.rel-item.active {
 }
 .si-main b {
   font-weight: 600;
-  color: #fff;
+  color: var(--white);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .si-item:has(input:checked) .si-main b {
-  text-shadow: 0 0 8px rgb(45 226 255 / 0.6);
+  text-shadow: 0 0 8px rgb(var(--cyan-rgb) / 0.6);
 }
 /* 配置里没写 User 的主机：就地填用户名 */
 .si-user {
@@ -897,7 +892,7 @@ button.rel-item.active {
 }
 .si-tags i.warn {
   color: var(--amber);
-  border-color: rgb(255 193 77 / 0.5);
+  border-color: rgb(var(--amber-rgb) / 0.5);
 }
 .si-foot {
   flex-shrink: 0;

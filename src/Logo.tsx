@@ -5,8 +5,8 @@
 export function Logo({ size = 26, className = "" }: { size?: number; className?: string }) {
   return (
     <svg className={`logo ${className}`} viewBox="0 -1 16 16" width={size} height={size} shapeRendering="crispEdges" aria-hidden="true">
-      <rect className="logo-antenna" x="6" y="0" width="4" height="1" fill="#2de2ff" />
-      <g fill="#ff3d9a">
+      <rect className="logo-antenna" x="6" y="0" width="4" height="1" fill="var(--cyan)" />
+      <g fill="var(--magenta)">
         <rect x="7" y="1" width="2" height="1" />
         <rect x="2" y="2" width="12" height="9" />
         <rect x="0" y="5" width="2" height="3" />
@@ -16,10 +16,10 @@ export function Logo({ size = 26, className = "" }: { size?: number; className?:
         <rect x="9" y="11" width="2" height="3" />
         <rect x="12" y="11" width="2" height="3" />
       </g>
-      <rect x="3" y="4" width="10" height="3" fill="#0a0817" />
-      <rect className="logo-eye" x="4" y="5" width="3" height="1" fill="#2de2ff" />
-      <rect className="logo-eye" x="9" y="5" width="3" height="1" fill="#2de2ff" />
-      <rect x="4" y="8" width="3" height="1" fill="#ffc14d" />
+      <rect x="3" y="4" width="10" height="3" fill="var(--void)" />
+      <rect className="logo-eye" x="4" y="5" width="3" height="1" fill="var(--cyan)" />
+      <rect className="logo-eye" x="9" y="5" width="3" height="1" fill="var(--cyan)" />
+      <rect x="4" y="8" width="3" height="1" fill="var(--amber)" />
     </svg>
   );
 }

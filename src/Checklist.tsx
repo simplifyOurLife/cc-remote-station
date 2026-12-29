@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Caret } from "./LineIcon";
 import { api, errorText, Host, HostCheck } from "./api";
 import { copyText } from "./copy";
 import { ENV_OK, GUIDE_HIDDEN, setFlag, Step } from "./onboarding";
@@ -104,7 +105,7 @@ export function Checklist({
         <>
           <ol className="checklist-steps">{required.map((s, i) => row(s, i + 1))}</ol>
           <button className="link checklist-more" onClick={() => setShowOptional(!showOptional)}>
-            {showOptional ? "▾" : "▸"} 可选：{optional.length > 1 ? "把本机能力交给云端 Claude" : "让云端 Claude 在本机执行命令"}（{optional.filter((s) => s.done).length}/{optional.length}）
+            <Caret open={showOptional} /> 可选：{optional.length > 1 ? "把本机能力交给云端 Claude" : "让云端 Claude 在本机执行命令"}（{optional.filter((s) => s.done).length}/{optional.length}）
           </button>
           {showOptional && <ol className="checklist-steps">{optional.map((s, i) => row(s, required.length + i + 1))}</ol>}
         </>

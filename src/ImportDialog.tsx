@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Glyph } from "./LineIcon";
 import { Loading } from "./Loading";
 import { api, errorText, Host } from "./api";
 import { Entry, parseSshConfig } from "./sshConfig";
@@ -124,7 +125,7 @@ export function ImportDialog({ hosts, onDone, onClose }: { hosts: Host[]; onDone
           <span className="upd-tag">IMPORT</span>
           <h3>从 ~/.ssh/config 导入</h3>
           <button type="button" className="he-close" autoFocus onClick={close} disabled={busy} title="关闭（Esc）">
-            ×
+            <Glyph c="×" />
           </button>
         </div>
         {entries && entries.length > 0 && (

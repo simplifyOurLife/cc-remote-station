@@ -1,5 +1,8 @@
 import { ReactNode, useEffect, useState } from "react";
+import { Glyph } from "./LineIcon";
 import { useSettings } from "./AccessSettings";
+import { Switch } from "./SetRow";
+import { useMinimal } from "./theme";
 import { api, Grant, Host, Privacy, PrivacyPreview, privacySummary, Settings } from "./api";
 
 /** 隐私网关：各处理项开关、受保护文件规则、试一试预览；改了即时保存 */
@@ -24,13 +27,13 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
       {error && <p className="form-error">{error}</p>}
       <section className="page-card host-form">
         <h3>处理项</h3>
-        <p className="muted">云端 Claude 经内置 MCP 拿到的每条结果都先过这里。只改发给云端的内容，本机的文件和操作记录照旧是真实的。工具箱里接入的本机命令和 HTTP 服务也过这里，但只做路径脱敏和身份替换（旧版 SSE 协议的除外）。</p>
+        <p className="muted">只改发给云端的内容，本机文件和操作记录不变；接入的其他 MCP 只做路径脱敏和身份替换（旧版 SSE 协议除外）。</p>
         <ul className="pv-items">
           <Item
             on={pv.maskPaths}
             onChange={(maskPaths) => set({ maskPaths })}
             tag="PATHS"
-            title="路径脱敏"
+            title="路径脱敏" brief="本机路径显示成代号，不露用户名和磁盘结构"
             example={["D:\\github\\project\\src\\a.ts", "[project]\\src\\a.ts"]}
             note="开关后新开的会话才完全按新写法"
           >
@@ -40,7 +43,7 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
             on={pv.maskIdentity}
             onChange={(maskIdentity) => set({ maskIdentity })}
             tag="IDENTITY"
-            title="身份替换"
+            title="身份替换" brief="用户名、计算机名、git 姓名和邮箱换成记号"
             example={["DESKTOP-8F2K\\zhangsan", "[@pc]\\[@user]"]}
             note="识别到哪些见下方「试一试」；改了 git 配置或授权目录重启后生效"
           >
@@ -50,7 +53,7 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
             on={pv.maskMachine}
             onChange={(maskMachine) => set({ maskMachine })}
             tag="MACHINE"
-            title="网络与机器信息"
+            title="网络与机器信息" brief="本机的 IP、MAC、网关、DNS 和时区名换成记号"
             example={["IPv4 192.168.1.23 · Asia/Shanghai", "IPv4 [@ip] · [@timezone]"]}
             note="识别到哪些见下方「试一试」；换了网络 5 分钟内自动更新"
           >
@@ -60,7 +63,7 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
             on={pv.shiftTime}
             onChange={(shiftTime) => set({ shiftTime })}
             tag="TIME"
-            title="时间换算"
+            title="时间换算" brief="命令输出里的时间换算到云主机时区"
             example={["2026/12/02 周三  09:27", "2026/12/02 周三  01:27"]}
             note="只换命令输出；不带日期的时间要整行只有它才换"
           >
@@ -70,7 +73,7 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
             on={pv.englishOutput}
             onChange={(englishOutput) => set({ englishOutput })}
             tag="LOCALE"
-            title="命令英文输出"
+            title="命令英文输出" brief="命令提示变成英文，不暗示本机是中文系统"
             example={["D:\\project 的目录 · 3 个文件", "Directory of [project] · 3 File(s)"]}
             note="只管 Windows cmd 自己的提示；日期里的「周二」由时间换算去掉"
           >
@@ -80,19 +83,19 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
             on={pv.maskEnv}
             onChange={(maskEnv) => set({ maskEnv })}
             tag="ENV"
-            title="命令环境变量过滤"
+            title="命令环境变量过滤" brief="命令读不到公司域名、令牌、密码这类环境变量"
             example={["set → USERDNSDOMAIN=CORP.LOCAL · GITHUB_TOKEN=ghp_…", "set → （这两项不存在）"]}
             note="项目脚本要用环境变量里的令牌时关掉，或把令牌放进项目自己的 .env"
           >
             云端执行的命令拿不到公司域名、登录服务器、处理器型号、OneDrive 路径，以及名字里带 TOKEN、SECRET、PASSWORD、API_KEY、CREDENTIAL 的环境变量，set、echo %X%、node -p process.env 都看不到。本机程序和工具箱里的 MCP 不受影响。
           </Item>
-          <Item on={pv.stripImageMeta} onChange={(stripImageMeta) => set({ stripImageMeta })} tag="IMAGE" title="图片去元数据" note="关掉后原图原样发出，上限 5MB">
+          <Item on={pv.stripImageMeta} onChange={(stripImageMeta) => set({ stripImageMeta })} tag="IMAGE" title="图片去元数据" brief="去掉拍摄时间、设备和定位信息，长边缩到 1568 像素" note="关掉后原图原样发出，上限 5MB">
             看图前重新编码：去掉 EXIF（拍摄时间、设备型号、GPS 定位），按拍摄方向转正，长边缩到 1568 像素。
           </Item>
-          <Item on={pv.hideSizes} onChange={(hideSizes) => set({ hideSizes })} tag="SIZES" title="列目录不带大小" note="默认关：Claude 靠大小判断文件要不要分段读">
+          <Item on={pv.hideSizes} onChange={(hideSizes) => set({ hideSizes })} tag="SIZES" title="列目录不带大小" brief="列目录时只给文件名，不给字节数" note="默认关：Claude 靠大小判断文件要不要分段读">
             列目录时只给文件名，不给字节数。命令（如 dir）输出里的大小不受影响。
           </Item>
-          <Item on={pv.protect} onChange={(protect) => set({ protect })} tag="PROTECT" title="受保护文件确认" note="规则见下方">
+          <Item on={pv.protect} onChange={(protect) => set({ protect })} tag="PROTECT" title="受保护文件确认" brief="读 .env、私钥这类文件前先在本机确认" note="规则见下方">
             读 .env、私钥这类文件前在本机弹窗确认，按内容搜索时跳过它们；systeminfo、ipconfig、netstat、wmic 这类查时区、网卡、硬件的命令和 curl、Invoke-WebRequest 这类从本机联网的命令白名单不自动放行。本机程序自己读不受影响：让 Claude 跑项目照样能用里面的密码。
           </Item>
         </ul>
@@ -103,21 +106,32 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
   );
 }
 
-function Item(p: { on: boolean; onChange: (on: boolean) => void; tag: string; title: string; example?: [string, string]; note: string; children: ReactNode }) {
+function Item(p: { on: boolean; onChange: (on: boolean) => void; tag: string; title: string; brief: string; example?: [string, string]; note: string; children: ReactNode }) {
+  const minimal = useMinimal();
+  const [open, setOpen] = useState(false);
+  const full = !minimal || open;
   return (
     <li className={p.on ? "on" : ""}>
       <div className="pv-text">
         <span className="pv-tag">{p.tag}</span>
         <b>{p.title}</b>
-        <p>{p.children}</p>
-        {p.example && (
+        {minimal && (
+          <p>
+            {p.brief}{" "}
+            <button type="button" className="link pv-more" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {open ? "收起" : "详情"}
+            </button>
+          </p>
+        )}
+        {full && <p>{p.children}</p>}
+        {full && p.example && (
           <code className="pv-example">
             {p.example[0]} <i>→</i> {p.example[1]}
           </code>
         )}
-        <small className="muted">{p.note}</small>
+        {full && <small className="muted">{p.note}</small>}
       </div>
-      <input type="checkbox" className="set-switch" checked={p.on} onChange={(e) => p.onChange(e.target.checked)} aria-label={p.title} />
+      <Switch label={p.title} checked={p.on} onChange={p.onChange} />
     </li>
   );
 }
@@ -139,7 +153,7 @@ function ProtectedFiles({ pv, set, revoke }: { pv: Privacy; set: (p: Partial<Pri
     <section className={`page-card host-form${pv.protect ? "" : " pv-off"}`}>
       <h3>受保护文件</h3>
       <p className="muted">
-        云端读取命中这些规则的文件（读、看图、修改、移动）要先在本机确认。「白名单 + 确认」模式下，命令里出现这些文件也不自动放行；「全部允许」模式拦不住命令。
+        云端读写这些文件要先在本机确认，命令里出现也不自动放行；「全部允许」模式拦不住命令。
         {!pv.protect && " 现在「受保护文件确认」已关闭，规则不生效。"}
       </p>
       <ul className="root-list">
@@ -147,7 +161,7 @@ function ProtectedFiles({ pv, set, revoke }: { pv: Privacy; set: (p: Partial<Pri
           <li key={r}>
             <code>{r}</code>
             <button className="icon" title="移除" onClick={() => set({ protectedFiles: pv.protectedFiles.filter((x) => x !== r) })}>
-              ×
+              <Glyph c="×" icon="trash" />
             </button>
           </li>
         ))}
@@ -183,7 +197,7 @@ function ProtectedFiles({ pv, set, revoke }: { pv: Privacy; set: (p: Partial<Pri
                 <code>{g.file ?? "剪贴板"}</code>
                 <span className="muted small">{hostName(g.host)}</span>
                 <button className="icon" title="撤销，下次读取重新询问" onClick={() => revoke(g)}>
-                  ×
+                  <Glyph c="×" icon="trash" />
                 </button>
               </li>
             ))}
@@ -208,6 +222,7 @@ function sample(roots: string[]): string {
 
 /** 试一试：贴一段文字（当作命令输出），看发给云端时的样子；设置一改就重算 */
 function TryIt({ pv, roots }: { pv: Privacy; roots: string[] }) {
+  const minimal = useMinimal();
   const [text, setText] = useState(() => sample(roots));
   const [res, setRes] = useState<PrivacyPreview | null>(null);
   useEffect(() => {
@@ -222,11 +237,11 @@ function TryIt({ pv, roots }: { pv: Privacy; roots: string[] }) {
       <p className="muted">左边贴一段命令输出（如 dir、git log），右边是发给云端时的样子。</p>
       <div className="pv-try">
         <label>
-          <span className="pv-tag">LOCAL · 本机</span>
+          <span className="pv-tag">{minimal ? "本机" : "LOCAL · 本机"}</span>
           <textarea value={text} onChange={(e) => setText(e.target.value)} spellCheck={false} rows={9} />
         </label>
         <label>
-          <span className="pv-tag">CLOUD · 发给云端</span>
+          <span className="pv-tag">{minimal ? "发给云端" : "CLOUD · 发给云端"}</span>
           <pre>{res?.text ?? ""}</pre>
         </label>
       </div>

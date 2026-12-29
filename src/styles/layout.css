@@ -21,8 +21,8 @@
   flex-shrink: 0;
   padding-left: 14px;
   background:
-    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.02) 0 1px, transparent 1px 3px),
-    #0d0a1e;
+    repeating-linear-gradient(0deg, rgb(var(--white-rgb) / calc(0.02 * var(--fx))) 0 1px, transparent 1px 3px),
+    var(--titlebar);
   user-select: none;
 }
 .titlebar::after {
@@ -32,7 +32,7 @@
   right: 0;
   bottom: 0;
   height: 1px;
-  background: linear-gradient(90deg, var(--cyan), rgb(255 61 154 / 0.6) 45%, var(--wire) 80%);
+  background: linear-gradient(90deg, var(--cyan), rgb(var(--magenta-rgb) / 0.6) 45%, var(--wire) 80%);
   opacity: 0.7;
   pointer-events: none;
 }
@@ -52,7 +52,7 @@
   padding: 6px 0 6px 10px;
   margin: -6px 0 -6px -10px;
   white-space: nowrap;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 11.5px;
   color: var(--dim);
   pointer-events: none;
@@ -71,7 +71,7 @@
   flex-shrink: 0;
   transform: rotate(45deg);
   background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--cyan);
 }
 .titlebar-controls {
   display: flex;
@@ -98,16 +98,16 @@
 }
 .win-btn:hover:not(:disabled) {
   color: var(--cyan);
-  background: rgb(45 226 255 / 0.1);
+  background: rgb(var(--cyan-rgb) / 0.1);
   box-shadow: inset 0 -2px 0 var(--cyan);
 }
 .win-btn:hover:not(:disabled) svg {
-  filter: drop-shadow(0 0 3px var(--cyan));
+  filter: drop-shadow(0 0 calc(3px * var(--fx)) var(--cyan));
 }
 .win-btn.close:hover:not(:disabled) {
-  color: #fff;
-  background: rgb(255 84 112 / 0.85);
-  box-shadow: 0 0 16px rgb(255 84 112 / 0.5);
+  color: var(--white);
+  background: rgb(var(--red-rgb) / 0.85);
+  box-shadow: 0 0 calc(16px * var(--fx)) rgb(var(--red-rgb) / 0.5);
 }
 .win-btn.close:hover:not(:disabled) svg {
   filter: none;
@@ -129,7 +129,7 @@
   border-right: 1px solid var(--wire);
   /* 极淡的扫描线，只在导航栏 */
   background:
-    repeating-linear-gradient(to bottom, rgb(255 255 255 / 0.018) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(to bottom, rgb(var(--white-rgb) / calc(0.018 * var(--fx))) 0 1px, transparent 1px 3px),
     var(--deck);
 }
 .rail-brand {
@@ -144,7 +144,7 @@
   font-weight: 600;
   font-size: 15px;
   letter-spacing: 0.04em;
-  color: #fff;
+  color: var(--white);
 }
 .brand::after {
   content: "";
@@ -154,7 +154,7 @@
   margin-left: 4px;
   vertical-align: -1px;
   background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--cyan);
 }
 .rail-brand-text {
   display: flex;
@@ -169,7 +169,7 @@
 }
 .logo {
   flex-shrink: 0;
-  filter: drop-shadow(0 0 4px rgb(255 61 154 / 0.45));
+  filter: drop-shadow(0 0 calc(4px * var(--fx)) rgb(var(--magenta-rgb) / 0.45));
 }
 /* 偶尔眨一下眼，只有这一处动效 */
 .logo-eye {
@@ -199,7 +199,7 @@
   background: var(--deck-2);
 }
 .rail-item.active {
-  color: #fff;
+  color: var(--white);
   background: var(--deck-2);
   border-left-color: var(--magenta);
 }
@@ -230,10 +230,14 @@
   color: var(--void);
   background: var(--cyan);
 }
+/* 导航底部：只有简约主题把额度和版本号排成一行 */
+.rail-foot {
+  display: contents;
+}
 /* 当前版本号：导航底部一行小字，点了去「设置 · 关于」检查更新 */
 .rail-ver {
   padding: 2px 0;
-  font-family: "JetBrains Mono", Consolas, Menlo, monospace;
+  font-family: var(--font-data);
   font-size: 10.5px;
   letter-spacing: 0.06em;
   color: var(--dim);
@@ -274,7 +278,7 @@
 .rail-toggle:hover:not(:disabled)::before,
 .rail.collapsed .rail-toggle:hover:not(:disabled)::after {
   background: linear-gradient(90deg, transparent, var(--cyan));
-  box-shadow: 0 0 6px rgb(45 226 255 / 0.6);
+  box-shadow: 0 0 calc(6px * var(--fx)) rgb(var(--cyan-rgb) / 0.6);
 }
 .rail.collapsed .rail-toggle:hover:not(:disabled)::after {
   background: linear-gradient(90deg, var(--cyan), transparent);
@@ -337,7 +341,7 @@
 }
 .mcp-dot.ok {
   background: var(--cyan);
-  box-shadow: 0 0 8px var(--cyan);
+  box-shadow: 0 0 calc(8px * var(--fx)) var(--cyan);
 }
 .mcp-dot.error {
   background: var(--red);
@@ -354,7 +358,7 @@
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--cyan);
-  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.35);
+  box-shadow: inset 0 0 0 calc(1px * var(--fx)) rgb(var(--cyan-rgb) / 0.35);
 }
 
 .main {
@@ -375,5 +379,5 @@
 }
 .app-error button.icon {
   margin-left: auto;
-  color: #ffc9d3;
+  color: var(--red-soft);
 }

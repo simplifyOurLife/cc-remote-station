@@ -1,6 +1,9 @@
 import { useState } from "react";
+import { Caret } from "./LineIcon";
 import { Loading } from "./Loading";
 import { McpServer, serverTools } from "./chatModel";
+import { DialogX } from "./NativePanels";
+import { useMinimal } from "./theme";
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   connected: { label: "已连接", cls: "ok" },
@@ -22,6 +25,7 @@ export function McpPanel(p: {
   onClose: () => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const minimal = useMinimal();
   const connected = p.servers.filter((s) => s.status === "connected").length;
 
   return (
@@ -59,7 +63,7 @@ export function McpPanel(p: {
                   <div className="grow" />
                   {tools.length > 0 && (
                     <button className="link" onClick={() => setOpen(open === s.name ? null : s.name)}>
-                      {tools.length} 个工具 {open === s.name ? "▴" : "▾"}
+                      {tools.length} 个工具 <Caret open={open === s.name} neon={["▴", "▾"]} />
                     </button>
                   )}
                   {s.status !== "disabled" && (
@@ -89,9 +93,13 @@ export function McpPanel(p: {
         <p className="muted small">
           停用/启用只对当前会话生效。添加或删除服务器请在终端用 <code>claude mcp add</code> / <code>claude mcp remove</code>，新开对话后生效。
         </p>
-        <div className="dialog-actions">
-          <button onClick={p.onClose}>关闭</button>
-        </div>
+        {minimal ? (
+          <DialogX onClose={p.onClose} />
+        ) : (
+          <div className="dialog-actions">
+            <button onClick={p.onClose}>关闭</button>
+          </div>
+        )}
       </div>
     </div>
   );

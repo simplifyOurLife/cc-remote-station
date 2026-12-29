@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { api, BUILTIN_NAME, Host, HostTool, hostTools, McpHostStatus, Settings, toolLabel, ToolboxItem } from "./api";
 import { NumberInput } from "./NumberInput";
+import { useMinimal } from "./theme";
 
 let portPromise: Promise<number> | null = null;
 
@@ -71,6 +72,19 @@ function localSide(info: ToolInfo, port: number | null) {
   }
 }
 
+/** 一条端口映射的状态：简约是小圆点加文字，霓虹是 ✕ / ● */
+export function ForwardState({ error, port }: { error?: string | null; port?: number }) {
+  const minimal = useMinimal();
+  if (minimal)
+    return (
+      <span className="fwd-state">
+        <i className={`mcp-state ${error ? "error" : "ok"}`} />
+        {error ? "未连通" : "已连通"}
+      </span>
+    );
+  return <span className={error ? "form-error inline" : "ok-text"}>{error ? "✕ 失败" : `● 已通${port ? ` :${port}` : ""}`}</span>;
+}
+
 /** 主机的端口转发表：每行一个工具，可启用、改这台主机上的云端端口 */
 export function HostToolsTable({
   rows,
@@ -108,7 +122,8 @@ export function HostToolsTable({
             const fwd = status?.forwards.find((f) => f.name === r.name);
             const problem = problems.get(r.name);
             return (
-              <tr key={r.name} className={`${r.on ? "" : "off"} ${problem ? "bad" : ""}`}>
+              <Fragment key={r.name}>
+              <tr className={`${r.on ? "" : "off"} ${problem ? "bad" : ""}`}>
                 <td className="col-on">
                   <input type="checkbox" checked={r.on} onChange={(e) => set(r.name, { on: e.target.checked })} aria-label={`转发 ${r.name}`} />
                 </td>
@@ -132,8 +147,8 @@ export function HostToolsTable({
                   {!r.on ? (
                     <span className="muted">不转发</span>
                   ) : fwd ? (
-                    <span className={fwd.error ? "form-error inline" : "ok-text"} title={fwd.error ?? `云主机 :${fwd.remotePort} → 本机 ${fwd.target}`}>
-                      {fwd.error ? "✕ 失败" : `● 已通 :${fwd.remotePort}`}
+                    <span title={fwd.error ? undefined : `云主机 :${fwd.remotePort} → 本机 ${fwd.target}`}>
+                      <ForwardState error={fwd.error} port={fwd.remotePort} />
                     </span>
                   ) : (
                     <span className="muted" title={status ? "保存后重新连接时建立" : "连上主机时自动建立"}>
@@ -142,6 +157,13 @@ export function HostToolsTable({
                   )}
                 </td>
               </tr>
+              {r.on && fwd?.error && (
+                <tr className="fwd-why">
+                  <td />
+                  <td colSpan={4}>{fwd.error}</td>
+                </tr>
+              )}
+              </Fragment>
             );
           })}
         </tbody>

@@ -2,7 +2,7 @@
  * CLI 原生命令的图形版：/usage、/context、/model（含 /effort）、/status、/output-style、/agents、/config。
  * 除 /config 外数据都来自控制请求，打开面板不消耗 token
  */
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, RefObject, useEffect, useState } from "react";
 import { api, ClaudeConfig, errorText, PermissionMode } from "./api";
 import { Select } from "./Select";
 import { Loading } from "./Loading";
@@ -11,6 +11,9 @@ import { ChatState, McpServer, modelLabel, ModelOption, NativeInfo } from "./cha
 import { hostShortTime, HostTz, sameZoneAsLocal, tzLabel, tzShort } from "./hostTime";
 import { MODES } from "./ChatStatus";
 import { copyText } from "./copy";
+import { Caret, Glyph } from "./LineIcon";
+import { PopupMenu } from "./PopupMenu";
+import { useMinimal } from "./theme";
 
 /** 设置结果的一行提示：CLI 成功时说 "Set …"，值不对时也是正常退出、只回一句说明 */
 type Note = { text: string; ok: boolean } | null;
@@ -32,6 +35,7 @@ function Panel(p: {
   children: ReactNode;
 }) {
   const [round, setRound] = useState(0);
+  const minimal = useMinimal();
   const stale = !!p.data?.stale;
   return (
     <div
@@ -53,16 +57,28 @@ function Panel(p: {
               onDone={() => setRound((n) => n + 1)}
             />
           )}
+          <DialogX onClose={p.onClose} />
         </div>
         <div key={round} className={stale ? "native-stale-body" : round ? "refreshed" : undefined}>
           {p.children}
         </div>
-        <div className="dialog-actions">
-          <button onClick={p.onClose}>关闭</button>
-        </div>
+        {!minimal && (
+          <div className="dialog-actions">
+            <button onClick={p.onClose}>关闭</button>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+/** 只用来看的弹窗：简约在右上角放 ×，底部不再单独放一个「关闭」 */
+export function DialogX({ onClose }: { onClose: () => void }) {
+  return useMinimal() ? (
+    <button className="icon dialog-x" title="关闭（Esc）" onClick={onClose}>
+      <Glyph c="×" />
+    </button>
+  ) : null;
 }
 
 /** 一条横向用量条：label · 条 · 数值 */
@@ -382,7 +398,20 @@ export function ContextPanel(p: { data: NativeInfo["context"]; running: boolean;
 
 const EFFORT_NAMES: Record<string, string> = { low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
 
+/** 多选一按钮组的类名：简约是暗槽、选中的垫亮（橙色只留给「点这里」），霓虹选中的用主按钮色 */
+const usePick = () => (useMinimal() ? { row: "segmented", on: "on" } : { row: "effort-row", on: "primary" });
+
+/** CLI 给的模型说明是英文：认得的换成中文，不认得的（以后改了措辞）照原样显示 */
+const MODEL_DESC: Record<string, string> = {
+  "For complex work and everyday tasks": "复杂任务和日常工作",
+  "Most efficient for simpler tasks": "省额度，适合简单些的任务",
+  "For your toughest challenges": "最难的问题用它",
+  "Fastest for quick answers": "最快，适合简短问答",
+};
+
 export function ModelPanel(p: {
+  /** 给了就画成这个按钮上的小菜单（简约主题） */
+  anchor?: RefObject<HTMLElement | null>;
   models: ModelOption[];
   /** 本窗格选的模型，空为默认 */
   model: string;
@@ -393,12 +422,58 @@ export function ModelPanel(p: {
   onEffort: (e: string) => void;
   onClose: () => void;
 }) {
+  const pick = usePick();
   const cur = p.model || "default";
   // 选的是默认、云端又另外配了模型时，思考强度按实际用的那个列
   const real = p.model || p.configured || "default";
   const sel = p.models.find((m) => m.value === real || m.resolved === real) ?? p.models.find((m) => m.value === "default");
   const main = p.models.filter((m) => !m.more);
   const more = p.models.filter((m) => m.more);
+  // 没点过时：当前模型在「更多」里就展开（列表可能打开后才读到）
+  const [moreSet, setShowMore] = useState<boolean | null>(null);
+  const showMore = moreSet ?? more.some((m) => m.value === cur);
+  if (p.anchor) {
+    const item = (m: ModelOption) => {
+      const isDefault = m.value === "default";
+      const desc = isDefault && p.configured ? `${modelLabel(p.models, p.configured)} · 云端设置里配的` : (MODEL_DESC[m.description ?? ""] ?? m.description);
+      return (
+        <div key={m.value} role="menuitemradio" aria-checked={m.value === cur} className={`menu-item pick ${m.value === cur ? "selected" : ""}`} title={m.resolved ?? m.value} onClick={() => p.onModel(isDefault ? "" : m.value)}>
+          <span>{isDefault ? "默认" : m.label}</span>
+          {desc && <small>{desc}</small>}
+        </div>
+      );
+    };
+    return (
+      <PopupMenu anchor={p.anchor} onClose={p.onClose} className="model-menu">
+        {!p.models.length && <Loading text="正在从云端 Claude 读取可选模型" />}
+        {main.map(item)}
+        {p.models.length > 0 && !p.models.some((m) => m.value === cur) && item({ value: cur, label: cur, description: "手动指定" })}
+        {more.length > 0 && (
+          <div className="menu-item" aria-expanded={showMore} onClick={(e) => (e.stopPropagation(), setShowMore(!showMore))}>
+            更多模型
+            <Caret open={showMore} />
+          </div>
+        )}
+        {showMore && more.map(item)}
+        {sel?.efforts?.length ? (
+          <>
+            <div className="menu-sep" />
+            {/* 换强度不收起菜单，看得到选中了哪个 */}
+            <div className="model-effort" onClick={(e) => e.stopPropagation()}>
+              <span title="越高越仔细、越耗额度；只对当前对话生效">思考强度</span>
+              <div className={pick.row}>
+                {sel.efforts.map((e) => (
+                  <button key={e} title={e} className={p.applied?.effort === e ? pick.on : ""} aria-pressed={p.applied?.effort === e} onClick={() => p.onEffort(e)}>
+                    {EFFORT_NAMES[e] ?? e}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        ) : null}
+      </PopupMenu>
+    );
+  }
   const row = (m: ModelOption) => {
     const isDefault = m.value === "default";
     return (
@@ -436,9 +511,9 @@ export function ModelPanel(p: {
           <div className="field-title">
             思考强度 <span className="muted">· 越高越仔细、越耗额度（只对当前对话生效，同 /effort）</span>
           </div>
-          <div className="effort-row">
+          <div className={pick.row}>
             {sel.efforts.map((e) => (
-              <button key={e} className={p.applied?.effort === e ? "primary" : ""} onClick={() => p.onEffort(e)}>
+              <button key={e} className={p.applied?.effort === e ? pick.on : ""} aria-pressed={p.applied?.effort === e} onClick={() => p.onEffort(e)}>
                 {EFFORT_NAMES[e] ?? e} <span className="muted">{e}</span>
               </button>
             ))}
@@ -524,7 +599,7 @@ export function OutputStylePanel(p: {
       {!p.styles.length && <Loading text="正在从云端 Claude 读取输出风格" />}
       <div className="picker-list">
         {p.styles.map((s) => (
-          <div key={s} className={`menu-item ${s === cur ? "selected" : ""}`} onClick={() => s !== cur && p.onPick(s)}>
+          <div key={s} className={`menu-item pick ${s === cur ? "selected" : ""}`} onClick={() => s !== cur && p.onPick(s)}>
             <span className="model-name">{s}</span>
             <span className="muted menu-hint">{STYLE_HINTS[s] ?? "自定义风格"}</span>
           </div>
@@ -697,6 +772,7 @@ function configValue(cfg: ClaudeConfig, key: string): string | null {
 }
 
 function ConfigRow(p: { item: ConfigItem; value: string | null; busy: boolean; note: Note; onSet: (v: string) => void }) {
+  const pick = usePick();
   const { item, value } = p;
   const [text, setText] = useState(value ?? "");
   useEffect(() => setText(value ?? ""), [value]);
@@ -709,13 +785,15 @@ function ConfigRow(p: { item: ConfigItem; value: string | null; busy: boolean; n
       </span>
       <span className="config-control">
         {bool ? (
-          <span className="effort-row">
-            {["true", "false"].map((v) => (
-              <button key={v} disabled={p.busy} className={value === v ? "primary" : ""} onClick={() => value !== v && p.onSet(v)}>
-                {v === "true" ? "开" : "关"}
-              </button>
-            ))}
+          <span className="effort-row config-bool">
             {value === null && <span className="muted small-text">默认</span>}
+            <span className={pick.row}>
+              {["true", "false"].map((v) => (
+                <button key={v} disabled={p.busy} className={value === v ? pick.on : ""} aria-pressed={value === v} onClick={() => value !== v && p.onSet(v)}>
+                  {v === "true" ? "开" : "关"}
+                </button>
+              ))}
+            </span>
           </span>
         ) : item.options ? (
           <Select
