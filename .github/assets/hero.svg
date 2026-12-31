@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" role="img" aria-label="云端的机器人伸爪子改你本地的代码文件，再去你的终端跑测试；执行命令前先停下来问你">
+  <!-- README 头图，和官网首屏是同一台抓娃娃机。12 秒一轮：改代码文件，再去终端，停在半空问过你才落下 -->
+  <style>
+    text { font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; fill: #12382f; }
+    .ask { font-size: 18px; fill: #41635a; }
+    .reply { font-size: 21px; font-weight: 700; }
+    .label { font-size: 17px; font-weight: 700; text-anchor: middle; }
+    .btn { font-size: 17px; font-weight: 700; text-anchor: middle; }
+    .crane { animation: slide 12s infinite; }
+    .arm { transform-origin: 0 134px; transform: scaleY(1.1); animation: arm 12s infinite; }
+    .claw { transform: translateY(110px); animation: claw 12s infinite; }
+    .b2, .b3, .ok { opacity: 0; }
+    .b1 { animation: b1 12s infinite; }
+    .b2 { animation: b2 12s infinite; }
+    .b3, .ok { animation: b3 12s infinite; }
+    .read { animation: b1 12s infinite; }
+    .prompt { animation: prompt 12s infinite; }
+    @keyframes slide { 0%, 34% { transform: none; } 42%, 91% { transform: translateX(410px); } 100% { transform: none; } }
+    @keyframes arm { 0% { transform: scaleY(.1); } 5%, 28% { transform: scaleY(1.1); } 33%, 43% { transform: scaleY(.1); } 46%, 61% { transform: scaleY(.3); } 65%, 86% { transform: scaleY(.62); } 90%, 100% { transform: scaleY(.1); } }
+    @keyframes claw { 0% { transform: translateY(10px); } 5%, 28% { transform: translateY(110px); } 33%, 43% { transform: translateY(10px); } 46%, 61% { transform: translateY(30px); } 65%, 86% { transform: translateY(62px); } 90%, 100% { transform: translateY(10px); } }
+    @keyframes b1 { 0%, 5% { opacity: 0; } 7%, 31% { opacity: 1; } 33%, 100% { opacity: 0; } }
+    @keyframes b2 { 0%, 44% { opacity: 0; } 46%, 62% { opacity: 1; } 63%, 100% { opacity: 0; } }
+    @keyframes b3 { 0%, 65% { opacity: 0; } 67%, 88% { opacity: 1; } 90%, 100% { opacity: 0; } }
+    @keyframes prompt { 0%, 65% { opacity: 1; } 67%, 88% { opacity: 0; } 90%, 100% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  </style>
+  <defs><clipPath id="card"><rect width="1200" height="480" rx="20"/></clipPath></defs>
+  <g clip-path="url(#card)">
+    <rect width="1200" height="480" fill="#cfe6da"/>
+    <rect y="36" width="1200" height="12" fill="#12382f"/>
+    <path d="M0 50.500H1200" stroke="#12382f" stroke-width="5" stroke-dasharray="12 18"/>
+    <rect y="400" width="1200" height="54" fill="#f6ca5f"/><rect y="454" width="1200" height="26" fill="#dca93a"/>
+
+    <!-- 桌上的东西：每件都以底边中点为原点 -->
+    <g transform="translate(190 400)"><path d="M-44-132h62l26 26V0h-88z" fill="#fff"/><path d="M18-132v26h26z" fill="#b4d6c5"/><g stroke-width="7" stroke-linecap="round"><path d="M-28-86h40M-28-66h56M-28-46h50M-28-26h34" stroke="#b4d6c5"/><path class="read" d="M-28-86h40M-28-66h56M-28-46h50M-28-26h34" stroke="#d97757"/></g></g>
+    <g transform="translate(395 400)"><path d="M43 0 23-90H9L33 0z" fill="#0d2a23"/><rect x="-63" y="-110" width="126" height="92" rx="6" fill="#12382f"/><rect x="-54" y="-101" width="108" height="74" fill="#f4f9f6"/><path d="M-43-87H1M-43-73h66M-43-45H9" stroke="#b4d6c5" stroke-width="6" stroke-linecap="round"/><path d="M-43-59h58" stroke="#c2492d" stroke-width="6" stroke-linecap="round"/></g>
+    <g transform="translate(600 400)"><path d="M-17-30h34L25 0h-50z" fill="#0d2a23"/><rect x="-92" y="-166" width="184" height="138" rx="12" fill="#12382f"/><rect x="-81" y="-155" width="162" height="114" rx="4" fill="#1d4c41"/><g fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path class="prompt" d="m-65-133 9 8-9 8M-45-117h20" stroke="#cfe6da"/><g class="ok"><path d="M-65-133H-5M-65-113h88M-65-93H7M-65-73h50" stroke="#8fd6a4"/><path d="m35-77 12 12 22-24" stroke="#f6ca5f" stroke-width="9"/></g></g></g>
+    <g transform="translate(805 400)"><rect x="-47" y="-124" width="94" height="124" rx="8" fill="#8a5a3b"/><rect x="-38" y="-108" width="76" height="98" fill="#fff"/><rect x="-21" y="-136" width="42" height="24" rx="6" fill="#12382f"/></g>
+    <g transform="translate(1010 400)"><path d="M-55-10h22V0h-22zM33-10h22V0H33z" fill="#0d2a23"/><rect x="-67" y="-116" width="134" height="110" rx="10" fill="#41635a"/><rect x="-55" y="-104" width="110" height="86" rx="5" fill="#5b8175"/><circle cy="-61" r="24" fill="#cfe6da"/><path d="M0-61v-17M0-61l14 9M0-61l-14 9" stroke="#12382f" stroke-width="6" stroke-linecap="round"/></g>
+    <text class="label" x="190" y="433">order.ts</text><text class="label" x="395" y="433">报错截图.png</text><text class="label" x="600" y="433">终端</text><text class="label" x="805" y="433">剪贴板</text><text class="label" x="1010" y="433">.env</text>
+
+    <!-- 机器人和爪子 -->
+    <g class="crane">
+      <g transform="translate(190 0)">
+        <rect x="-17" y="24" width="34" height="34" rx="8" fill="#12382f"/>
+        <rect class="arm" x="-6" y="134" width="12" height="100" fill="#12382f"/>
+        <g transform="translate(-34 134)"><g class="claw" fill="none" stroke="#12382f" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M34 6 11 19v14l10 9M34 6 57 19v14l-10 9"/><circle cx="34" cy="6" r="6" fill="#12382f" stroke="none"/></g></g>
+        <g transform="translate(-52 48) scale(6.500)">
+          <g fill="#d97757"><rect x="6" width="4" height="1.200" rx=".6"/><rect x="7.300" y=".6" width="1.400" height="2"/><rect x="2" y="2" width="12" height="9.400" rx="2"/><rect y="5" width="3" height="3" rx=".9"/><rect x="13" y="5" width="3" height="3" rx=".9"/><rect x="2.500" y="9" width="2" height="5" rx=".8"/><rect x="5.500" y="9" width="2" height="5" rx=".8"/><rect x="8.500" y="9" width="2" height="5" rx=".8"/><rect x="11.500" y="9" width="2" height="5" rx=".8"/></g>
+          <rect x="3.400" y="4" width="9.200" height="3.400" rx="1.400" fill="#262624"/><rect x="4.600" y="5.100" width="2.400" height="1.200" rx=".6" fill="#f0eee6"/><rect x="9" y="5.100" width="2.400" height="1.200" rx=".6" fill="#f0eee6"/>
+        </g>
+      </g>
+    </g>
+
+    <!-- 气泡 -->
+    <g class="b1"><path d="m262 104 14-10v20z" fill="#fff"/><rect x="274" y="72" width="330" height="82" rx="14" fill="#fff"/><text class="ask" x="294" y="104">给订单加个导出接口</text><text class="reply" x="294" y="135">改好了，就改在你本地。</text></g>
+    <g class="b2"><path d="m672 104 14-10v20z" fill="#fff"/><rect x="684" y="72" width="330" height="136" rx="14" fill="#fff"/><text class="ask" x="704" y="104">跑一下测试</text><text class="reply" x="704" y="135">要在你电脑上执行 npm test</text><rect x="704" y="151" width="140" height="42" rx="8" fill="#cfe6da"/><rect x="854" y="151" width="140" height="42" rx="8" fill="#b9522f"/><text class="btn" x="774" y="178">拒绝</text><text class="btn" x="924" y="178" style="fill:#fff">允许一次</text></g>
+    <g class="b3"><path d="m672 104 14-10v20z" fill="#fff"/><rect x="684" y="72" width="330" height="82" rx="14" fill="#fff"/><text class="ask" x="704" y="104">跑一下测试</text><text class="reply" x="704" y="135">42 个测试全部通过。</text></g>
+  </g>
+</svg>

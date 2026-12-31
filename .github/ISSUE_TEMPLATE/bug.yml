@@ -1,0 +1,65 @@
+name: 问题反馈
+description: 功能不正常、报错、界面显示不对
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **这里的内容所有人都能看到。** 截图和日志里的密码、令牌、主机地址、用户名请先打码。
+        安全漏洞请不要发在这里，走[私密漏洞报告](https://github.com/simplifyOurLife/cc-remote-station/security/advisories/new)。
+  - type: textarea
+    id: what
+    attributes:
+      label: 出了什么问题
+      description: 实际发生了什么，你原本期望是什么样。可以直接粘贴截图
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 怎么复现
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      description: 窗口左下角可以看到
+      placeholder: 例如 0.14.0
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 这台电脑的系统
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS（Apple 芯片）
+        - macOS（Intel）
+        - 其他（在补充信息里写明）
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 哪个部分
+      options:
+        - 连接与终端
+        - 图形对话
+        - 内置能力 / 共享 MCP
+        - 隐私网关
+        - 远程桌面
+        - 安装与升级
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 云主机的系统、Claude Code 版本、是否用了跳板机或代理、报错原文等

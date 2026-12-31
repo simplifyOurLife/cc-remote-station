@@ -1,0 +1,16 @@
+name: 功能建议
+description: 想要的新功能，或觉得不好用的地方
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: scene
+    attributes:
+      label: 遇到了什么不方便
+      description: 在做什么事的时候，哪一步不顺手
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 希望怎么改
+      description: 有参考的软件可以附上截图，注意打码

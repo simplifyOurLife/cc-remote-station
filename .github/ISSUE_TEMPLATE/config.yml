@@ -1,0 +1,6 @@
+# 仍允许不用模板直接提；有漏洞的引导到私密报告
+blank_issues_enabled: true
+contact_links:
+  - name: 报告安全漏洞
+    url: https://github.com/simplifyOurLife/cc-remote-station/security/advisories/new
+    about: 请私下报告，不要发公开 Issue
