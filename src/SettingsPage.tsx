@@ -2,6 +2,8 @@ import { useRef, useState } from "react";
 import { Glyph, IconName } from "./LineIcon";
 import { ChatCachePanel, ChatPrefsPanel } from "./ChatCachePanel";
 import { SnippetsPanel, TerminalPrefsPanel } from "./PrefsPanel";
+import { api, errorText } from "./api";
+import { ask, message } from "./modal";
 import { UiPrefs } from "./prefs";
 import { kbd } from "./platform";
 import { SetHead } from "./SetRow";
@@ -28,7 +30,13 @@ export function SettingsPage(p: {
   group: SettingsGroup;
   onGroup: (g: SettingsGroup) => void;
   prefs: UiPrefs;
-  onSavePrefs: (p: UiPrefs) => void;
+  /** 返回存成了没有（设置还没读到时不存） */
+  onSavePrefs: (p: UiPrefs) => Promise<boolean>;
+  /** 改动没写进文件的原因，null 是都存好了 */
+  prefsUnsaved: string | null;
+  /** 终端和快捷命令的设置：null 已读到，空串在读，否则是读取失败的原因 */
+  prefsError: string | null;
+  onReloadPrefs: () => void;
   updater: Updater;
   onShowUpdate: () => void;
   onShortcuts: () => void;
@@ -37,10 +45,15 @@ export function SettingsPage(p: {
   const prefs = useRef(p.prefs);
   prefs.current = p.prefs;
   const saved = () => setSavedAt(Date.now());
-  const savePrefs = (patch: Partial<UiPrefs>) => {
-    p.onSavePrefs({ ...prefs.current, ...patch });
-    saved();
+  const savePrefs = async (patch: Partial<UiPrefs>) => {
+    if (await p.onSavePrefs({ ...prefs.current, ...patch })) saved();
   };
+  const resetPrefs = async () => {
+    if (!(await ask("终端设置和快捷命令恢复成默认值？读不出来的 ui.json 会改名留在原处，不删。", { title: "恢复默认", kind: "warning", okLabel: "恢复默认" }))) return;
+    await api.uiPrefsReset().catch((e) => message(errorText(e), { title: "恢复默认", kind: "error" }));
+    p.onReloadPrefs();
+  };
+  const needPrefs = p.group === "terminal" || p.group === "snippets";
   const cur = GROUPS.find((g) => g.id === p.group)!;
   const updateFound = p.updater.status === "found";
   const theme = useUiTheme();
@@ -86,8 +99,26 @@ export function SettingsPage(p: {
             </div>
           </section>
         )}
-        {p.group === "terminal" && <TerminalPrefsPanel value={p.prefs.terminal} onSave={(terminal) => savePrefs({ terminal })} />}
-        {p.group === "snippets" && <SnippetsPanel value={p.prefs.snippets} onSave={(snippets) => savePrefs({ snippets })} />}
+        {/* 没读到就不给改：显示的是默认值，存回去会盖掉原来的 */}
+        {needPrefs && p.prefsError && (
+          <section className="page-card">
+            <p className="form-error">设置没读出来，现在用的是默认值，读到之前不能修改：{p.prefsError}</p>
+            <div className="row">
+              <button onClick={p.onReloadPrefs}>重新读取</button>
+              <button onClick={resetPrefs}>恢复默认…</button>
+            </div>
+          </section>
+        )}
+        {needPrefs && p.prefsUnsaved !== null && (
+          <section className="page-card">
+            <p className="form-error">改动现在有效，但没有存进文件，重启后会丢：{p.prefsUnsaved}</p>
+            <div className="row">
+              <button onClick={() => savePrefs({})}>重试</button>
+            </div>
+          </section>
+        )}
+        {p.group === "terminal" && p.prefsError === null && <TerminalPrefsPanel value={p.prefs.terminal} onSave={(terminal) => savePrefs({ terminal })} />}
+        {p.group === "snippets" && p.prefsError === null && <SnippetsPanel value={p.prefs.snippets} onSave={(snippets) => savePrefs({ snippets })} />}
         {p.group === "chat" && (
           <>
             <ChatPrefsPanel onSaved={saved} />

@@ -3,7 +3,7 @@ import { Glyph } from "./LineIcon";
 import { useSettings } from "./AccessSettings";
 import { Switch } from "./SetRow";
 import { useMinimal } from "./theme";
-import { api, Grant, Host, Privacy, PrivacyPreview, privacySummary, Settings } from "./api";
+import { api, errorText, Grant, Host, Privacy, PrivacyPreview, privacySummary, Settings } from "./api";
 
 /** 隐私网关：各处理项开关、受保护文件规则、试一试预览；改了即时保存 */
 export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
@@ -14,13 +14,10 @@ export function PrivacyPanel({ onSaved }: { onSaved: (s: Settings) => void }) {
   const set = (p: Partial<Privacy>) => commit({ privacy: { ...pv, ...p } }, { privacy: p });
   // 撤销在后端设置锁里删，返回的整份设置替换本地
   const revoke = (g: Grant) =>
-    api
-      .privacyRevoke(g)
-      .then((next) => {
-        setS(next);
-        onSaved(next);
-      })
-      .catch(() => {});
+    api.privacyRevoke(g).then((next) => {
+      setS(next);
+      onSaved(next);
+    });
 
   return (
     <>
@@ -137,8 +134,14 @@ function Item(p: { on: boolean; onChange: (on: boolean) => void; tag: string; ti
 }
 
 /** 受保护文件规则、按主机记的「总是允许」 */
-function ProtectedFiles({ pv, set, revoke }: { pv: Privacy; set: (p: Partial<Privacy>) => void; revoke: (g: Grant) => void }) {
+function ProtectedFiles({ pv, set, revoke }: { pv: Privacy; set: (p: Partial<Privacy>) => void; revoke: (g: Grant) => Promise<void> }) {
   const [draft, setDraft] = useState("");
+  const [revokeError, setRevokeError] = useState("");
+  const onRevoke = (g: Grant) =>
+    revoke(g).then(
+      () => setRevokeError(""),
+      (e) => setRevokeError(`「${g.file ?? "剪贴板"}」没有撤销，授权仍然有效：${errorText(e)}`),
+    );
   const [hosts, setHosts] = useState<Host[]>([]);
   useEffect(() => {
     api.hostsList().then(setHosts).catch(() => {});
@@ -196,12 +199,13 @@ function ProtectedFiles({ pv, set, revoke }: { pv: Privacy; set: (p: Partial<Pri
               <li key={`${g.host}|${g.file ?? ""}`}>
                 <code>{g.file ?? "剪贴板"}</code>
                 <span className="muted small">{hostName(g.host)}</span>
-                <button className="icon" title="撤销，下次读取重新询问" onClick={() => revoke(g)}>
+                <button className="icon" title="撤销，下次读取重新询问" onClick={() => onRevoke(g)}>
                   <Glyph c="×" icon="trash" />
                 </button>
               </li>
             ))}
           </ul>
+          {revokeError && <p className="form-error">{revokeError}</p>}
         </>
       )}
     </section>
@@ -225,10 +229,27 @@ function TryIt({ pv, roots }: { pv: Privacy; roots: string[] }) {
   const minimal = useMinimal();
   const [text, setText] = useState(() => sample(roots));
   const [res, setRes] = useState<PrivacyPreview | null>(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  /** 新结果还没回来，右边显示的是改动之前的 */
+  const [busy, setBusy] = useState(true);
   useEffect(() => {
-    const t = setTimeout(() => api.privacyPreview(text).then(setRes).catch(() => setRes(null)), 200);
-    return () => clearTimeout(t);
-  }, [text, pv.maskPaths, pv.maskIdentity, pv.maskMachine, pv.shiftTime, pv.englishOutput, roots.join("|")]);
+    // 输入或设置又变了：已经发出去的那次作废，成功失败都不管
+    let alive = true;
+    setBusy(true);
+    setError("");
+    const show = (r: PrivacyPreview | null, err = "") => {
+      if (!alive) return;
+      setBusy(false);
+      setRes(r);
+      setError(err);
+    };
+    const t = setTimeout(() => api.privacyPreview(text).then(show, (e) => show(null, errorText(e))), 200);
+    return () => {
+      alive = false;
+      clearTimeout(t);
+    };
+  }, [text, retry, pv.maskPaths, pv.maskIdentity, pv.maskMachine, pv.shiftTime, pv.englishOutput, roots.join("|")]);
   const summary = privacySummary(res?.stats);
   const zone = !pv.shiftTime ? "时间换算已关闭" : res?.zone ? `云主机时区 UTC${res.zone}` : "还不知道云主机时区：有主机建立端口映射后才能换算时间";
   return (
@@ -242,14 +263,25 @@ function TryIt({ pv, roots }: { pv: Privacy; roots: string[] }) {
         </label>
         <label>
           <span className="pv-tag">{minimal ? "发给云端" : "CLOUD · 发给云端"}</span>
-          <pre>{res?.text ?? ""}</pre>
+          <pre style={busy ? { opacity: 0.45 } : undefined}>{res?.text ?? ""}</pre>
         </label>
       </div>
-      <p className="muted small pv-try-foot">
-        {summary || "没有需要处理的内容"} · {zone}
-        {res?.identities.length ? ` · 识别到的身份：${res.identities.map(([v, t]) => `${v} → ${t}`).join("，")}` : ""}
-        {res?.machine.length ? ` · 识别到的机器信息：${res.machine.map(([v, t]) => `${v} → ${t}`).join("，")}` : ""}
-      </p>
+      {error ? (
+        <p className="form-error">
+          预览失败，不代表没有需要处理的内容：{error}{" "}
+          <button type="button" className="link" onClick={() => setRetry(retry + 1)}>
+            重试
+          </button>
+        </p>
+      ) : busy || !res ? (
+        <p className="muted small pv-try-foot">正在处理…{res && "（右边还是改动之前的结果）"}</p>
+      ) : (
+        <p className="muted small pv-try-foot">
+          {`${summary || "没有需要处理的内容"} · ${zone}`}
+          {res.identities.length ? ` · 识别到的身份：${res.identities.map(([v, t]) => `${v} → ${t}`).join("，")}` : ""}
+          {res.machine.length ? ` · 识别到的机器信息：${res.machine.map(([v, t]) => `${v} → ${t}`).join("，")}` : ""}
+        </p>
+      )}
     </section>
   );
 }

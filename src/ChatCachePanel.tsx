@@ -86,12 +86,16 @@ export function ChatCachePanel() {
     api.chatCacheInfo().then(setInfo).catch((e) => setError(errorText(e)));
   }, []);
 
-  const run = async (job: () => Promise<ChatCacheInfo>, done: string) => {
+  /** problem：操作返回了、但没做完整时的说明 */
+  const run = async (job: () => Promise<ChatCacheInfo>, done: string, problem?: (i: ChatCacheInfo) => string | false) => {
     setBusy(true);
     setError("");
     try {
-      setInfo(await job());
-      hud(`> ${done}`);
+      const next = await job();
+      setInfo(next);
+      const p = problem?.(next);
+      if (p) setError(p);
+      hud(p ? "> 没有全部完成 ✕" : `> ${done}`, !p);
     } catch (e) {
       setError(errorText(e));
       hud("> 操作失败 ✕", false);
@@ -108,7 +112,14 @@ export function ChatCachePanel() {
   const clear = async () => {
     if (!(await ask(`删除 ${info?.sessions ?? 0} 个会话的本机缓存？之后再打开这些会话会重新从云端读取。`, { title: "清空会话缓存", kind: "warning", okLabel: "清空" })))
       return;
-    run(() => api.chatCacheClear(), "已清空会话缓存");
+    run(
+      () => api.chatCacheClear(),
+      "已清空会话缓存",
+      (i) =>
+        i.unreadable
+          ? `缓存目录里有读不了的内容，无法确认是否清空${i.sessions ? `，至少还剩 ${i.sessions} 个会话` : ""}`
+          : i.sessions > 0 && `还有 ${i.sessions} 个会话的缓存没删掉（可能正被占用），稍后再试`,
+    );
   };
 
   const custom = info && info.dir !== info.defaultDir;
@@ -125,6 +136,7 @@ export function ChatCachePanel() {
           </code>
           <span className="muted">
             {info.sessions} 个会话 · {size(info.bytes)}
+            {info.unreadable && "（有读不了的内容，数字不全）"}
           </span>
         </div>
       )}
@@ -139,11 +151,11 @@ export function ChatCachePanel() {
           </button>
         )}
         <div className="grow" />
-        <button className={minimal ? "" : "danger"} disabled={busy || !info?.sessions} onClick={clear}>
+        <button className={minimal ? "" : "danger"} disabled={busy || !(info?.sessions || info?.unreadable)} onClick={clear}>
           清空缓存
         </button>
       </div>
-      {custom && <p className="muted small">换目录后原目录里的缓存留在原地，不搬也不删；需要的话可以先清空再换。</p>}
+      {custom && <p className="muted small">缓存放在所选目录的 cc-remote-station-cache 子目录里，清理只动这里面的。换目录后原目录里的缓存留在原地，不搬也不删；需要的话可以先清空再换。v0.14.0 及以前直接放在所选目录下的旧缓存不再使用，可以手动删掉。</p>}
     </section>
   );
 }

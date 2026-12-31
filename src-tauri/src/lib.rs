@@ -457,7 +457,7 @@ async fn terminal_open(
     let id = uuid::Uuid::new_v4().to_string();
     let dir = state.hosts.get(&host_id)?.dir;
     let tx = terminal::open(app, id.clone(), conn.clone(), cols, rows, session.as_deref(), dir.as_deref(), on_data).await?;
-    state.terminals.lock().unwrap().insert(id.clone(), TermHandle { tx, conn, session });
+    add_terminal(&state, &id, TermHandle { tx, conn, session });
     Ok(id)
 }
 
@@ -477,9 +477,9 @@ async fn desktop_start(state: State<'_, AppState>, host_id: String, width: u16, 
 }
 
 #[tauri::command]
-async fn desktop_stop(state: State<'_, AppState>, host_id: String) -> CmdResult<()> {
+async fn desktop_stop(state: State<'_, AppState>, host_id: String, session: String) -> CmdResult<()> {
     let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
-    Ok(desktop::stop(&conn).await?)
+    Ok(desktop::stop(&conn, &session).await?)
 }
 
 #[tauri::command]
@@ -493,9 +493,9 @@ fn desktop_password_save(host_id: String, password: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-async fn desktop_reset_password(state: State<'_, AppState>, host_id: String) -> CmdResult<()> {
+async fn desktop_reset_password(state: State<'_, AppState>, host_id: String, session: String) -> CmdResult<()> {
     let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
-    let password = desktop::reset_password(&conn).await?;
+    let password = desktop::reset_password(&conn, &session).await?;
     Ok(hosts::secret_set(&hosts::vnc_key(&host_id), &password)?)
 }
 
@@ -505,19 +505,29 @@ async fn desktop_open(app: AppHandle, state: State<'_, AppState>, host_id: Strin
     let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
     let id = uuid::Uuid::new_v4().to_string();
     let tx = desktop::open(app, id.clone(), conn.clone(), port, on_data).await?;
-    state.terminals.lock().unwrap().insert(id.clone(), TermHandle { tx, conn, session: None });
+    add_terminal(&state, &id, TermHandle { tx, conn, session: None });
     Ok(id)
 }
 
-fn send(state: &AppState, id: &str, input: Input) {
-    if let Some(t) = state.terminals.lock().unwrap().get(id) {
-        let _ = t.tx.send(input);
+/// 登记刚连上的终端 / 桌面。转发任务可能在登记前就断开、已经做过移出：接收端关了就不留
+fn add_terminal(state: &AppState, id: &str, handle: TermHandle) {
+    let mut list = state.terminals.lock().unwrap();
+    if !handle.tx.is_closed() {
+        list.insert(id.to_string(), handle);
     }
 }
 
+/// 返回是否交给了还连着的终端 / 桌面
+fn send(state: &AppState, id: &str, input: Input) -> bool {
+    state.terminals.lock().unwrap().get(id).is_some_and(|t| t.tx.send(input).is_ok())
+}
+
 #[tauri::command]
-fn terminal_write(state: State<AppState>, id: String, data: Vec<u8>) {
-    send(&state, &id, Input::Data(data));
+fn terminal_write(state: State<AppState>, id: String, data: Vec<u8>) -> CmdResult<()> {
+    if !send(&state, &id, Input::Data(data)) {
+        return Err(anyhow!("连接已断开").into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -794,18 +804,42 @@ fn mcp_local_port(state: State<AppState>) -> u16 {
     state.mcp_port
 }
 
+/// 界面偏好。只有文件不存在才按空配置（用默认值）；读不了、内容坏了都报错，前端在读到之前不写回
 #[tauri::command]
-fn ui_prefs_get(state: State<AppState>) -> CmdResult<Value> {
+fn ui_prefs_get(state: State<AppState>) -> CmdResult<serde_json::Map<String, Value>> {
     match std::fs::read_to_string(&state.ui_prefs_path) {
-        Ok(text) => Ok(serde_json::from_str(&text)?),
-        Err(_) => Ok(Value::Object(Default::default())),
+        Ok(text) => Ok(serde_json::from_str(&text).context("ui.json 内容损坏")?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(anyhow!("读取 ui.json 失败：{e}").into()),
     }
 }
 
 #[tauri::command]
 fn ui_prefs_set(state: State<AppState>, prefs: Value) -> CmdResult<()> {
-    std::fs::write(&state.ui_prefs_path, serde_json::to_string_pretty(&prefs)?)?;
+    write_replace(&state.ui_prefs_path, serde_json::to_string_pretty(&prefs)?.as_bytes())?;
     Ok(())
+}
+
+/// 界面偏好一直读不出来时恢复默认：原文件改名留着，不删
+#[tauri::command]
+fn ui_prefs_reset(state: State<AppState>) -> CmdResult<()> {
+    let p = &state.ui_prefs_path;
+    std::fs::rename(p, p.with_extension(format!("bad-{}.json", chrono::Local::now().format("%Y%m%d%H%M%S"))))?;
+    Ok(())
+}
+
+/// 先写同目录的临时文件，写完整了再替换：中途失败（如磁盘满）时原文件不变，临时文件清掉
+pub(crate) fn write_replace(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}.part", uuid::Uuid::new_v4()));
+    let tmp = path.with_file_name(name);
+    let done = std::fs::File::create(&tmp)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, data).and_then(|_| f.sync_all()))
+        .and_then(|_| std::fs::rename(&tmp, path));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done
 }
 
 #[tauri::command]
@@ -1305,7 +1339,7 @@ async fn chat_dirs(state: State<'_, AppState>, host_id: String) -> CmdResult<Vec
 
 impl AppState {
     fn cache_root(&self) -> PathBuf {
-        self.settings.read().unwrap().chat_cache_dir.as_deref().map_or_else(|| self.cache_default.clone(), PathBuf::from)
+        self.settings.read().unwrap().chat_cache_dir.as_deref().map_or_else(|| self.cache_default.clone(), |d| chat::cache_root_in(d.as_ref()))
     }
 }
 
@@ -1314,16 +1348,26 @@ impl AppState {
 /// quick：没缓存时先显示用，只取最后 1MB、不碰缓存
 #[tauri::command]
 async fn chat_history(state: State<'_, AppState>, host_id: String, file: String, quick: bool) -> CmdResult<Vec<Value>> {
+    read_history(&state, &host_id, &file, quick).await
+}
+
+/// 只把新增部分拉进本机缓存，不把内容交给界面：每轮回复结束都调，整份历史有十几 MB，传过去只是白占内存
+#[tauri::command]
+async fn chat_history_sync(state: State<'_, AppState>, host_id: String, file: String) -> CmdResult<()> {
+    read_history(&state, &host_id, &file, false).await.map(drop)
+}
+
+async fn read_history(state: &AppState, host_id: &str, file: &str, quick: bool) -> CmdResult<Vec<Value>> {
     let root = state.cache_root();
-    let cache = chat::cache_path(&root, &host_id, &file);
-    let (cache, tail) = if quick { (None, chat::HISTORY_QUICK_TAIL) } else { (Some(cache.as_path()), chat::HISTORY_TAIL) };
-    let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
-    let lines = match chat::history(&conn, &file, cache, tail).await {
+    let cache = chat::cache_path(&root, host_id, file);
+    let (cache, tail) = if quick { (None, chat::HISTORY_QUICK_TAIL) } else { (Some((cache.as_path(), chat::cache_epoch())), chat::HISTORY_TAIL) };
+    let (conn, _) = get_or_connect(state, host_id, None, &Credentials::default()).await?;
+    let lines = match chat::history(&conn, file, cache, tail).await {
         Ok(l) => l,
         Err(e) if conn.handle.is_closed() || conn.dead() => {
             log::warn!("读取会话时连接断开，重连重试：{e:#}");
-            let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
-            chat::history(&conn, &file, cache, tail).await?
+            let (conn, _) = get_or_connect(state, host_id, None, &Credentials::default()).await?;
+            chat::history(&conn, file, cache, tail).await?
         }
         Err(e) => return Err(e.into()),
     };
@@ -1349,7 +1393,7 @@ async fn chat_history_cached(state: State<'_, AppState>, host_id: String, file: 
 async fn chat_delete(state: State<'_, AppState>, host_id: String, file: String) -> CmdResult<()> {
     let (conn, _) = get_or_connect(&state, &host_id, None, &Credentials::default()).await?;
     chat::delete_session(&conn, &file).await?;
-    let _ = std::fs::remove_file(chat::cache_path(&state.cache_root(), &host_id, &file));
+    chat::cache_forget(&chat::cache_path(&state.cache_root(), &host_id, &file));
     Ok(())
 }
 
@@ -1413,7 +1457,7 @@ async fn chat_upload(state: State<'_, AppState>, host_id: String, path: String) 
 /// 把文本写到用户在系统「另存为」对话框里选的路径（导出对话用）
 #[tauri::command]
 fn save_text(path: String, text: String) -> CmdResult<()> {
-    std::fs::write(path, text)?;
+    write_replace(path.as_ref(), text.as_bytes())?;
     Ok(())
 }
 
@@ -1422,7 +1466,7 @@ fn save_text(path: String, text: String) -> CmdResult<()> {
 fn save_image(path: String, data_url: String) -> CmdResult<()> {
     use base64::Engine;
     let b64 = data_url.split_once("base64,").map_or(data_url.as_str(), |(_, d)| d);
-    std::fs::write(path, base64::engine::general_purpose::STANDARD.decode(b64)?)?;
+    write_replace(path.as_ref(), &base64::engine::general_purpose::STANDARD.decode(b64)?)?;
     Ok(())
 }
 
@@ -1706,6 +1750,7 @@ pub fn run() {
             mcp_local_port,
             ui_prefs_get,
             ui_prefs_set,
+            ui_prefs_reset,
             ssh_config_read,
             audit_days,
             audit_entries,
@@ -1721,6 +1766,7 @@ pub fn run() {
             chat_dirs,
             host_timezone,
             chat_history,
+            chat_history_sync,
             chat_history_cached,
             chat_subagent,
             chat_cache_info,
@@ -1750,4 +1796,23 @@ pub fn run() {
             tauri::RunEvent::Reopen { .. } => show_main(app),
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_replace_keeps_old_on_failure() {
+        let dir = std::env::temp_dir().join(format!("ccws-write-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("taken")).unwrap();
+        let f = dir.join("a.txt");
+        std::fs::write(&f, "old, longer").unwrap();
+        write_replace(&f, b"new").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"new");
+        // 目标是目录，替换失败：临时文件清掉
+        assert!(write_replace(&dir.join("taken"), b"x").is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

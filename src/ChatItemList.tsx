@@ -8,6 +8,9 @@ import { useMinimal } from "./theme";
 /** 能收进折叠组的块：工具调用（待办清单除外）和思考过程 */
 const foldable = (b: Block) => b.type === "thinking" || (b.type === "tool_use" && b.name !== "TodoWrite");
 
+/** 总是自成一段的开头（不会并进前面的工具组）：从这里开始渲染，后面的分组不变 */
+export const startsRun = (item: Item) => item.kind !== "assistant" || (item.blocks.length > 0 && !foldable(item.blocks[0]));
+
 /**
  * 一条回复里文字和工具调用混着（「先说一句，再连调几个工具」）：按块切成几段，工具那段才能和前后的工具调用并到一组。
  * 原 key 给第一段文字（搜索命中、跳转按它找），其余段加后缀；结束标记只留在最后一段

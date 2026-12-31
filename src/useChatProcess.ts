@@ -35,6 +35,8 @@ export function useChatProcess(o: {
   args: () => ProcessArgs;
   onEvent: (e: Record<string, any>) => void;
   onConn: (st: ConnState) => void;
+  /** 进程起好了：mode 是启动时用的权限模式；early 为另一个会话预热的（界面还是原会话） */
+  onStarted: (mode: PermissionMode, early: boolean) => void;
   /** write 失败（进程还是当前进程时） */
   onWriteError: (message: string) => void;
 }) {
@@ -44,8 +46,11 @@ export function useChatProcess(o: {
   const genRef = useRef(0);
   /** 正在进行的启动 */
   const startingRef = useRef<Promise<string> | null>(null);
-  /** 下次启动进程时带 --fork-session：在新会话里接着当前历史聊 */
-  const forkRef = useRef(false);
+  /**
+   * 从哪个会话分叉出来的：接着它启动时带 --fork-session，存到新会话。
+   * 启动过也不清：拿到新会话 id 之前启动失败、断线重来，还是要分叉，不能接回原会话。换会话时才清（switchTo）
+   */
+  const forkRef = useRef<string | null>(null);
   /** 用户在本窗格选过的会话级设置（思考强度、输出风格）：进程重启（换会话、分叉）后重新应用 */
   const flagsRef = useRef<Record<string, string>>({});
 
@@ -72,9 +77,8 @@ export function useChatProcess(o: {
       if (buf && early.current === buf) buf.events.push(e);
       else o.onEvent(e);
     };
-    const fork = forkRef.current;
-    forkRef.current = false;
     const args = buf ? { cwd: buf.cwd, resume: buf.sessionId, model: buf.model, mode: buf.mode } : o.args();
+    const fork = !buf && !!args.resume && args.resume === forkRef.current;
     const id = await api
       .chatStart(
         {
@@ -113,6 +117,7 @@ export function useChatProcess(o: {
     }
     // 最后一条初始化消息发完时已经切走了：这个进程 stopChat 已经关掉，别当成可用的返回
     if (stale()) throw STALE;
+    o.onStarted(args.mode, !!buf);
     return id;
   };
 
@@ -124,12 +129,20 @@ export function useChatProcess(o: {
     chatIdRef.current = null;
   };
 
-  const write = async (message: unknown) => {
+  /** 返回：sent 发出去了；failed 没发出去（已提示），进程还在，可以重试；gone 这个会话的进程不在了，没有地方可发 */
+  const write = async (message: unknown): Promise<"sent" | "failed" | "gone"> => {
     const id = chatIdRef.current;
     // 正在为另一个历史会话预热：进程已是那个会话的，界面上原会话的权限、模型等操作不能发给它
-    if (!id || early.current) return;
-    // 失败时已经换了进程（切了会话）就不提示，免得旧进程的错误写进新会话
-    await api.chatSend(id, message).catch((e) => chatIdRef.current === id && o.onWriteError(errorText(e)));
+    if (!id || early.current) return "gone";
+    try {
+      await api.chatSend(id, message);
+      return "sent";
+    } catch (e) {
+      // 失败时已经换了进程（切了会话）就不提示，免得旧进程的错误写进新会话
+      if (chatIdRef.current !== id) return "gone";
+      o.onWriteError(errorText(e));
+      return "failed";
+    }
   };
 
   return { chatIdRef, early, genRef, startingRef, forkRef, flagsRef, ensureStarted, stopChat, write };

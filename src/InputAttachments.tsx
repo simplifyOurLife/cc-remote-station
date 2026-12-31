@@ -3,6 +3,7 @@ import { Glyph, LineIcon } from "./LineIcon";
 import { fileName, lineCount, pasteName, quoteTitle } from "./chatModel";
 import { FileCard, pasteCard, RemoteFileCard } from "./FileCard";
 import { SkillChip } from "./Skills";
+import type { NoteDrafts, ReviewNote } from "./review";
 import { useMinimal } from "./theme";
 
 /** 一类内容一行：左边固定宽的类型和数量，右边是内容；两个以上时可以整行清空 */
@@ -45,8 +46,12 @@ export interface Attached {
   files: string[];
   failed: FailedFile[];
   images: string[];
+  /** 「本轮改动」里写好、还没放进输入框的审查意见 */
+  notes: ReviewNote[];
+  /** 写了一半、还没保存的审查意见 */
+  noteDrafts: NoteDrafts;
 }
-export const NO_ATTACHED: Attached = { skill: null, quotes: [], pastes: [], files: [], failed: [], images: [] };
+export const NO_ATTACHED: Attached = { skill: null, quotes: [], pastes: [], files: [], failed: [], images: [], notes: [], noteDrafts: {} };
 export const attachedBy = new Map<string, Attached>();
 
 /** 输入框上方随下一条消息发出的内容，按类型分行：技能、引用、文件（含粘贴的大段文字）、图片 */

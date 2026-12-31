@@ -45,17 +45,25 @@ export function changesHint(c: TurnChanges): string {
 /** Claude 自己的记忆笔记（云主机上） */
 const isMemory = (path: string) => /\/\.claude\/projects\/[^/]+\/memory\//.test(path);
 
-export const lines = (s: string) => (s ? s.split("\n").length : 0);
+/** 空串是没有内容（0 行），不是一个空行 */
+export const splitLines = (s: string) => (s ? s.split("\n") : []);
+export const lines = (s: string) => splitLines(s).length;
 
-/** 片段改动的行数：去掉首尾相同的行，剩下的算删、加 */
-export function count(oldText: string, newText: string): [number, number] {
-  const a = oldText.split("\n");
-  const b = newText.split("\n");
+/** 一处修改拆成：开头没改的行、删的行、加的行、结尾没改的行。行数统计和显示都用它，两边才对得上 */
+export function splitEdit(oldText: string, newText: string) {
+  const a = splitLines(oldText);
+  const b = splitLines(newText);
   let i = 0;
   while (i < a.length && i < b.length && a[i] === b[i]) i++;
   let j = 0;
   while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
-  return [b.length - i - j, a.length - i - j];
+  return { head: b.slice(0, i), del: a.slice(i, a.length - j), add: b.slice(i, b.length - j), tail: b.slice(b.length - j) };
+}
+
+/** 片段改动的行数：[加, 删] */
+export function count(oldText: string, newText: string): [number, number] {
+  const { add, del } = splitEdit(oldText, newText);
+  return [add.length, del.length];
 }
 
 /**
@@ -166,6 +174,8 @@ export interface DiffRow {
   text: string;
   old?: number;
   new?: number;
+  /** 工具片段没有行号：第几处修改的第几行。同一轮里修改只会往后加，位置不变，靠它分清内容相同的行 */
+  at?: string;
 }
 
 /** 解析 git 的 unified diff（跳过 diff --git、index、---/+++ 这些文件头） */
@@ -198,30 +208,68 @@ export function toolRows(fc: FileChange): DiffRow[] {
   if (fc.note) rows.push({ kind: "hunk", text: fc.note });
   if (fc.written !== null) {
     rows.push({ kind: "hunk", text: "整份写入（Write）" });
-    fc.written.split("\n").forEach((t) => rows.push({ kind: "add", text: t }));
+    splitLines(fc.written).forEach((t, i) => rows.push({ kind: "add", text: t, at: `w${i}` }));
   }
   fc.edits.forEach((e, i) => {
     rows.push({ kind: "hunk", text: `第 ${i + 1} 处修改` });
-    if (e.oldText) e.oldText.split("\n").forEach((t) => rows.push({ kind: "del", text: t }));
-    if (e.newText) e.newText.split("\n").forEach((t) => rows.push({ kind: "add", text: t }));
+    const { head, del, add, tail } = splitEdit(e.oldText, e.newText);
+    let n = 0;
+    const push = (kind: DiffRow["kind"], list: string[]) => list.forEach((text) => rows.push({ kind, text, at: `${i}-${n++}` }));
+    push("ctx", head);
+    push("del", del);
+    push("add", add);
+    push("ctx", tail);
   });
   return rows;
+}
+
+/** 重新取到 diff 后行对象会换新：按内容和位置认是不是同一行 */
+export const sameRow = (a: DiffRow, b?: DiffRow) => a.kind === b?.kind && a.text === b.text && a.old === b.old && a.new === b.new && a.at === b.at;
+
+/**
+ * 写意见期间 diff 更新了，原来那一行现在在哪：它和它前面都没变就还在原位；否则按内容找，新旧里都只有一处才算找到。
+ * 认不准返回 -1，让用户重新选行，不能按下标挂到别的行上
+ */
+export function locateRow(from: DiffRow[], idx: number, rows: DiffRow[]): number {
+  if (from === rows) return idx;
+  const same = (a: DiffRow, b?: DiffRow) => a.kind === b?.kind && a.text === b.text;
+  if (from.slice(0, idx + 1).every((r, i) => sameRow(r, rows[i]))) return idx;
+  const only = (list: DiffRow[]) => list.filter((r) => same(from[idx], r)).length === 1;
+  return only(from) && only(rows) ? rows.findIndex((r) => same(from[idx], r)) : -1;
 }
 
 /** 一条审查评论：挂在某个文件的某一行 */
 export interface ReviewNote {
   id: string;
   path: string;
+  /** 本机的文件，否则在云主机上 */
+  local: boolean;
   row: DiffRow;
   text: string;
 }
 
+/** 还没保存的意见：点的是 rows 里第 idx 行。rows 留着当时的 diff，更新后靠它认出原来那一行 */
+export interface NoteDraft {
+  id: string;
+  rows: DiffRow[];
+  idx: number;
+  text: string;
+}
+/** 没保存的意见按文件（fileKey）存，每行各写各的 */
+export type NoteDrafts = Record<string, NoteDraft[]>;
+/** 去掉一个字没写的 */
+export const writtenDrafts = (all: NoteDrafts): NoteDrafts =>
+  Object.fromEntries(Object.entries(all).flatMap(([k, l]) => (l.some((d) => d.text.trim()) ? [[k, l.filter((d) => d.text.trim())]] : [])));
+
+/** 本机和云主机可能有同样的路径（如 /tmp/a.txt），认文件要两样一起看 */
+export const fileKey = (f: { path: string; local: boolean }) => `${f.local ? "L" : "C"} ${f.path}`;
+
 /** 评论整理成发给 Claude 的一条消息 */
-export function notesMessage(notes: ReviewNote[], shown: (path: string) => string): string {
+export function notesMessage(notes: ReviewNote[], shown: (f: ReviewNote) => string): string {
   const body = notes.map((c, i) => {
     const at = c.row.new ? `:${c.row.new}` : c.row.old ? `（改动前第 ${c.row.old} 行，已删除）` : "";
     const code = c.row.kind === "hunk" ? "" : `\n   > ${c.row.text.trim() || "（空行）"}`;
-    return `${i + 1}. \`${shown(c.path)}${at}\`${code}\n   ${c.text.trim().replace(/\n/g, "\n   ")}`;
+    return `${i + 1}. ${c.local ? "我电脑上的" : "云主机上的"} \`${shown(c)}${at}\`${code}\n   ${c.text.trim().replace(/\n/g, "\n   ")}`;
   });
   return `请按下面的代码审查意见修改（行号是修改后文件里的行号）：\n\n${body.join("\n\n")}`;
 }

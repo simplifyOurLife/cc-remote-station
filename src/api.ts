@@ -343,6 +343,8 @@ export interface ChatCacheInfo {
   defaultDir: string;
   bytes: number;
   sessions: number;
+  /** 有读不了的目录或文件，上面的数字不全 */
+  unreadable: boolean;
 }
 
 /** 云端的一个技能文件：source 为 user / synced / project / plugin，插件技能的 name 带「插件名:」前缀 */
@@ -414,6 +416,14 @@ export interface UpdateProgress {
 
 const preconnectAt = new Map<string, number>();
 
+/** 云主机上的一个 VNC 会话。id 是进程号加启动时间，桌面重启过就会变 */
+export interface DesktopSession {
+  id: string;
+  port: number;
+  /** 如 :1 */
+  display: string;
+}
+
 export const api = {
   hostsList: () => invoke<Host[]>("hosts_list"),
   /** secret: undefined 不改；"" 删除；其他写入系统凭据管理器。
@@ -424,15 +434,16 @@ export const api = {
   hostDelete: (id: string) => invoke<void>("host_delete", { id }),
   terminalOpen: (hostId: string, cols: number, rows: number, opts: OpenOptions, onData: Channel<ArrayBuffer>) =>
     invoke<string>("terminal_open", { hostId, cols, rows, ...opts, onData }),
-  /** 远程桌面：port 是正在运行的 VNC 会话，没有为 null */
+  /** 远程桌面：sessions 是当前用户正在运行的 VNC 会话 */
   desktopStatus: (hostId: string) =>
-    invoke<{ port: number | null; installed: boolean; apt: boolean; freeMb: number }>("desktop_status", { hostId }),
+    invoke<{ sessions: DesktopSession[]; installed: boolean; apt: boolean; freeMb: number }>("desktop_status", { hostId }),
   /** 启动桌面，密码自动生成并存到系统凭据管理器 */
   desktopStart: (hostId: string, width: number, height: number) => invoke<void>("desktop_start", { hostId, width, height }),
-  desktopStop: (hostId: string) => invoke<void>("desktop_stop", { hostId }),
+  /** session 是连接时记下的会话 id：只动这一个，它不在了就报错 */
+  desktopStop: (hostId: string, session: string) => invoke<void>("desktop_stop", { hostId, session }),
   desktopPassword: (hostId: string) => invoke<string | null>("desktop_password", { hostId }),
   desktopPasswordSave: (hostId: string, password: string) => invoke<void>("desktop_password_save", { hostId, password }),
-  desktopResetPassword: (hostId: string) => invoke<void>("desktop_reset_password", { hostId }),
+  desktopResetPassword: (hostId: string, session: string) => invoke<void>("desktop_reset_password", { hostId, session }),
   /** 连上 VNC 会话；写入、关闭用 terminalWrite / terminalClose */
   desktopOpen: (hostId: string, port: number, onData: Channel<ArrayBuffer>) => invoke<string>("desktop_open", { hostId, port, onData }),
   terminalWrite: (id: string, data: Uint8Array) =>
@@ -491,6 +502,8 @@ export const api = {
   quotaLog: (hostId: string, lines: string) => invoke<void>("quota_log", { hostId, lines }),
   uiPrefsGet: () => invoke<Record<string, unknown>>("ui_prefs_get"),
   uiPrefsSet: (prefs: unknown) => invoke<void>("ui_prefs_set", { prefs }),
+  /** 读不出来时恢复默认：原文件改名留着 */
+  uiPrefsReset: () => invoke<void>("ui_prefs_reset"),
   sshConfigRead: () => invoke<string>("ssh_config_read"),
   /** [日期, 条数]，新的在前 */
   auditDays: () => invoke<[string, number][]>("audit_days"),
@@ -514,6 +527,8 @@ export const api = {
   chatDirs: (hostId: string) => invoke<string[]>("chat_dirs", { hostId }),
   /** quick：没缓存时先显示用，只取最后 1MB、不写缓存 */
   chatHistory: (hostId: string, file: string, quick = false) => invoke<Record<string, any>[]>("chat_history", { hostId, file, quick }),
+  /** 只更新本机缓存，不返回内容 */
+  chatHistorySync: (hostId: string, file: string) => invoke<void>("chat_history_sync", { hostId, file }),
   /** 某次 Agent 调用的子代理对话（云端 <会话>/subagents 下的记录）；找不到返回空数组 */
   chatSubagent: (hostId: string, file: string, toolUseId: string) => invoke<Record<string, any>[]>("chat_subagent", { hostId, file, toolUseId }),
   chatHistoryCached: (hostId: string, file: string) => invoke<Record<string, any>[] | null>("chat_history_cached", { hostId, file }),
@@ -546,6 +561,8 @@ export interface FileDiff {
   path: string;
   status: "git" | "untracked" | "none" | "missing";
   diff: string;
+  /** 太长，只有开头 */
+  truncated: boolean;
 }
 
 /** 主机用的工具；从没配过时只有内置工具 */

@@ -4,6 +4,10 @@ import { localDay } from "./DayPicker";
 /** 跳到「操作审计」时带的筛选 */
 export interface AuditJump {
   query?: string;
+  /** 只看归到这几类的命令（commandHead），和「常用命令」的次数对得上 */
+  commands?: string[];
+  /** 只看这个文件的记录；big 时只看「大文件读取」算进去的，否则只看「常动文件」算进去的 */
+  file?: { path: string; big?: boolean };
   host?: string;
   status?: "" | "ok" | "fail";
 }
@@ -80,6 +84,25 @@ export function commandHead(command: string): string {
   return WITH_SUB.has(program) && /^[a-z][\w:-]*$/i.test(m[3]) ? `${program} ${m[3]}` : program;
 }
 
+const arg = (e: Entry, k: string) => {
+  const v = (e.args as Record<string, unknown> | null)?.[k];
+  return typeof v === "string" ? v : "";
+};
+/** 这条记录执行的命令归到哪一类；不是内置的 run_command 为空 */
+export const headOf = (e: Entry) => (e.tool === "run_command" ? commandHead(arg(e, "command")) : "");
+
+/** 返回给 Claude 的文字量，图片不算 */
+const textBytes = (e: Entry) => (e.tool === "view_image" ? 0 : (e.bytes ?? 0));
+const pathOf = (e: Entry) => arg(e, "path") || arg(e, "from");
+/** Windows 路径不分大小写，斜杠两种写法都有 */
+const samePath = (path: string) => path.replace(/\//g, "\\").toLowerCase();
+/** 「常动文件」算进去的：成功的读、写、移动 */
+const isTouch = (e: Entry) => e.ok && (CHANGES.has(e.tool) || READS.has(e.tool));
+/** 「大文件读取」算进去的：成功、单次返回超过 BIG_READ 的 read_file */
+const isBigRead = (e: Entry) => e.ok && e.tool === "read_file" && textBytes(e) > BIG_READ;
+/** 从榜单跳过来的文件筛选：和榜单用同样的条件，条数才对得上 */
+export const matchFile = (e: Entry, f: NonNullable<AuditJump["file"]>) => (f.big ? isBigRead(e) : isTouch(e)) && samePath(pathOf(e)) === samePath(f.path);
+
 /** 失败原因归类：去掉路径、引号里的内容和数字，只留说法相同的部分 */
 export function errorKey(error: string): string {
   return error
@@ -92,7 +115,6 @@ export function errorKey(error: string): string {
 }
 
 const longest = (parts: string[]) => parts.reduce((a, b) => (b.trim().length > a.length ? b.trim() : a), "");
-const fileName = (path: string) => path.split(/[\\/]/).pop()!;
 const percentile = (sorted: number[], p: number) => sorted[Math.max(0, Math.ceil(sorted.length * p) - 1)] ?? 0;
 
 function group<T>(list: T[], key: (x: T) => string): [string, T[]][] {
@@ -131,11 +153,6 @@ function trendOf(list: Entry[], hourly: boolean, days: number | null): Bucket[] 
 
 /** list 只含内置工具的记录 */
 export function auditStats(list: Entry[], hourly: boolean, days: number | null): AuditStats {
-  const arg = (e: Entry, k: string) => {
-    const v = (e.args as Record<string, unknown> | null)?.[k];
-    return typeof v === "string" ? v : "";
-  };
-  const textBytes = (e: Entry) => (e.tool === "view_image" ? 0 : (e.bytes ?? 0));
   const sum = (l: Entry[]) => l.reduce((n, e) => n + textBytes(e), 0);
   const failedOf = (l: Entry[]) => l.filter((e) => !e.ok).length;
 
@@ -152,18 +169,15 @@ export function auditStats(list: Entry[], hourly: boolean, days: number | null):
   });
 
   const commands = list.filter((e) => e.tool === "run_command");
-  const commandTop = group(commands, (e) => commandHead(arg(e, "command")))
+  const commandTop = group(commands, headOf)
     .slice(0, TOP)
-    .map(([key, l]) => ({ key, count: l.length, note: failedOf(l) ? `失败 ${failedOf(l)}` : "", jump: { query: key } }));
+    .map(([key, l]) => ({ key, count: l.length, note: failedOf(l) ? `失败 ${failedOf(l)}` : "", jump: { commands: [key] } }));
 
-  const touched = list.filter((e) => e.ok && (CHANGES.has(e.tool) || READS.has(e.tool)));
-  // Windows 路径不分大小写
-  const pathOf = (e: Entry) => arg(e, "path") || arg(e, "from");
-  const files = group(touched, (e) => pathOf(e).toLowerCase());
+  const files = group(list.filter(isTouch), (e) => samePath(pathOf(e)));
   const fileTop = files.slice(0, TOP).map(([, l]) => {
     const path = pathOf(l[0]);
     const changed = l.filter((e) => CHANGES.has(e.tool)).length;
-    return { key: path, count: l.length, note: `读 ${l.length - changed} · 改 ${changed}`, jump: { query: fileName(path) } };
+    return { key: path, count: l.length, note: `读 ${l.length - changed} · 改 ${changed}`, jump: { file: { path } } };
   });
 
   const errorTop = group(
@@ -186,12 +200,12 @@ export function auditStats(list: Entry[], hourly: boolean, days: number | null):
         detail: "看看下面的失败原因，常见的是目录没开放、命令被拒绝，或要改的内容对不上。",
         jump: { query: t.tool, status: "fail" },
       });
-  const shell = commands.filter((e) => SHELL_READS.has(commandHead(arg(e, "command"))));
+  const shell = commands.filter((e) => SHELL_READS.has(headOf(e)));
   if (shell.length >= 5)
     hints.push({
       text: `${shell.length} 次用命令读文件或查找`,
       detail: "内置的读取、搜索工具输出更精简。可以在 CLAUDE.md 里提醒 Claude 优先用专用工具。",
-      jump: { query: commandHead(arg(shell[0], "command")) },
+      jump: { commands: [...new Set(shell.map(headOf))] },
     });
   const bytes = sum(list);
   // 重复读不提醒：记录里分不出是子代理各读一遍、压缩后重读还是真浪费，实测几乎全是前两种。
@@ -206,13 +220,13 @@ export function auditStats(list: Entry[], hourly: boolean, days: number | null):
     });
   }
 
-  const big = list.filter((e) => e.ok && e.tool === "read_file" && textBytes(e) > BIG_READ);
-  const bigTop = group(big, (e) => arg(e, "path").toLowerCase())
+  const big = list.filter(isBigRead);
+  const bigTop = group(big, (e) => samePath(pathOf(e)))
     .sort((a, b) => sum(b[1]) - sum(a[1]))
     .slice(0, TOP)
     .map(([, l]) => {
-      const path = arg(l[0], "path");
-      return { key: path, count: l.length, value: percent(sum(l), bytes), note: `${l.length} 次 · ${sizeText(sum(l))}`, jump: { query: fileName(path) } };
+      const path = pathOf(l[0]);
+      return { key: path, count: l.length, value: percent(sum(l), bytes), note: `${l.length} 次 · ${sizeText(sum(l))}`, jump: { file: { path, big: true } } };
     });
 
   return {

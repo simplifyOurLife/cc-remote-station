@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Glyph } from "./LineIcon";
-import { ask } from "./modal";
+import { ask, message } from "./modal";
 import { NumberInput } from "./NumberInput";
 import { copyText } from "./copy";
 import { EnableSwitch, SetRow } from "./SetRow";
@@ -177,6 +177,8 @@ function CommandControl({
       <h3>命令执行</h3>
       <p className="muted">
         命令不受目录限制，能做当前用户能做的任何事；个别主机可在它的「MCP 工具」里单独设。
+        <br />
+        这里只管云端 Claude 在本机跑命令。对话里的审批卡片是 Claude Code 自己的权限，在对话输入框旁的权限模式里改。
       </p>
       <div className="seg command-modes" role="radiogroup">
         {COMMAND_MODES.map((m) => (
@@ -387,9 +389,13 @@ export function DevicePanel({ onSaved }: { onSaved: (s: Settings) => void }) {
   const regen = async () => {
     const ok = await ask("更换令牌后，已注册的云端 Claude Code 需要在主机的「MCP 工具」里重新注册。继续？", { title: "更换令牌", kind: "warning", okLabel: "更换" });
     if (!ok) return;
-    const next = await api.settingsRegenToken();
-    setS(next);
-    onSaved(next);
+    try {
+      const next = await api.settingsRegenToken();
+      setS(next);
+      onSaved(next);
+    } catch (e) {
+      message(`没有更换成功，原来的令牌仍然有效，已注册的云端不受影响。\n${errorText(e)}`, { title: "更换令牌", kind: "error" });
+    }
   };
 
   return (

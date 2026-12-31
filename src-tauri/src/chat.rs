@@ -32,6 +32,9 @@ pub const CLAUDE_PATH_SETUP: &str = concat!(
 /// 只挡环境变量，who、ss、登录日志照样查得到，要藏 IP 得让 SSH 走代理
 pub const SSH_CLIENT_VARS: [&str; 3] = ["SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY"];
 
+/// 只是允许对话中途切到「跳过所有权限」，不带的话 CLI 拒绝切换；默认仍按 --permission-mode 来。
+/// root 不能带：CLI 见到这个参数就直接拒绝启动（实测 2.1.358）
+const ALLOW_BYPASS: &str = r#" $([ "$(id -u)" = 0 ] || echo --allow-dangerously-skip-permissions)"#;
 const PERMISSION_MODES: [&str; 4] = ["default", "acceptEdits", "plan", "bypassPermissions"];
 
 pub struct ChatHandle {
@@ -116,7 +119,7 @@ pub async fn start(app: AppHandle, id: String, host_id: String, conn: Arc<Conn>,
     };
     // 文件检查点：撤回时 rewind_files 要用（只记录 Write/Edit 工具的改动）
     let script = format!(
-        "unset {}; {CLAUDE_PATH_SETUP}export CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1; {suggest_env}cd {} || exit 1; exec {args}",
+        "unset {}; {CLAUDE_PATH_SETUP}export CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1; {suggest_env}cd {} || exit 1; exec {args}{ALLOW_BYPASS}",
         SSH_CLIENT_VARS.join(" "),
         cd_target(&opts.cwd)
     );
@@ -483,16 +486,21 @@ fn write_cache(path: &Path, c: &Cached) -> Result<()> {
     Ok(())
 }
 
-/// 读取某个会话的历史，返回瘦身后的用户/Claude 消息行。cache 为本机缓存文件：
+/// 只更新修改时间：cache_prune 按它认最近打开过的
+fn touch(path: &Path) -> std::io::Result<()> {
+    std::fs::File::options().write(true).open(path)?.set_modified(std::time::SystemTime::now())
+}
+
+/// 读取某个会话的历史，返回瘦身后的用户/Claude 消息行。cache 为本机缓存文件和发起时的 cache_epoch：
 /// - 缓存对得上（文件没变小、读到位置前 4KB 的哈希一致）就只拉新增部分，老会话等于直接读本地；
 /// - 否则（没缓存、文件被重建）取瘦身后的最后 tail 字节重来。
 /// 云端只交到最后一个完整行为止（正在写的半行留到下次），先滤掉界面用不上的大块内部记录、
 /// 工具结果里的图片数据（截图一张上百 KB，不滤的话几张就把读取窗口挤满，更早的对话读不到）和思考签名，再 gzip 传输。
 /// 你自己发的图片不滤（历史里要显示）。有 perl 用 perl（11MB 约 0.06 秒），没有退回 sed（约 1 秒）。
 /// 输出第一行是「模式 读到的位置 该位置的校验」，后面是 gzip 数据
-pub async fn history(conn: &Arc<Conn>, file: &str, cache: Option<&Path>, tail: u64) -> Result<Vec<Value>> {
+pub async fn history(conn: &Arc<Conn>, file: &str, cache: Option<(&Path, u64)>, tail: u64) -> Result<Vec<Value>> {
     ensure!(!file.contains("..") && file.ends_with(".jsonl"), "非法的会话文件");
-    let cached = cache.and_then(read_cache).filter(|c| c.check.len() == 64 && c.check.chars().all(|ch| ch.is_ascii_hexdigit()));
+    let cached = cache.and_then(|(p, _)| read_cache(p)).filter(|c| c.check.len() == 64 && c.check.chars().all(|ch| ch.is_ascii_hexdigit()));
     let (off, check) = cached.as_ref().map_or((0, String::new()), |c| (c.offset, c.check.clone()));
     let script = r#"
 f=~/.claude/projects/__FILE__
@@ -540,19 +548,43 @@ fi | gzip -1
     let text = String::from_utf8_lossy(&raw);
     // 从文件中间开始读时第一行是半行，解析失败的行直接跳过
     let fresh = text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter_map(slim_line);
+    // 没有新增：缓存内容不变，不用整份重新压缩写一遍
+    let unchanged = mode == "inc" && end == off;
     let lines: Vec<Value> = match (mode, cached) {
         ("inc", Some(c)) => c.lines.into_iter().chain(fresh).collect(),
         _ => fresh.collect(),
     };
-    if let Some(path) = cache {
-        let c = Cached { v: CACHE_V, offset: end, check: new_check.to_string(), lines };
-        // 写缓存失败（磁盘满、目录没权限）不影响这次显示
-        if let Err(e) = write_cache(path, &c) {
-            log::warn!("写会话缓存失败 {}: {e:#}", path.display());
-        }
-        return Ok(prune_branches(c.lines));
+    let c = Cached { v: CACHE_V, offset: end, check: new_check.to_string(), lines };
+    if let Some((path, epoch)) = cache {
+        store_cache(path, epoch, &c, unchanged);
     }
-    Ok(prune_branches(lines))
+    Ok(prune_branches(c.lines))
+}
+
+/// 缓存清过几次。写缓存和清空都要拿着这把锁：清空之前就发出的读取，读完不能把旧内容又写回来
+static CACHE_EPOCH: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+
+/// 开始读历史时记下，写缓存时核对
+pub fn cache_epoch() -> u64 {
+    *CACHE_EPOCH.lock().unwrap()
+}
+
+fn store_cache(path: &Path, epoch: u64, c: &Cached, unchanged: bool) {
+    let now = CACHE_EPOCH.lock().unwrap();
+    if *now != epoch || (unchanged && touch(path).is_ok()) {
+        return;
+    }
+    // 写缓存失败（磁盘满、目录没权限）不影响这次显示
+    if let Err(e) = write_cache(path, c) {
+        log::warn!("写会话缓存失败 {}: {e:#}", path.display());
+    }
+}
+
+/// 会话从云端删掉了：它的本机缓存一起删，正在读的也不再写回来
+pub fn cache_forget(path: &Path) {
+    let mut epoch = CACHE_EPOCH.lock().unwrap();
+    *epoch += 1;
+    let _ = std::fs::remove_file(path);
 }
 
 /// 会话缓存的容量上限，超出时按最久没打开的先删
@@ -567,24 +599,40 @@ pub fn cache_path(root: &Path, host_id: &str, file: &str) -> PathBuf {
     root.join(safe_segment(host_id)).join(format!("{}.json.gz", safe_segment(&file.replace('/', "__"))))
 }
 
-/// 缓存目录里本应用写的文件（只认主机子目录下的 *.json.gz，用户选的目录里别的东西不碰）：路径、大小、最近使用时间
-fn cache_files(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+/// 用户另选的目录里可能有别的东西：缓存只放进这个专属子目录，统计、清理都不出它
+const CACHE_SUBDIR: &str = "cc-remote-station-cache";
+
+/// 用户选的目录 → 实际缓存目录（选的就是专属子目录时不再套一层）
+pub fn cache_root_in(dir: &Path) -> PathBuf {
+    if dir.file_name().is_some_and(|n| n == CACHE_SUBDIR) { dir.into() } else { dir.join(CACHE_SUBDIR) }
+}
+
+/// 是不是 cache_path 起的名字：<项目>__<会话 id>.jsonl.json.gz
+fn is_cache_name(name: &str) -> bool {
+    name.strip_suffix(".jsonl.json.gz").and_then(|n| n.rsplit_once("__")).is_some_and(|(_, id)| uuid::Uuid::try_parse(id).is_ok())
+}
+
+/// 缓存目录里本应用写的文件（主机子目录下、名字对得上的）：路径、大小、最近使用时间。第二项：有读不了的目录或文件，结果不全
+fn cache_files(root: &Path) -> (Vec<(PathBuf, u64, std::time::SystemTime)>, bool) {
     let mut out = Vec::new();
-    for host in std::fs::read_dir(root).into_iter().flatten().flatten() {
-        if !host.path().is_dir() {
-            continue;
+    let mut unreadable = false;
+    let mut list = |dir: &Path| match std::fs::read_dir(dir) {
+        Ok(d) => d.filter_map(|e| e.inspect_err(|_| unreadable = true).ok()).collect(),
+        // 还没缓存过、刚被删掉的不算读不了
+        Err(e) => {
+            unreadable |= e.kind() != std::io::ErrorKind::NotFound;
+            vec![]
         }
-        for f in std::fs::read_dir(host.path()).into_iter().flatten().flatten() {
-            let p = f.path();
-            if !p.to_string_lossy().ends_with(".json.gz") {
-                continue;
-            }
-            if let Ok(m) = f.metadata() {
-                out.push((p, m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH)));
-            }
+    };
+    let hosts: Vec<std::fs::DirEntry> = list(root);
+    let files: Vec<_> = hosts.iter().filter(|h| h.path().is_dir()).flat_map(|h| list(&h.path())).collect();
+    for f in files.iter().filter(|f| is_cache_name(&f.file_name().to_string_lossy())) {
+        match f.metadata() {
+            Ok(m) => out.push((f.path(), m.len(), m.modified().unwrap_or(std::time::UNIX_EPOCH))),
+            Err(e) => unreadable |= e.kind() != std::io::ErrorKind::NotFound,
         }
     }
-    out
+    (out, unreadable)
 }
 
 #[derive(Serialize)]
@@ -594,21 +642,24 @@ pub struct CacheInfo {
     pub default_dir: String,
     pub bytes: u64,
     pub sessions: usize,
+    /// 有读不了的目录或文件，上面的数字不全
+    pub unreadable: bool,
 }
 
 pub fn cache_info(root: &Path, default_root: &Path) -> CacheInfo {
-    let files = cache_files(root);
+    let (files, unreadable) = cache_files(root);
     CacheInfo {
         dir: root.display().to_string(),
         default_dir: default_root.display().to_string(),
         bytes: files.iter().map(|f| f.1).sum(),
         sessions: files.len(),
+        unreadable,
     }
 }
 
 /// 超出容量就从最久没打开的删起
 pub fn cache_prune(root: &Path) {
-    let mut files = cache_files(root);
+    let mut files = cache_files(root).0;
     let mut total: u64 = files.iter().map(|f| f.1).sum();
     if total <= CACHE_CAP {
         return;
@@ -624,9 +675,11 @@ pub fn cache_prune(root: &Path) {
     }
 }
 
-/// 清空缓存：只删本应用写的缓存文件和随之变空的主机子目录
+/// 清空缓存：只删本应用写的缓存文件和随之变空的主机子目录。删不掉的留着，调用方再统计一次就知道还剩几个
 pub fn cache_clear(root: &Path) {
-    for (p, _, _) in cache_files(root) {
+    let mut epoch = CACHE_EPOCH.lock().unwrap();
+    *epoch += 1;
+    for (p, _, _) in cache_files(root).0 {
         let _ = std::fs::remove_file(&p);
         if let Some(dir) = p.parent() {
             let _ = std::fs::remove_dir(dir); // 非空时失败，正好不删
@@ -767,17 +820,35 @@ pub async fn delete_session(conn: &Arc<Conn>, file: &str) -> Result<()> {
     Ok(())
 }
 
-/// 列出工作目录下的文件（给 @ 引用补全用）；git 仓库用 git ls-files，否则 find
-pub async fn list_files(conn: &Arc<Conn>, cwd: &str) -> Result<Vec<String>> {
-    let script = format!(
-        "cd {} 2>/dev/null || exit 0; \
-         git ls-files 2>/dev/null | head -n 20000 || true; \
-         git rev-parse --is-inside-work-tree >/dev/null 2>&1 || \
-           find . -type f -not -path '*/.*' -not -path '*/node_modules/*' 2>/dev/null | sed 's|^\\./||' | head -n 20000",
+/// 列出工作目录下的文件（给 @ 引用补全用）；git 仓库用 git ls-files，否则 find。
+/// 按 NUL 分隔取原始文件名：git 按行输出时会把中文、引号转义成 "\344\270..."。名字里的换行换成 \1，这种文件不列
+/// 管道默认只看最后一段的退出码，这里交出的是 git / find 自己的；141 是列够 20000 个后 head 主动停的，算成功
+fn list_files_script(cwd: &str) -> String {
+    format!(
+        "cd {} || exit 1; \
+         if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then git ls-files -z; \
+         else LC_ALL=C find . -type f -not -path '*/.*' -not -path '*/node_modules/*' -print0; fi \
+         | tr '\\n\\0' '\\001\\n' | sed 's|^\\./||' | head -n 20000; \
+         s=${{PIPESTATUS[0]}}; [ $s = 141 ] || exit $s",
         cd_target(cwd)
-    );
-    let out = conn.exec(&format!("bash -c {}", shell_quote(&script)), None).await?;
-    Ok(String::from_utf8_lossy(&out.stdout).lines().map(str::to_string).collect())
+    )
+}
+
+/// 列文件算不算成功。find 遇到没权限进的子目录、列的途中刚被删的文件也返回 1，其余的都列出来了，照常用。
+/// 只认工作目录下面的（./ 开头，各版本 find 的引号不一样）：工作目录自己读不了时报的是 '.'，算失败
+fn files_listed(code: u32, stderr: &str) -> bool {
+    let harmless = |l: &str| {
+        l.strip_prefix("find: ").is_some_and(|p| p.trim_start_matches(['\'', '`', '‘']).starts_with("./"))
+            && (l.ends_with(": Permission denied") || l.ends_with(": No such file or directory"))
+    };
+    code == 0 || (code == 1 && !stderr.trim().is_empty() && stderr.trim().lines().all(harmless))
+}
+
+pub async fn list_files(conn: &Arc<Conn>, cwd: &str) -> Result<Vec<String>> {
+    let out = conn.exec(&format!("bash -c {}", shell_quote(&list_files_script(cwd))), None).await?;
+    let err = String::from_utf8_lossy(&out.stderr);
+    ensure!(files_listed(out.code, &err), "列出文件失败：{}", err.trim());
+    Ok(String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.contains('\u{1}')).map(str::to_string).collect())
 }
 
 /// 云端的一个技能文件：来源（user / synced / project / plugin）、名字（插件的带「插件名:」前缀）、SKILL.md 路径
@@ -915,6 +986,68 @@ mod tests {
         assert_eq!(at("u3"), "a2");
         // 压缩前后都在主干上，一条不丢
         assert_eq!(ids(&out), ["u1", "a1", "b1", "s1", "u2", "a2", "u3"]);
+    }
+
+    #[test]
+    fn files_listed_by_producer_status() {
+        assert!(files_listed(0, ""));
+        assert!(files_listed(1, "find: './a': Permission denied\nfind: './b c': No such file or directory\n"));
+        assert!(files_listed(1, "find: ./a: Permission denied\n"));
+        assert!(!files_listed(1, "find: '.': Permission denied\n"));
+        assert!(!files_listed(1, "find: .: Permission denied\n"));
+        assert!(!files_listed(1, "find: './a': Permission denied\nfind: '.': Permission denied\n"));
+        assert!(!files_listed(1, ""));
+        assert!(!files_listed(1, "find: './a': Permission denied\nfind: './d': Input/output error\n"));
+        assert!(!files_listed(1, "bash: line 1: cd: /gone: No such file or directory\n"));
+        assert!(!files_listed(128, "fatal: index file corrupt\n"));
+    }
+
+    #[test]
+    fn touch_only_changes_mtime() {
+        let f = std::env::temp_dir().join(format!("ccws-touch-{}", uuid::Uuid::new_v4()));
+        assert!(touch(&f).is_err() && !f.exists());
+        std::fs::write(&f, "x").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(9999);
+        std::fs::File::options().write(true).open(&f).unwrap().set_modified(old).unwrap();
+        touch(&f).unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"x");
+        assert!(f.metadata().unwrap().modified().unwrap().elapsed().unwrap().as_secs() < 60);
+        std::fs::remove_file(&f).ok();
+    }
+
+    #[test]
+    fn cache_only_touches_own_files() {
+        let dir = std::env::temp_dir().join(format!("ccws-cache-{}", uuid::Uuid::new_v4()));
+        let root = cache_root_in(&dir);
+        assert_eq!(cache_root_in(&root), root);
+        let own = cache_path(&root, "h1", &format!("-home-u-项目/{}.jsonl", uuid::Uuid::new_v4()));
+        // 用户目录里的、专属目录里别人放的同后缀文件都不算
+        let others = [dir.join("logs/a.json.gz"), dir.join("h1/x.jsonl.json.gz"), root.join("h1/backup.json.gz")];
+        for f in others.iter().chain([&own]) {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "x").unwrap();
+        }
+        let info = cache_info(&root, &dir);
+        assert_eq!((info.sessions, info.bytes, info.unreadable), (1, 1, false));
+        let before = cache_epoch();
+        cache_clear(&root);
+        assert!(!own.exists() && others.iter().all(|f| f.exists()));
+        assert_eq!(cache_info(&root, &dir).sessions, 0);
+        // 清空之前发出的读取，有没有新增都不写回；之后发出的照常写
+        let c = Cached { v: CACHE_V, offset: 1, check: String::new(), lines: vec![] };
+        store_cache(&own, before, &c, true);
+        store_cache(&own, before, &c, false);
+        assert!(!own.exists());
+        store_cache(&own, cache_epoch(), &c, true);
+        assert!(own.exists());
+        let before = cache_epoch();
+        cache_forget(&own);
+        store_cache(&own, before, &c, false);
+        assert!(!own.exists());
+        // 没缓存过不算读不了；路径是个文件就读不了
+        assert!(!cache_info(&dir.join("none"), &dir).unreadable);
+        assert!(cache_info(&others[0], &dir).unreadable);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -154,10 +154,13 @@ export function TerminalView(props: Props) {
     typeAhead.enabled = prefs.predictiveEcho;
     typeAheadRef.current = typeAhead;
 
+    /** 窗格已关闭，迟到的粘贴不再写 */
+    let closed = false;
     const send = (data: Uint8Array) => {
       if (!idRef.current) return;
       if (!keyAt.current) keyAt.current = performance.now();
-      api.terminalWrite(idRef.current, data);
+      const id = idRef.current;
+      api.terminalWrite(id, data).catch(() => writeFailed(id));
     };
 
     // 剪贴板走 Tauri 插件，WebView 原生 copy/paste 在这里不可靠
@@ -169,20 +172,27 @@ export function TerminalView(props: Props) {
       term.clearSelection();
       return true;
     };
-    // 优先粘文本；剪贴板里是复制的文件或图片时传到远端，插入远端路径交给 Claude Code 读取
+    // 优先粘文本；剪贴板里是复制的文件或图片时传到远端，插入远端路径交给 Claude Code 读取。
+    // 只粘进按下粘贴时的那个连接：读剪贴板、上传期间断线重连过，可能已是另一个 shell，不能往里打字
     const paste = async () => {
-      const text = await readText().catch(() => "");
-      if (text) return term.paste(text);
       const id = idRef.current;
       if (!id) return;
+      const put = (text: string) => {
+        if (closed) return false;
+        if (idRef.current === id) term.paste(text);
+        else term.write("\r\n\x1b[33m[粘贴期间连接断开过，没有粘贴，请重新粘贴]\x1b[0m\r\n");
+        return idRef.current === id;
+      };
+      const text = await readText().catch(() => "");
+      if (text) return void put(text);
       try {
         const files = await api.clipboardFiles();
-        for (const f of files) term.paste((await api.chatUpload(host.id, f)) + " ");
+        for (const f of files) if (!put((await api.chatUpload(host.id, f)) + " ")) return;
         if (files.length) return;
         const path = await api.terminalPasteImage(id);
-        if (path) term.paste(path + " ");
+        if (path) put(path + " ");
       } catch (e) {
-        term.write(`\r\n\x1b[31m[粘贴失败：${errorText(e)}]\x1b[0m\r\n`);
+        if (!closed) term.write(`\r\n\x1b[31m[粘贴失败：${errorText(e)}]\x1b[0m\r\n`);
       }
     };
     // 强制重绘：缩一列再还原，远端收到两次 SIGWINCH 会整屏重画，清掉 TUI 残影
@@ -317,6 +327,8 @@ export function TerminalView(props: Props) {
         ? api.terminalClose(idRef.current, true).catch(() => false)
         : Promise.resolve(exitedRef.current && !session);
       propsRef.current.onClosed?.(done);
+      closed = true;
+      idRef.current = null;
       typeAhead.dispose();
       term.dispose();
     };
@@ -346,9 +358,30 @@ export function TerminalView(props: Props) {
     r.timer = window.setTimeout(() => setAttempt((n) => n + 1), delay * 1000);
   };
 
+  const onExit = (code: number | null) => {
+    idRef.current = null;
+    if (code == null) {
+      termRef.current!.write("\r\n\x1b[33m[连接已断开，正在重连…]\x1b[0m\r\n");
+      scheduleRetry();
+    } else {
+      exitedRef.current = true;
+      setStatus({ kind: "exited", code });
+    }
+  };
+  /** 写不进去说明已经断开。退出通知通常紧跟着到（带退出码，正常退出不重连），等一下还没到就按断线处理 */
+  const writeFailed = (id: string) => setTimeout(() => idRef.current === id && onExit(null), 1000);
+
   useEffect(() => {
     const term = termRef.current!;
     let cancelled = false;
+    /** 连接还没返回 id 就先到的断开通知（id → 退出码），拿到 id 时核对 */
+    const earlyExits = new Map<string, number | null>();
+    const unlisten = listen<{ id: string; exitCode: number | null }>("terminal-exit", (e) => {
+      const { id, exitCode } = e.payload;
+      if (cancelled) return;
+      if (id === idRef.current) onExit(exitCode);
+      else if (!idRef.current) earlyExits.set(id, exitCode);
+    });
     setStatus({ kind: "connecting" });
     quietUntil.current = Infinity;
     const channel = new Channel<ArrayBuffer>();
@@ -363,10 +396,16 @@ export function TerminalView(props: Props) {
       ta?.onOutput();
       term.write(new Uint8Array(buf), ta?.afterWrite);
     };
-    api
-      .terminalOpen(host.id, term.cols, term.rows, { trust, secrets, remember, session }, channel)
+    // 先订阅好断开通知再连接：反过来的话，刚连上就断的通知会漏掉，一直显示已连接
+    unlisten
+      .then(() => (cancelled ? null : api.terminalOpen(host.id, term.cols, term.rows, { trust, secrets, remember, session }, channel)))
       .then((id) => {
+        if (id === null) return;
         if (cancelled) return api.terminalClose(id);
+        if (earlyExits.has(id)) {
+          onExit(earlyExits.get(id)!);
+          return;
+        }
         idRef.current = id;
         exitedRef.current = false;
         quietUntil.current = performance.now() + 5000;
@@ -378,7 +417,10 @@ export function TerminalView(props: Props) {
         const cmd = propsRef.current.command;
         if (cmd && !commandSent.current) {
           commandSent.current = true;
-          api.terminalWrite(id, new TextEncoder().encode(cmd + "\r"));
+          api.terminalWrite(id, new TextEncoder().encode(cmd + "\r")).catch(() => {
+            commandSent.current = false; // 没写进去，重连后再执行
+            writeFailed(id);
+          });
         }
       })
       .catch((e: CmdError) => {
@@ -395,26 +437,9 @@ export function TerminalView(props: Props) {
       });
     return () => {
       cancelled = true;
+      unlisten.then((f) => f()).catch(() => {});
     };
   }, [host.id, attempt, trust, secrets]);
-
-  useEffect(() => {
-    const unlisten = listen<{ id: string; exitCode: number | null }>("terminal-exit", (e) => {
-      if (e.payload.id !== idRef.current) return;
-      idRef.current = null;
-      const term = termRef.current!;
-      if (e.payload.exitCode == null) {
-        term.write("\r\n\x1b[33m[连接已断开，正在重连…]\x1b[0m\r\n");
-        scheduleRetry();
-      } else {
-        exitedRef.current = true;
-        setStatus({ kind: "exited", code: e.payload.exitCode });
-      }
-    });
-    return () => {
-      unlisten.then((f) => f());
-    };
-  }, []);
 
   // 成为前台当前窗格时拿回焦点
   useEffect(() => {

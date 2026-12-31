@@ -72,7 +72,7 @@ pub async fn read(conn: &Arc<Conn>, cwd: &str, path: &str) -> Result<FilePreview
     let mime = image_mime(path);
     let limit = if mime.is_some() { IMAGE_LIMIT } else { TEXT_LIMIT };
     let cmd = script(
-        r#"p=$(x "$2") || exit 6; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; readlink -f -- "$p"; stat -c '%s %Y' -- "$p"; head -c "$3" -- "$p""#,
+        r#"p=$(x "$2") || exit 6; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; readlink -f -- "$p"; stat -L -c '%s %Y' -- "$p"; head -c "$3" -- "$p""#,
         &[cwd, path, &limit.to_string()],
     );
     let out = conn.exec(&cmd, None).await?;
@@ -125,57 +125,80 @@ pub struct FileDiff {
     /// none：不在 git 仓库里（前端改用工具调用拼的 diff）/ missing：文件不存在
     pub status: &'static str,
     pub diff: String,
+    /// 太长，只留了开头
+    pub truncated: bool,
 }
 
-/// 每个文件单独找所在仓库（可能分属不同仓库），单个文件的 diff 最多 300KB
+/// 单个文件的 diff 最多这么长
+pub const DIFF_LIMIT: usize = 300_000;
+
+/// 超过上限的截到最后一个完整的行（不留半行、半个字）
+pub fn clip_diff(out: &[u8]) -> (&[u8], bool) {
+    if out.len() <= DIFF_LIMIT {
+        return (out, false);
+    }
+    let head = &out[..DIFF_LIMIT];
+    (&head[..head.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1)], true)
+}
+
+/// 每个文件单独找所在仓库（可能分属不同仓库）。按 paths 的顺序每个输出一段：「状态 字节数」一行，后面正好这么多字节的 diff。
+/// 进到文件所在目录、只传文件名：路径可能是相对的，不能进了子目录再按完整相对路径找
 pub async fn diffs(conn: &Arc<Conn>, cwd: &str, paths: &[String]) -> Result<Vec<FileDiff>> {
     if paths.is_empty() {
         return Ok(vec![]);
     }
     let mut args = vec![cwd];
     args.extend(paths.iter().take(200).map(String::as_str));
-    let body = r#"shift; m() { printf '\001%s\001%s\n' "$1" "$2"; }
-for p in "$@"; do
-  q=$(x "$p") || { m "$p" none; continue; }
-  d=$(dirname -- "$q")
-  git -C "$d" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { [ -e "$q" ] && m "$p" none || m "$p" missing; continue; }
-  if git -C "$d" ls-files --error-unmatch -- "$q" >/dev/null 2>&1; then
-    m "$p" git; { git -C "$d" diff --no-color --no-ext-diff HEAD -- "$q" 2>/dev/null || git -C "$d" diff --no-color --no-ext-diff -- "$q"; } | head -c 300000
-  elif [ ! -e "$q" ]; then
-    m "$p" missing
-  else
-    m "$p" untracked; git -C "$d" diff --no-color --no-ext-diff --no-index -- /dev/null "$q" 2>/dev/null | head -c 300000
-  fi
-done"#;
-    let out = conn.exec(&script(body, &args), None).await?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut list: Vec<FileDiff> = Vec::new();
-    for line in text.split_inclusive('\n') {
-        let head = line.strip_prefix('\u{1}').and_then(|l| l.trim_end().split_once('\u{1}'));
-        match head {
-            Some((path, status)) => list.push(FileDiff {
-                path: path.to_string(),
-                status: match status {
-                    "git" => "git",
-                    "untracked" => "untracked",
-                    "missing" => "missing",
-                    _ => "none",
-                },
-                diff: String::new(),
-            }),
-            None => {
-                if let Some(last) = list.last_mut() {
-                    last.diff.push_str(line);
-                }
-            }
-        }
+    let out = conn.exec(&script(&DIFF_SCRIPT.replace("__MAX__", &(DIFF_LIMIT + 1).to_string()), &args), None).await?;
+    if out.code != 0 {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    Ok(list)
+    Ok(parse_diffs(&out.stdout, paths))
+}
+
+const DIFF_SCRIPT: &str = r#"shift; t=$(mktemp) || exit 1; trap 'rm -f "$t"' EXIT
+s() { head -c __MAX__ > "$t"; echo "$1 $(($(wc -c < "$t")))"; cat "$t"; }
+for p in "$@"; do
+  q=$(x "$p") || { echo "none 0"; continue; }
+  d=$(dirname -- "$q"); f=./$(basename -- "$q")
+  g() { git -C "$d" --literal-pathspecs "$@"; }
+  [ -e "$q" ] || [ -L "$q" ] && no=none || no=missing
+  if ! g rev-parse --is-inside-work-tree >/dev/null 2>&1; then echo "$no 0"
+  elif g ls-files --error-unmatch -- "$f" >/dev/null 2>&1; then
+    { g diff --no-color --no-ext-diff HEAD -- "$f" 2>/dev/null || g diff --no-color --no-ext-diff -- "$f"; } | s git
+  elif [ $no = missing ]; then echo "missing 0"
+  else g diff --no-color --no-ext-diff --no-index -- /dev/null "$f" 2>/dev/null | s untracked
+  fi
+done; exit 0"#;
+
+fn parse_diffs(mut out: &[u8], paths: &[String]) -> Vec<FileDiff> {
+    let mut list = Vec::new();
+    for path in paths {
+        let Some(i) = out.iter().position(|b| *b == b'\n') else { break };
+        let head = String::from_utf8_lossy(&out[..i]).into_owned();
+        let Some((status, len)) = head.split_once(' ').and_then(|(s, n)| Some((s, n.parse::<usize>().ok()?))) else { break };
+        let body = &out[i + 1..];
+        let (body, rest) = body.split_at(len.min(body.len()));
+        out = rest;
+        let (diff, truncated) = clip_diff(body);
+        list.push(FileDiff {
+            path: path.clone(),
+            status: match status {
+                "git" => "git",
+                "untracked" => "untracked",
+                "missing" => "missing",
+                _ => "none",
+            },
+            diff: String::from_utf8_lossy(diff).into_owned(),
+            truncated,
+        });
+    }
+    list
 }
 
 pub async fn download(conn: &Arc<Conn>, cwd: &str, path: &str, dest: &Path) -> Result<()> {
     let cmd = script(
-        r#"p=$(x "$2") || exit 6; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; s=$(stat -c %s -- "$p"); [ "$s" -le "$3" ] || { echo "$s"; exit 5; }; cat -- "$p""#,
+        r#"p=$(x "$2") || exit 6; [ -e "$p" ] || exit 3; [ -d "$p" ] && exit 4; s=$(stat -L -c %s -- "$p"); [ "$s" -le "$3" ] || { echo "$s"; exit 5; }; cat -- "$p""#,
         &[cwd, path, &DOWNLOAD_LIMIT.to_string()],
     );
     let out = conn.exec(&cmd, None).await?;
@@ -186,6 +209,37 @@ pub async fn download(conn: &Arc<Conn>, cwd: &str, path: &str, dest: &Path) -> R
     if out.code != 0 {
         return Err(fail(out.code, path, &out.stderr));
     }
-    tokio::fs::write(dest, &out.stdout).await?;
-    Ok(())
+    let dest = dest.to_path_buf();
+    Ok(tokio::task::spawn_blocking(move || crate::write_replace(&dest, &out.stdout)).await??)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_segments() {
+        // 第一段超限、停在行中间，内容里还有像段头的行：不影响第二段
+        let first = format!("+git 3\n{}", "+中文\n".repeat(DIFF_LIMIT / 8 + 1));
+        let first = &first.as_bytes()[..DIFF_LIMIT + 1];
+        let mut out = format!("git {}\n", first.len()).into_bytes();
+        out.extend_from_slice(first);
+        out.extend_from_slice(b"missing 0\nuntracked 8\n+SECOND\n");
+        let list = parse_diffs(&out, &["a".into(), "b".into(), "c".into()]);
+        assert_eq!(list.iter().map(|d| (d.path.as_str(), d.status, d.truncated)).collect::<Vec<_>>(), [
+            ("a", "git", true),
+            ("b", "missing", false),
+            ("c", "untracked", false)
+        ]);
+        assert!(list[0].diff.ends_with("+中文\n") && !list[0].diff.contains('\u{fffd}'));
+        assert_eq!(list[2].diff, "+SECOND\n");
+    }
+
+    #[test]
+    fn clip_at_limit() {
+        let exact = vec![b'x'; DIFF_LIMIT];
+        assert_eq!(clip_diff(&exact), (&exact[..], false));
+        let over = [&exact[..DIFF_LIMIT - 1], b"\nyy"].concat();
+        assert_eq!(clip_diff(&over), (&over[..DIFF_LIMIT], true));
+    }
 }

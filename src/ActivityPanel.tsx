@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Glyph } from "./LineIcon";
 import { AnalysisView } from "./ActivityAnalysis";
-import type { AuditJump } from "./auditStats";
+import { type AuditJump, headOf, matchFile } from "./auditStats";
 import { ask, message } from "./modal";
 import { copyText } from "./copy";
 import { Select } from "./Select";
@@ -227,25 +227,29 @@ function AuditView({
   onBackups: (path: string) => void;
 }) {
   const [query, setQuery] = useState(init.query ?? "");
+  const [commands, setCommands] = useState(init.commands);
+  const [file, setFile] = useState(init.file);
   const [kinds, setKinds] = useState<Set<Kind>>(new Set());
   const [host, setHost] = useState(init.host ?? "");
   const [status, setStatus] = useState(init.status ?? "");
   const [open, setOpen] = useState<Entry | null>(null);
   const [limit, setLimit] = useState(PAGE);
 
-  useEffect(() => setLimit(PAGE), [range, query, kinds, host, status]);
+  useEffect(() => setLimit(PAGE), [range, query, commands, file, kinds, host, status]);
 
   const hosts = useMemo(() => [...new Set((entries ?? []).map((e) => e.host).filter((h): h is string => !!h))], [entries]);
   const q = query.trim().toLowerCase();
   const shown = (entries ?? []).filter(
     (e) =>
+      (!commands || commands.includes(headOf(e))) &&
+      (!file || matchFile(e, file)) &&
       (!kinds.size || kinds.has(kindOf(e.tool))) &&
       (!host || e.host === host) &&
       (!status || (status === "ok") === e.ok) &&
       (!q || `${e.tool} ${JSON.stringify(e.args)} ${e.error ?? ""}`.toLowerCase().includes(q)),
   );
   const failed = shown.filter((e) => !e.ok).length;
-  const filtered = q || kinds.size || host || status;
+  const filtered = q || commands || file || kinds.size || host || status;
   const toggleKind = (k: Kind) =>
     setKinds((s) => {
       const next = new Set(s);
@@ -280,6 +284,17 @@ function AuditView({
             {k.label}
           </button>
         ))}
+        {commands && (
+          <button className="audit-chip k-cmd on" title="从「分析」带过来的筛选，点击取消" onClick={() => setCommands(undefined)}>
+            只看 {commands.join("、")} <Glyph c="×" size={12} />
+          </button>
+        )}
+        {file && (
+          <button className="audit-chip k-read on" title={`从「分析」带过来的筛选，点击取消\n${file.path}`} onClick={() => setFile(undefined)}>
+            只看 {file.path.split(/[\\/]/).pop()}
+            {file.big && " 的大段读取"} <Glyph c="×" size={12} />
+          </button>
+        )}
         <div className="grow" />
         <span className="muted small">
           {entries === null ? (loadError ? "读取失败" : "加载中…") : `${shown.length} 条${failed ? ` · ${failed} 条失败` : ""}`}
@@ -289,6 +304,8 @@ function AuditView({
             className="link"
             onClick={() => {
               setQuery("");
+              setCommands(undefined);
+              setFile(undefined);
               setKinds(new Set());
               setHost("");
               setStatus("");

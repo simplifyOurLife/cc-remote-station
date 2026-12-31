@@ -4,7 +4,7 @@ import { agentInfo, isAgentTool, toolSummary } from "./chatModel";
 import type { AgentTask, PermissionRequest, SubAgent, ToolResult } from "./chatModel";
 import { FileLinkContext, PreviewTarget } from "./fileLinks";
 import { kbd } from "./platform";
-import { count } from "./review";
+import { splitEdit, splitLines } from "./review";
 import { SKILL_ICON, SkillCardBody } from "./Skills";
 import { AgentProgress, agentLabel, SubAgentContext } from "./SubAgentPanel";
 import { useMinimal } from "./theme";
@@ -66,31 +66,18 @@ function fileTarget(name: string, input: Record<string, any>): PreviewTarget | n
 /** 简易 diff：旧内容标红、新内容标绿（Edit 的 old/new 片段本来就不长） */
 export function Diff({ oldText, newText }: { oldText: string; newText: string }) {
   const minimal = useMinimal();
-  let a = oldText.split("\n");
-  let b = newText.split("\n");
-  let head: string[] = [];
-  let tail: string[] = [];
   // 简约：首尾没改的行不标色，和标题上的 +N −N 对得上
-  if (minimal) {
-    const [add] = count(oldText, newText);
-    let i = 0;
-    while (i < a.length && i < b.length && a[i] === b[i]) i++;
-    const end = i + add;
-    head = b.slice(0, i);
-    tail = b.slice(end);
-    a = a.slice(i, a.length - tail.length);
-    b = b.slice(i, end);
-  }
+  const { head, del, add, tail } = minimal ? splitEdit(oldText, newText) : { head: [], del: splitLines(oldText), add: splitLines(newText), tail: [] };
   const same = (rows: string[], k: string) => rows.map((l, i) => <div key={k + i}>{`  ${l}`}</div>);
   return (
     <pre className="diff">
       {same(head, "h")}
-      {a.map((l, i) => (
+      {del.map((l, i) => (
         <div key={`o${i}`} className="del">
           - {l}
         </div>
       ))}
-      {b.map((l, i) => (
+      {add.map((l, i) => (
         <div key={`n${i}`} className="add">
           + {l}
         </div>

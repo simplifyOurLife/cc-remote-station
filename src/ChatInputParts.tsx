@@ -14,6 +14,8 @@ export interface Completion {
   prefix: "/" | "@";
   /** 建议是按这段查询（[start, caret) 的文字）算的；接受时这一段得还是它 */
   typed: string;
+  /** 建议属于窗格的哪一代会话（viewGen），换过会话就不能再接受 */
+  gen: number;
 }
 
 /**
@@ -50,31 +52,36 @@ export function useCompletion(o: {
               start: 0,
               prefix: "/",
               typed: before,
+              gen: o.viewGen.current,
             }
           : null,
       );
     }
     const at = before.match(/(^|\s)@([^\s@]*)$/);
     if (!at) return setCompletion(null);
+    const gen = o.viewGen.current;
     if (filesRef.current?.cwd !== cwd) {
-      const gen = o.viewGen.current;
-      const files = await api.chatFiles(hostId, cwd).catch(() => []);
+      // 只缓存读成功的：失败了下次输入再读，也不盖掉别的请求已经读到的
+      const files = await api.chatFiles(hostId, cwd).catch(() => null);
       if (gen !== o.viewGen.current) return;
-      filesRef.current = { cwd, files };
+      if (files) filesRef.current = { cwd, files };
       // 等列表期间输入或光标变了（删了 @、接着打字、换了会话）：这次的建议作废，由最新的那次输入决定
       const el = inputRef.current;
       if (!el || el.value !== value || el.selectionStart !== caret) return;
     }
     const q = at[2].toLowerCase();
-    const items = filesRef.current.files.filter((f) => f.toLowerCase().includes(q)).slice(0, 15);
-    setCompletion(items.length ? { items, index: 0, start: caret - at[2].length - 1, prefix: "@", typed: `@${at[2]}` } : null);
+    const all = filesRef.current?.cwd === cwd ? filesRef.current.files : [];
+    const items = all.filter((f) => f.toLowerCase().includes(q)).slice(0, 15);
+    setCompletion(items.length ? { items, index: 0, start: caret - at[2].length - 1, prefix: "@", typed: `@${at[2]}`, gen } : null);
   };
 
   const accept = (c: Completion) => {
     const caret = inputRef.current?.selectionStart ?? input.length;
     // 起点到光标得还是算建议时的那段查询（光标挪进词中间、改过文字都算过时），否则不替换
-    if (input.slice(c.start, caret) !== c.typed) return setCompletion(null);
-    const insert = `${c.prefix}${c.items[c.index]} `;
+    if (c.gen !== o.viewGen.current || input.slice(c.start, caret) !== c.typed) return setCompletion(null);
+    const item = c.items[c.index];
+    // 带空格的路径要加引号，CLI 才认得出整个文件名
+    const insert = `${c.prefix}${c.prefix === "@" && /\s/.test(item) ? `"${item}"` : item} `;
     o.setInput(input.slice(0, c.start) + insert + input.slice(caret));
     setCompletion(null);
     inputRef.current?.focus();

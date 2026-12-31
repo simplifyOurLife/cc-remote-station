@@ -5,9 +5,12 @@ import "@fontsource/chakra-petch/600.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/600.css";
 import App from "./App";
+import { installImeGuard } from "./ime";
 import { applyUiTheme, getUiTheme } from "./theme";
 import { installTitleRedirect } from "./Tooltip";
 
+// 要排在所有按键监听前面
+installImeGuard();
 // 在 React 第一次渲染前：title 一律改存 data-tip，不出系统白框提示
 installTitleRedirect();
 applyUiTheme();

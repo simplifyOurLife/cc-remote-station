@@ -2,6 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ChatSession } from "./api";
 import { basename, cacheSessions, cachedSessions, loadTitles, TITLES_EVENT, TITLES_KEY } from "./chatShared";
 import { SESSIONS_KEY } from "./chatConfig";
+import { STALE } from "./RefreshButton";
+
+/** 从云端删掉的会话（主机 + 会话 id，复制过历史的两台主机会有相同的 id）→ 删除时间：
+ *  删除之前就发出的读取回来时还带着它，要滤掉（各窗格共用） */
+const deletedAt = new Map<string, number>();
+export const sessionDeleted = (hostId: string, id: string) => void deletedAt.set(`${hostId} ${id}`, Date.now());
+/** 去掉 since 及之后删除的；之后才发出的读取以云端为准 */
+const alive = (hostId: string, list: ChatSession[], since: number) => list.filter((s) => (deletedAt.get(`${hostId} ${s.sessionId}`) ?? -1) < since);
 
 /**
  * 左侧历史会话列表：按目录读取（先显示本机缓存）、过滤分组、本机重命名（跨窗格同步）、/resume 选择框的候选。
@@ -65,18 +73,22 @@ export function useSessionList(o: {
       .catch(() => setRecentDirs([]));
   }, []);
 
-  /** 读历史会话：dir 为 null 时读全部目录；不传则按上次的条件重读 */
+  /** 读历史会话：dir 为 null 时读全部目录；不传则按上次的条件重读。
+   *  给刷新按钮的结果是个函数，到它真正提示时再判断：那时已换过目录就是 STALE（不提示） */
   const loadSessions = (dir: string | null = listQuery.current.dir) => {
     const seq = listQuery.current.seq + 1;
+    const since = Date.now();
     listQuery.current = { dir, seq };
     // 重命名只存本机，刷新时也重读一次（兜底：万一错过了其他窗格的广播）
     setTitles(loadTitles());
     // 先显示上次的列表，云端结果回来再替换（高延迟链路上要等好几个来回）
-    setSessions(cachedSessions(hostId, dir));
+    const cached = cachedSessions(hostId, dir);
+    setSessions(cached && alive(hostId, cached, 0));
     return api
       .chatSessions(hostId, dir)
-      .then((list) => {
+      .then((all) => {
         if (listQuery.current.seq !== seq) return;
+        const list = alive(hostId, all, since);
         setSessions(list);
         setSessionsFailed(false);
         cacheSessions(hostId, dir, list);
@@ -88,7 +100,8 @@ export function useSessionList(o: {
         setSessionsFailed(true);
         o.onError(e);
         return false as const;
-      });
+      })
+      .then((r) => () => (listQuery.current.seq !== seq ? STALE : r));
   };
 
   /** 左侧切换目录：只看这个目录的会话 */

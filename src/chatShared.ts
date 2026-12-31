@@ -96,7 +96,16 @@ export function withSavedUsage(s: ChatState, u: Omit<SavedUsage, "baseContext">)
   return { ...s, rateLimits: u.rateLimits, usage: { ...s.usage, contextWindow: s.usage.contextWindow ?? u.contextWindow } };
 }
 
-/** 输入框草稿：key 是会话 id，还没有会话 id 的新对话用目录 */
+/** 读成 data: 地址，对话里的图片都用这种 */
+export const readImage = (f: File) =>
+  new Promise<string>((ok, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => ok(reader.result as string);
+    reader.onerror = () => fail(reader.error);
+    reader.readAsDataURL(f);
+  });
+
+/** 输入框草稿：key 是会话 id，还没有会话 id 的新对话见 draftSlots.ts */
 export const draftKey = (hostId: string, sessionOrCwd: string) => `ccws.draft.${hostId}.${sessionOrCwd}`;
 export const TITLES_KEY = "ccws.sessionTitles";
 /** 某个窗格重命名了会话后广播，其他窗格据此刷新标题 */
@@ -108,8 +117,7 @@ interface SessionPrefs {
   model: string;
 }
 
-/** 每个会话上次用的权限模式和模型（只存本机），继续历史会话时恢复 */
-export function sessionPrefs(): Record<string, SessionPrefs> {
+function allSessionPrefs(): Record<string, SessionPrefs | undefined> {
   try {
     return JSON.parse(localStorage.getItem(SESSION_PREFS_KEY) ?? "{}");
   } catch {
@@ -117,9 +125,19 @@ export function sessionPrefs(): Record<string, SessionPrefs> {
   }
 }
 
-export function rememberSessionPrefs(sessionId: string, prefs: SessionPrefs) {
+/**
+ * 每个会话上次用的权限模式和模型（只存本机），继续历史会话时恢复。按「主机 + 会话 id」存：复制过历史的两台主机会有相同的 id。
+ * 早先只按会话 id 存的认不出是哪台主机的：模型照用，权限模式只认更严的「计划」，其余回到默认。没记过的用默认值
+ */
+export function sessionPrefs(hostId: string, sessionId: string): SessionPrefs {
+  const all = allSessionPrefs();
+  const old = all[sessionId];
+  return all[`${hostId} ${sessionId}`] ?? { mode: old?.mode === "plan" ? "plan" : "default", model: old?.model ?? "" };
+}
+
+export function rememberSessionPrefs(hostId: string, sessionId: string, prefs: SessionPrefs) {
   try {
-    localStorage.setItem(SESSION_PREFS_KEY, JSON.stringify({ ...sessionPrefs(), [sessionId]: prefs }));
+    localStorage.setItem(SESSION_PREFS_KEY, JSON.stringify({ ...allSessionPrefs(), [`${hostId} ${sessionId}`]: prefs }));
   } catch {
     // 存不下只是下次不恢复
   }

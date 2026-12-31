@@ -18,7 +18,7 @@ export function useTurnQueue(o: {
   tz: HostTz | null;
   early: { current: EarlyStart | null };
   setState: React.Dispatch<React.SetStateAction<ChatState>>;
-  write: (message: unknown) => Promise<void>;
+  write: (message: unknown) => Promise<unknown>;
   dispatch: (text: string, imgs: string[]) => void;
   steerIn: (text: string, imgs: string[]) => void;
   /** 发续跑指令：发给 Claude，界面上只显示一行提示 */
@@ -126,6 +126,12 @@ export function useTurnQueue(o: {
     setLimitAsk(null);
   };
 
+  /** 等待卡片上点「取消」：只是不自动继续了，候补留着并暂停，等用户点「继续发送」 */
+  const stopWait = () => {
+    if (queue.length) setQueuePaused(true);
+    setAutoWait(null);
+  };
+
   const interrupt = () => {
     setQueuePaused(true);
     o.write(controlRequest({ subtype: "interrupt" }));
@@ -155,7 +161,7 @@ export function useTurnQueue(o: {
     queueEditing,
     setQueueEditing,
     autoWait,
-    setAutoWait,
+    stopWait,
     limitAsk,
     lastResult,
     cancelWait,

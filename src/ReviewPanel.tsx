@@ -1,10 +1,12 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Dispatch, Fragment, SetStateAction, useEffect, useMemo, useState } from "react";
 import { Glyph } from "./LineIcon";
 import { api, errorText, FileDiff } from "./api";
 import { Loading } from "./Loading";
-import { message } from "./modal";
-import { changesHint, changesLabel, DiffRow, notesMessage, parseUnified, ReviewNote, toolRows, TurnChanges } from "./review";
+import { ask, message } from "./modal";
+import { changesHint, changesLabel, DiffRow, fileKey, locateRow, NoteDraft, NoteDrafts, notesMessage, parseUnified, ReviewNote, sameRow, toolRows, TurnChanges, writtenDrafts } from "./review";
 import { useDrawerWidth } from "./useDrawerWidth";
+
+const NO_DRAFTS: NoteDraft[] = [];
 
 /**
  * 「本轮改动」审查抽屉：左边改了哪些文件，右边 diff。本机的文件在本机取，云主机的到云端取。在 git 仓库里取真实的 git diff（相对 HEAD），
@@ -16,6 +18,9 @@ export function ReviewPanel(p: {
   changes: TurnChanges;
   notes: ReviewNote[];
   onNotes: (notes: ReviewNote[]) => void;
+  /** 还没保存的意见。由对话窗格按会话留着：关抽屉、被文件预览或子代理换掉、切会话，再打开都还在 */
+  drafts: NoteDrafts;
+  onDrafts: Dispatch<SetStateAction<NoteDrafts>>;
   onClose: () => void;
   /** 评论整理好的消息放进输入框 */
   onSend: (text: string) => void;
@@ -25,13 +30,14 @@ export function ReviewPanel(p: {
   const { files } = p.changes;
   const [diffs, setDiffs] = useState<(FileDiff & { local: boolean })[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [cur, setCur] = useState(files[0]?.path ?? "");
-  /** 正在写评论的行：文件 + 行在 rows 里的下标 */
-  const [editing, setEditing] = useState<{ idx: number; text: string } | null>(null);
+  /** 正在看的文件（fileKey） */
+  const [cur, setCur] = useState("");
+  // 上次点了行、一个字没写的不用再打开
+  useEffect(() => p.onDrafts(writtenDrafts), []);
   const { width, startResize, resetWidth } = useDrawerWidth("ccws.reviewWidth", () => Math.min(760, innerWidth * 0.6));
 
   const base = p.cwd.replace(/\/+$/, "");
-  const shown = (path: string) => (path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path);
+  const shown = ({ path, local }: { path: string; local: boolean }) => (!local && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : path);
 
   // 文件列表每次渲染都是新数组：按路径变没变决定要不要重取
   const pathKey = JSON.stringify([files.filter((f) => f.local).map((f) => f.path), files.filter((f) => !f.local).map((f) => f.path)]);
@@ -57,13 +63,22 @@ export function ReviewPanel(p: {
     };
   }, [p.hostId, p.cwd, pathKey]);
 
-  const file = files.find((f) => f.path === cur) ?? files[0];
+  const file = files.find((f) => fileKey(f) === cur) ?? files[0];
+  const curKey = file ? fileKey(file) : "";
+  const drafts = p.drafts[curKey] ?? NO_DRAFTS;
+  const setDrafts = (change: (d: NoteDraft[]) => NoteDraft[]) => p.onDrafts((all) => ({ ...all, [curKey]: change(all[curKey] ?? []) }));
+  const dropDraft = (id: string) => setDrafts((l) => l.filter((d) => d.id !== id));
   const gd = diffs?.find((d) => d.path === file?.path && d.local === file.local);
   /** 用 git 的结果还是退回工具调用片段，以及给用户的说明 */
   const view = useMemo((): { rows: DiffRow[]; note: string } => {
     if (!file) return { rows: [], note: "" };
     if (gd && (gd.status === "git" || gd.status === "untracked") && gd.diff.trim())
-      return { rows: parseUnified(gd.diff), note: gd.status === "untracked" ? "新文件（未加入 git）" : "相对 git HEAD 的全部未提交改动" };
+      return {
+        rows: parseUnified(gd.diff),
+        note:
+          (gd.status === "untracked" ? "新文件（未加入 git）" : `相对 git HEAD 的${gd.truncated ? "" : "全部"}未提交改动`) +
+          (gd.truncated ? "。内容太长，只显示前 300 KB，后面的改动没有列出" : ""),
+      };
     const why =
       !diffs || !gd
         ? error
@@ -77,16 +92,33 @@ export function ReviewPanel(p: {
     return { rows: toolRows(file), note: why };
   }, [file, gd, diffs, error]);
 
-  const fileNotes = p.notes.filter((n) => n.path === file?.path);
-  // 重新取到 diff 后行对象会换新：按内容和行号认
-  const noteAt = (row: DiffRow) => fileNotes.filter((n) => n.row.kind === row.kind && n.row.text === row.text && n.row.new === row.new && n.row.old === row.old);
+  /** 正在写的意见现在各挂在第几行；-1：那一行变了或没了，要重新选 */
+  const placed = useMemo(() => drafts.map((d) => ({ ...d, at: locateRow(d.rows, d.idx, view.rows) })), [drafts, view.rows]);
+  const lost = placed.filter((d) => d.at < 0);
 
-  const saveNote = () => {
-    if (!editing || !file || !editing.text.trim()) return setEditing(null);
-    const row = view.rows[editing.idx];
-    p.onNotes([...p.notes, { id: `${Date.now()}-${Math.random()}`, path: file.path, row, text: editing.text }]);
-    setEditing(null);
+  const fileNotes = p.notes.filter((n) => fileKey(n) === curKey);
+  /** 存好的意见，原来那一行在现在的 diff 里找不到了 */
+  const lostNotes = fileNotes.filter((n) => !view.rows.some((r) => sameRow(n.row, r)));
+
+  /** 点一行：有找不到原位的先挂过来，否则新写一条。那行已经在写就不动，写了字的其他行留着 */
+  const clickRow = (idx: number) => {
+    if (placed.some((d) => d.at === idx)) return;
+    const moved = lost[0];
+    setDrafts((l) => [...l.filter((d) => d.text.trim() && d.id !== moved?.id), { id: crypto.randomUUID(), rows: view.rows, idx, text: moved?.text ?? "" }]);
   };
+  const saveNote = (d: NoteDraft, at: number) => {
+    if (file && d.text.trim()) p.onNotes([...p.notes, { id: d.id, path: file.path, local: file.local, row: view.rows[at], text: d.text }]);
+    dropDraft(d.id);
+  };
+  /** 存好的意见拿回来重新选行 */
+  const rehang = (n: ReviewNote) => {
+    p.onNotes(p.notes.filter((x) => x.id !== n.id));
+    setDrafts((l) => [...l, { id: n.id, rows: [n.row], idx: 0, text: n.text }]);
+  };
+
+  /** 这个文件写了字还没保存的条数 */
+  const unsaved = (key: string) => (p.drafts[key] ?? NO_DRAFTS).filter((d) => d.text.trim()).length;
+  const writing = files.reduce((n, f) => n + unsaved(fileKey(f)), 0);
 
   return (
     <aside
@@ -94,7 +126,7 @@ export function ReviewPanel(p: {
       style={{ width }}
       tabIndex={-1}
       onKeyDown={(e) => {
-        if (e.key !== "Escape" || editing) return;
+        if (e.key !== "Escape") return;
         e.stopPropagation();
         p.onClose();
       }}
@@ -115,16 +147,23 @@ export function ReviewPanel(p: {
       <div className="review-body">
         <ul className="review-files">
           {files.map((f, i) => {
-            const n = p.notes.filter((x) => x.path === f.path).length;
+            const n = p.notes.filter((x) => fileKey(x) === fileKey(f)).length;
+            const w = unsaved(fileKey(f));
             return (
-              <Fragment key={`${f.local} ${f.path}`}>
+              <Fragment key={fileKey(f)}>
               {f.local !== files[i - 1]?.local && <li className="review-group">{f.local ? "本机" : "云主机"}</li>}
-              <li className={f === file ? "active" : undefined} title={f.path} onClick={() => setCur(f.path)}>
+              <li className={f === file ? "active" : undefined} title={f.path} onClick={() => setCur(fileKey(f))}>
                 {/* 省略开头、留住文件名靠 rtl；bdi 让路径本身仍按从左到右排 */}
-                <span className="review-file-name"><bdi>{shown(f.path)}</bdi></span>
+                <span className="review-file-name"><bdi>{shown(f)}</bdi></span>
                 <span className="review-stat">
                   <span className="add">+{f.add}</span> <span className="del">−{f.del}</span>
-                  {n > 0 && <span className="review-note-count"><Glyph c="✎" size={12} />{n}</span>}
+                  {n + w > 0 && (
+                    <span className="review-note-count" title={w ? `${w} 条意见写了没保存` : undefined}>
+                      <Glyph c="✎" size={12} />
+                      {n || ""}
+                      {w > 0 && "…"}
+                    </span>
+                  )}
                   {f.note === "已删除" && <span className="review-gone">已删除</span>}
                 </span>
               </li>
@@ -150,19 +189,41 @@ export function ReviewPanel(p: {
             <Loading text="正在取 git diff" className="pad" />
           ) : (
             <div className="review-rows">
+              {lost.map((d) => (
+                <div key={d.id} className="review-note-edit">
+                  <p>你写意见的那一行（{d.rows[d.idx].text.trim() || "空行"}）已经变了，点下面的一行重新挂上去。</p>
+                  <p>{d.text}</p>
+                  <div className="dialog-actions">
+                    <button onClick={() => dropDraft(d.id)}>不要了</button>
+                  </div>
+                </div>
+              ))}
+              {lostNotes.map((n) => (
+                <div key={n.id} className="review-note">
+                  <span>
+                    <Glyph c="✎" size={13} /> {n.text} <span className="muted">（原来那一行变了：{n.row.text.trim() || "空行"}）</span>{" "}
+                    <button className="link" onClick={() => rehang(n)}>
+                      重新选行
+                    </button>
+                  </span>
+                  <button className="icon" title="删除这条意见" onClick={() => p.onNotes(p.notes.filter((x) => x.id !== n.id))}>
+                    <Glyph c="×" icon="trash" />
+                  </button>
+                </div>
+              ))}
               {view.rows.map((r, i) => (
                 <Fragment key={i}>
                   <div
                     className={`review-row ${r.kind}`}
                     title={r.kind === "hunk" ? undefined : "点击写审查意见"}
-                    onClick={() => r.kind !== "hunk" && setEditing({ idx: i, text: "" })}
+                    onClick={() => r.kind !== "hunk" && clickRow(i)}
                   >
                     <span className="no">{r.old ?? ""}</span>
                     <span className="no">{r.new ?? ""}</span>
                     <span className="sign">{r.kind === "add" ? "+" : r.kind === "del" ? "−" : r.kind === "hunk" ? "" : " "}</span>
                     <span className="code">{r.text}</span>
                   </div>
-                  {noteAt(r).map((n) => (
+                  {fileNotes.filter((n) => sameRow(n.row, r)).map((n) => (
                     <div key={n.id} className="review-note">
                       <span><Glyph c="✎" size={13} /> {n.text}</span>
                       <button className="icon" title="删除这条意见" onClick={() => p.onNotes(p.notes.filter((x) => x.id !== n.id))}>
@@ -170,32 +231,35 @@ export function ReviewPanel(p: {
                       </button>
                     </div>
                   ))}
-                  {editing?.idx === i && (
-                    <div className="review-note-edit">
+                  {placed.filter((d) => d.at === i).map((d) => (
+                    <div key={d.id} className="review-note-edit">
                       <textarea
                         autoFocus
                         rows={3}
-                        value={editing.text}
+                        value={d.text}
                         placeholder="这一行要怎么改（Ctrl+Enter 保存，Esc 取消）"
-                        onChange={(e) => setEditing({ idx: i, text: e.target.value })}
+                        onChange={(e) => {
+                          const text = e.target.value;
+                          setDrafts((l) => l.map((x) => (x.id === d.id ? { ...x, text } : x)));
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === "Escape") {
                             e.stopPropagation();
-                            setEditing(null);
+                            dropDraft(d.id);
                           } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                             e.preventDefault();
-                            saveNote();
+                            saveNote(d, i);
                           }
                         }}
                       />
                       <div className="dialog-actions">
-                        <button onClick={() => setEditing(null)}>取消</button>
-                        <button className="primary" disabled={!editing.text.trim()} onClick={saveNote}>
+                        <button onClick={() => dropDraft(d.id)}>取消</button>
+                        <button className="primary" disabled={!d.text.trim()} onClick={() => saveNote(d, i)}>
                           保存
                         </button>
                       </div>
                     </div>
-                  )}
+                  ))}
                 </Fragment>
               ))}
             </div>
@@ -203,13 +267,17 @@ export function ReviewPanel(p: {
         </div>
       </div>
       <div className="review-foot">
-        <span className="muted">{p.notes.length ? `共 ${p.notes.length} 条审查意见` : "还没有审查意见"}</span>
+        <span className="muted">
+          {p.notes.length ? `共 ${p.notes.length} 条审查意见` : "还没有审查意见"}
+          {writing > 0 && ` · ${writing} 条还没保存`}
+        </span>
         <div className="grow" />
         {p.notes.length > 0 && <button onClick={() => p.onNotes([])}>清空</button>}
         <button
           className="primary"
           disabled={!p.notes.length}
-          onClick={() => {
+          onClick={async () => {
+            if (writing && !(await ask(`还有 ${writing} 条意见写了没保存，这次不会放进去，下次打开还在。`, { title: "本轮改动", okLabel: "只放已保存的" }))) return;
             p.onSend(notesMessage(p.notes, shown));
             p.onNotes([]);
             p.onClose();

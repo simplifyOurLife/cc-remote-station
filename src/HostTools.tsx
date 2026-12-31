@@ -5,11 +5,15 @@ import { useMinimal } from "./theme";
 
 let portPromise: Promise<number> | null = null;
 
-/** 内置服务的本机端口（启动后不变，只取一次）；内置工具和本机命令类工具都转发到这里 */
+/** 内置服务的本机端口（启动后不变，只取一次，没取到的下次再取）；内置工具和本机命令类工具都转发到这里 */
 export function useLocalPort() {
   const [port, setPort] = useState<number | null>(null);
   useEffect(() => {
-    (portPromise ??= api.mcpLocalPort()).then(setPort).catch(() => {});
+    portPromise ??= api.mcpLocalPort().catch((e) => {
+      portPromise = null;
+      throw e;
+    });
+    portPromise.then(setPort).catch(() => {});
   }, []);
   return port;
 }

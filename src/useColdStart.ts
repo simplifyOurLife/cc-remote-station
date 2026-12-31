@@ -8,7 +8,7 @@ import { coldNoticeOn } from "./prefs";
  * 冷启动提醒：不管是刚载入的历史会话、还是开着的标签闲置了很久，只看「发送这一刻」缓存是否已过期。
  * coldAck：用户已确认过的那次 lastActive（确认后不再拦）；coldArmed：已拦过一次，再按发送就放行
  */
-export function useColdStart(o: { hostId: string; state: ChatState; model: string; write: (message: unknown) => Promise<void> }) {
+export function useColdStart(o: { hostId: string; state: ChatState; model: string; write: (message: unknown) => Promise<unknown> }) {
   const { state } = o;
   const [coldAck, setColdAck] = useState<number | null>(null);
   const [coldArmed, setColdArmed] = useState(false);

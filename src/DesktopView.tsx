@@ -4,7 +4,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type RFB from "@novnc/novnc";
-import { api, CmdError, ConnState, errorText, Host } from "./api";
+import { api, CmdError, ConnState, DesktopSession, errorText, Host } from "./api";
 import { ConnectScreen } from "./ConnectScreen";
 import { copyText } from "./copy";
 import { useMinimal } from "./theme";
@@ -26,6 +26,8 @@ class SshSocket {
   private id: string | null = null;
   /** 服务端先发问候，可能比 open 的返回还早到 */
   private early: ArrayBuffer[] = [];
+  /** 断开通知也可能比 open 的返回还早到：先记下 id，拿到自己的 id 时核对 */
+  private exits = new Set<string>();
   private out: number[] = [];
   private writing = false;
   /** 累计收到的字节数，用来判断画面还在不在传 */
@@ -37,6 +39,9 @@ class SshSocket {
     else if (this.readyState === "connecting") this.early.push(data);
   }
   opened(id: string) {
+    // 等返回期间 noVNC 已经放弃了：把刚开的通道关掉，不能又活过来
+    if (this.readyState !== "connecting") return void api.terminalClose(id);
+    if (this.exits.has(id)) return this.lost();
     this.id = id;
     this.readyState = "open";
     this.onopen?.();
@@ -45,7 +50,8 @@ class SshSocket {
   /** noVNC 会复用发送缓冲，这里必须复制；一次只写一批，保证顺序 */
   send(data: Uint8Array) {
     for (const b of data) this.out.push(b);
-    void this.flush();
+    // 写不进去说明通道断了
+    this.flush().catch(() => this.lost());
   }
   private async flush() {
     if (this.writing) return;
@@ -66,8 +72,9 @@ class SshSocket {
     this.id = null;
     this.onclose?.({ code: 1000, reason: "" });
   }
-  is(id: string) {
-    return this.id === id;
+  exited(id: string) {
+    if (this.id === id) this.lost();
+    else if (this.readyState === "connecting") this.exits.add(id);
   }
 }
 
@@ -166,8 +173,17 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
   /** 启动窗口里打开了「流畅度建议」 */
   const [tips, setTips] = useState(false);
   const minimal = useMinimal();
+  /** 没粘贴成的原因，几秒后自己收起 */
+  const [pasteHint, setPasteHint] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pasteHint) return;
+    const timer = setTimeout(() => setPasteHint(null), 5000);
+    return () => clearTimeout(timer);
+  }, [pasteHint]);
   /** 刚输入、还没验证过的密码：连上了才存 */
   const typed = useRef<string | null>(null);
+  /** 正在连的是哪个 VNC 会话：停止、重设密码只对它；主机上有几个时，重连也优先回到它 */
+  const session = useRef<DesktopSession | null>(null);
   const retries = useRef(0);
   const fails = useRef(0);
   /** 用户点了停止：随之而来的断开是预期的，不报断线、不重连 */
@@ -193,12 +209,14 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
       // 停止的确认框开着时断过线：这次重连已经排上了，停止后不能再触发
       timer = window.setTimeout(() => !stopping.current && reconnect(), delay * 1000);
     };
-    const unlisten = listen<{ id: string }>("terminal-exit", (e) => sock.is(e.payload.id) && sock.lost());
+    const unlisten = listen<{ id: string }>("terminal-exit", (e) => sock.exited(e.payload.id));
 
     (async () => {
       const st = await api.desktopStatus(host.id);
       if (gone) return;
-      if (!st.port) {
+      const target = st.sessions.find((s) => s.id === session.current?.id) ?? st.sessions[0] ?? null;
+      session.current = target;
+      if (!target) {
         retries.current = 0;
         return setStatus(st.installed ? { kind: "stopped" } : { kind: "missing", apt: st.apt, freeMb: st.freeMb });
       }
@@ -237,7 +255,8 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
 
       const channel = new Channel<ArrayBuffer>();
       channel.onmessage = (data) => sock.recv(data);
-      const id = await api.desktopOpen(host.id, st.port, channel);
+      await unlisten; // 先听着断开通知再连
+      const id = await api.desktopOpen(host.id, target.port, channel);
       if (gone) return void api.terminalClose(id);
       sock.opened(id);
     })().catch((e: CmdError) => {
@@ -357,7 +376,7 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
     if (status.kind === "connected" && visible && focused) rfb.current?.focus();
   }, [status.kind, visible, focused]);
 
-  /** Ctrl+V / Ctrl+Shift+V：先把本机剪贴板同步过去，再补发按键 */
+  /** Ctrl+V / Ctrl+Shift+V：先把本机剪贴板同步过去，再补发按键。没同步成就不发：桌面里会贴出上一次的内容 */
   const onKeyDown = (e: React.KeyboardEvent) => {
     const r = rfb.current;
     if (!r || !e.ctrlKey || e.altKey || e.code !== "KeyV") return;
@@ -365,9 +384,17 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
     e.stopPropagation();
     const shift = e.shiftKey;
     void readText()
-      .then((text) => text && r.clipboardPasteFrom(text))
-      .catch(() => {})
-      .then(() => {
+      // 剪贴板是空的、只有图片时，插件报的也是错误
+      .catch((e) => {
+        if (/not available|empty/i.test(errorText(e))) return "";
+        setPasteHint(`读取本机剪贴板失败，没有粘贴：${errorText(e)}`);
+        return null;
+      })
+      .then((text) => {
+        if (text === "") setPasteHint("本机剪贴板里没有文字，没有粘贴。要贴桌面里复制的内容，用桌面程序的右键菜单");
+        if (!text || rfb.current !== r) return;
+        setPasteHint(null);
+        r.clipboardPasteFrom(text);
         r.sendKey(XK_CONTROL, "ControlLeft", true);
         if (shift) r.sendKey(XK_SHIFT, "ShiftLeft", true);
         r.sendKey(shift ? 0x56 : 0x76, "KeyV");
@@ -399,7 +426,9 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
   };
 
   const stop = async () => {
-    const ok = await ask("桌面里打开的程序都会被关掉，没保存的内容会丢失。只是不看了的话，直接关标签就行。", {
+    const target = session.current;
+    if (!target) return;
+    const ok = await ask(`要停止的是 ${host.name} 上的桌面 ${target.display}。里面打开的程序都会被关掉，没保存的内容会丢失。只是不看了的话，直接关标签就行。`, {
       title: "停止桌面",
       kind: "warning",
       okLabel: "停止桌面",
@@ -408,7 +437,7 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
     stopping.current = true;
     setStatus({ kind: "stopping" });
     try {
-      await api.desktopStop(host.id);
+      await api.desktopStop(host.id, target.id);
       retries.current = 0;
       rfb.current?.disconnect();
       setFull(false);
@@ -423,13 +452,15 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
   };
 
   const resetPassword = async () => {
+    const target = session.current;
+    if (!target) return;
     const ok = await ask(
-      `给正在运行的桌面换一个自动生成的新密码，并存到${keychainName}。桌面不会重启；在别处用旧密码连这个桌面的，之后要换成新密码。`,
+      `给 ${host.name} 上正在运行的桌面 ${target.display} 换一个自动生成的新密码，并存到${keychainName}。桌面不会重启；在别处用旧密码连这个桌面的，之后要换成新密码。`,
       { title: "重设 VNC 密码", okLabel: "重设" },
     );
     if (!ok) return;
     try {
-      await api.desktopResetPassword(host.id);
+      await api.desktopResetPassword(host.id, target.id);
       typed.current = null;
       reconnect();
     } catch (e) {
@@ -509,6 +540,11 @@ export function DesktopView({ host, visible, focused, onFocus, onConn, onRunInTe
         <div className="terminal-banner error">
           <span>连接已断开，{status.retryIn} 秒后自动重连</span>
           <button onClick={reconnectNow}>立即重连</button>
+        </div>
+      )}
+      {connected && pasteHint && (
+        <div className="terminal-banner">
+          <span>{pasteHint}</span>
         </div>
       )}
       {status.kind === "stopping" && (

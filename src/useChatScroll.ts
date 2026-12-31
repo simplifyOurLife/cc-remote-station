@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PAGE } from "./chatConfig";
+import { startsRun } from "./ChatItemList";
+import type { Item } from "./chatModel";
 
 /**
  * 消息区滚动：在底部时跟随新内容、翻上去时提示「跳到最新 / 回到底部」，
@@ -15,6 +17,8 @@ export function useChatScroll(o: { running: boolean; permissionCount: number; vi
   const [behind, setBehind] = useState(false);
   /** 翻上去超过半屏：没有新内容也给一个「回到底部」 */
   const [away, setAway] = useState(false);
+  /** 在底部（同 nearBottom）：翻上去又回来时变一次，触发收起旧消息（useTrimOld） */
+  const [atBottom, setAtBottom] = useState(true);
   /** 从第几条开始渲染：大会话先只画最近 PAGE 条，往上滚到顶或点按钮再加载更早的 */
   const [shownFrom, setShownFrom] = useState(0);
   /** 加载更早消息前的内容高度：渲染后按增量补上 scrollTop，画面不跳 */
@@ -74,9 +78,30 @@ export function useChatScroll(o: { running: boolean; permissionCount: number; vi
     const el = e.currentTarget;
     nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     if (nearBottom.current) setBehind(false);
+    setAtBottom(nearBottom.current);
     setAway(el.scrollHeight - el.scrollTop - el.clientHeight > el.clientHeight / 2);
     if (el.scrollTop < 40) loadEarlier();
   };
 
-  return { scrollRef, nearBottom, behind, away, toBottom, shownFrom, setShownFrom, loadEarlier, onScroll };
+  return { scrollRef, nearBottom, atBottom, behind, away, toBottom, shownFrom, setShownFrom, loadEarlier, onScroll };
+}
+
+/**
+ * 长时间聊下去页面上的消息只增不减，内存一直涨：停在底部、积到两页以上时，把前面的收回「更早的消息」，往上滚照样加载。
+ * 底部至少留三屏，只从自成一段的消息开始（折叠的工具组不拆开）。翻在上面、搜索中（active 为 false）、
+ * 选着对话里的文字时不动
+ */
+export function useTrimOld(s: ReturnType<typeof useChatScroll>, items: Item[], active: boolean) {
+  useEffect(() => {
+    const el = s.scrollRef.current;
+    if (!active || !el?.clientHeight || !s.nearBottom.current || items.length - s.shownFrom <= 2 * PAGE) return;
+    const sel = getSelection();
+    if (sel && !sel.isCollapsed && el.contains(sel.anchorNode)) return;
+    const limit = el.scrollHeight - 3 * el.clientHeight;
+    for (let i = items.length - PAGE; i - s.shownFrom >= PAGE / 2; i--) {
+      if (!startsRun(items[i])) continue;
+      const node = el.querySelector<HTMLElement>(`[data-key="${items[i].key}"]`);
+      if (node && node.offsetTop <= limit) return s.setShownFrom(i);
+    }
+  }, [items.length, active, s.atBottom]);
 }

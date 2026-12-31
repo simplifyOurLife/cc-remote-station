@@ -126,6 +126,8 @@ pub async fn open(
                 },
             }
         }
+        // 先关接收端再移出：lib.rs 的 add_terminal 靠它认出「还没登记就已经断开」
+        drop(rx);
         app.state::<AppState>().terminals.lock().unwrap().remove(&id);
         // exit_code 为 None 表示不是远端程序正常退出（断线等），前端据此自动重连
         let _ = app.emit("terminal-exit", ExitEvent { id, exit_code });

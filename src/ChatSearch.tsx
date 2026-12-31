@@ -24,8 +24,8 @@ export function useChatSearch(items: Item[], scrollRef: RefObject<HTMLDivElement
   const [searchOpt, setSearchOpt] = useState({ cs: false, mine: false });
   const inputRef = useRef<HTMLInputElement>(null);
 
-  /** 搜索的查询词按开关折叠大小写 */
-  const fold = (s: string) => (searchOpt.cs ? s : s.toLowerCase());
+  /** 按开关折叠大小写，长度必须不变：下标要拿回原文取高亮范围。İ 是唯一转小写会变长的字符，先换成 I */
+  const fold = (s: string) => (searchOpt.cs ? s : s.replace(/İ/g, "I").toLowerCase());
   /** 每一处出现：所在消息 + 是该消息里的第几处（按纯文字计数，跳转时对应到渲染出的第几处） */
   const occ = useMemo(() => {
     const q = search ? fold(search.q.trim()) : "";

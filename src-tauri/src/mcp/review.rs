@@ -6,10 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::gateway::Relay;
 use super::guard::Guard;
-use crate::preview::FileDiff;
-
-/// 单个文件的 diff 最多这么长
-const LIMIT: usize = 300_000;
+use crate::preview::{FileDiff, clip_diff};
 
 /// 云端写法的路径（带目录别名、身份记号）→ 真实路径，须在允许的目录内
 pub fn resolve(guard: &Guard, path: &str) -> Result<PathBuf> {
@@ -33,35 +30,36 @@ fn git(dir: &Path, args: &[&str], file: Option<&Path>) -> Option<std::process::O
     cmd.output().ok()
 }
 
-fn diff(path: &Path) -> (&'static str, String) {
-    let gone = if path.exists() { "none" } else { "missing" };
+/// 状态、diff、是否只留了开头
+fn diff(path: &Path) -> (&'static str, String, bool) {
+    let gone = (if path.exists() { "none" } else { "missing" }, String::new(), false);
     let Some(dir) = path.parent().filter(|_| !path.is_dir()) else {
-        return (gone, String::new());
+        return gone;
     };
     let ok = |args: &[&str], file| git(dir, args, file).is_some_and(|o| o.status.success());
     if !ok(&["rev-parse", "--is-inside-work-tree"], None) {
-        return (gone, String::new());
+        return gone;
     }
     let (status, args): (_, &[&str]) = if ok(&["ls-files", "--error-unmatch", "--"], Some(path)) {
         ("git", &["diff", "--no-color", "--no-ext-diff", "HEAD", "--"])
     } else if path.exists() {
         ("untracked", &["diff", "--no-color", "--no-ext-diff", "--no-index", "--", "/dev/null"])
     } else {
-        return (gone, String::new());
+        return gone;
     };
-    let mut out = git(dir, args, Some(path)).map(|o| o.stdout).unwrap_or_default();
-    out.truncate(LIMIT);
-    (status, super::tasks::decode_console(&out).replace("\r\n", "\n"))
+    let out = git(dir, args, Some(path)).map(|o| o.stdout).unwrap_or_default();
+    let (head, truncated) = clip_diff(&out);
+    (status, super::tasks::decode_console(head).replace("\r\n", "\n"), truncated)
 }
 
 /// diff 按隐私设置脱敏：用户写审查意见时会引用里面的行，随消息发给云端
 pub fn diffs(guard: &Guard, paths: &[String]) -> Vec<FileDiff> {
     let mut relay = Relay::with_guard(guard);
     let one = |p: &String| {
-        let (status, text) = resolve(guard, p).map_or(("none", String::new()), |real| diff(&real));
+        let (status, text, truncated) = resolve(guard, p).map_or(("none", String::new(), false), |real| diff(&real));
         let mut v = Value::String(text);
         relay.outbound(&mut v);
-        FileDiff { path: p.clone(), status, diff: v.as_str().unwrap_or_default().to_string() }
+        FileDiff { path: p.clone(), status, diff: v.as_str().unwrap_or_default().to_string(), truncated }
     };
     paths.iter().take(200).map(one).collect()
 }
@@ -83,14 +81,17 @@ mod tests {
         run(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
         std::fs::write(&a, "one\n中文\n").unwrap();
         std::fs::write(&b, "new\n").unwrap();
-        let (st, text) = diff(&a);
-        assert_eq!(st, "git");
+        let (st, text, cut) = diff(&a);
+        assert_eq!((st, cut), ("git", false));
         assert!(text.contains("-two\n+中文\n"), "{text}");
-        let (st, text) = diff(&b);
+        let (st, text, _) = diff(&b);
         assert_eq!(st, "untracked");
         assert!(text.contains("+new\n"), "{text}");
+        std::fs::write(&b, "中文行\n".repeat(40_000)).unwrap();
+        let (_, text, cut) = diff(&b);
+        assert!(cut && text.ends_with("+中文行\n"));
         std::fs::remove_file(&a).unwrap();
-        let (st, text) = diff(&a);
+        let (st, text, _) = diff(&a);
         assert_eq!(st, "git");
         assert!(text.contains("-one\n"), "{text}");
         std::fs::remove_file(&b).unwrap();

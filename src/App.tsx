@@ -286,7 +286,7 @@ export default function App() {
   };
   useEffect(() => {
     reload();
-    api.uiPrefsGet().then((raw) => setPrefs(mergePrefs(raw)));
+    loadPrefs();
     api.settingsGet().then(setAccess);
     const unlisten = listen<Entry>("mcp-activity", (e) => {
       setActivityKey(e.payload.ts);
@@ -302,9 +302,32 @@ export default function App() {
     };
   }, []);
 
-  const savePrefs = (p: UiPrefs) => {
+  /** 界面偏好读没读到：null 是读到了，否则是还在读（空串）或失败原因。没读到之前显示的是默认值，不能存，会盖掉文件里原来的设置 */
+  const [prefsError, setPrefsError] = useState<string | null>("");
+  const loadPrefs = () =>
+    api
+      .uiPrefsGet()
+      .then((raw) => {
+        setPrefs(mergePrefs(raw));
+        setPrefsError(null);
+      })
+      .catch((e) => {
+        setPrefsError(errorText(e));
+        setError(`界面设置读取失败，暂时用默认值，可在「设置」里重新读取：${errorText(e)}`);
+      });
+  /** 已经生效、但没写进文件的原因；重试就是把现在的整份再存一次 */
+  const [prefsUnsaved, setPrefsUnsaved] = useState<string | null>(null);
+  const prefsSeq = useRef(0);
+  /** 返回这一次存成了没有；连着存几次时只有最后一次的结果算数 */
+  const savePrefs = async (p: UiPrefs) => {
+    if (prefsError !== null) return false;
     setPrefs(p);
-    api.uiPrefsSet(p).catch((e) => setError(errorText(e)));
+    const seq = ++prefsSeq.current;
+    const err = await api.uiPrefsSet(p).then(() => null, errorText);
+    if (seq !== prefsSeq.current) return false;
+    setPrefsUnsaved(err);
+    if (err !== null) setError(`设置没有存进文件，重启后会丢，可在「设置」里重试：${err}`);
+    return err === null;
   };
 
   const patchTab = (key: string, patch: Partial<Tab> | ((t: Tab) => Partial<Tab>)) =>
@@ -949,6 +972,9 @@ export default function App() {
             onGroup={setSettingsGroup}
             prefs={prefs}
             onSavePrefs={savePrefs}
+            prefsError={prefsError}
+            prefsUnsaved={prefsUnsaved}
+            onReloadPrefs={loadPrefs}
             updater={updater}
             onShowUpdate={() => setShowUpdate(true)}
             onShortcuts={() => setShowKeys(true)}

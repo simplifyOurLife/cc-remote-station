@@ -6,7 +6,7 @@ import { FilePreview } from "./FilePreview";
 import { SelectionQuote } from "./SelectionQuote";
 import { ReviewPanel } from "./ReviewPanel";
 import { AgentBar, SubAgentContext, SubAgentPanel } from "./SubAgentPanel";
-import { ReviewNote, TurnChanges, turnChanges } from "./review";
+import { NoteDrafts, ReviewNote, TurnChanges, turnChanges } from "./review";
 import { FileLinkContext, PreviewTarget } from "./fileLinks";
 import { Loading } from "./Loading";
 import { ConnectScreen } from "./ConnectScreen";
@@ -14,10 +14,11 @@ import { LinkAlert, LinkFailure } from "./LinkAlert";
 import { useHostTz } from "./hostTime";
 import { AutoWaitNotice, ClaudeRole, ColdNotice, Elapsed, LimitAskCard, ReadyScreen } from "./ChatParts";
 import { SessionPicker, SessionSidebar } from "./SessionSidebar";
-import { basename, draftKey, switchTarget, loadTitles, loadUsage, rememberSessionPrefs, saveUsage, sessionPrefs, withSavedUsage } from "./chatShared";
+import { newDraftKey, releaseDrafts } from "./draftSlots";
+import { basename, draftKey, switchTarget, loadTitles, loadUsage, readImage, rememberSessionPrefs, saveUsage, sessionPrefs, withSavedUsage } from "./chatShared";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { ask, choose } from "./modal";
+import { ask, choose, message } from "./modal";
 import { PlanCard, QuestionCard } from "./InteractiveCards";
 import { api, BUILTIN_NAME, ChatSession, commandModeLabel, ConnState, errorText, Host, PermissionMode, SkillFile } from "./api";
 import { buildCatalog, cachedSkillNames, cacheSkillNames, SKILL_ICON, SkillContext, SkillLinks, SkillPicker } from "./Skills";
@@ -57,7 +58,7 @@ import { ChatQueue, queued } from "./ChatQueue";
 import { openMenu, selectedText } from "./ContextMenu";
 import { copyText } from "./copy";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ChatStatus, nextMode } from "./ChatStatus";
+import { ChatStatus, MODES, nextMode } from "./ChatStatus";
 import { PermissionCard } from "./ToolCard";
 import { kbd, modKey } from "./platform";
 import { coldCompactPct, coldEstimate, observeQuota } from "./quota";
@@ -75,9 +76,9 @@ import { useChatProcess } from "./useChatProcess";
 import { ChatPanels, useChatPanels } from "./ChatPanels";
 import { useTurnQueue } from "./useTurnQueue";
 import { useColdStart, useSuggestion } from "./useColdStart";
-import { useChatScroll } from "./useChatScroll";
+import { useChatScroll, useTrimOld } from "./useChatScroll";
 import { StreamingText, useFreshFade, WorkStar } from "./streamFx";
-import { useSessionList } from "./useSessionList";
+import { sessionDeleted, useSessionList } from "./useSessionList";
 import { useFileDrop } from "./useFileDrop";
 import { ChatToolbar, ModelButton } from "./ChatToolbar";
 import { useMinimal } from "./theme";
@@ -167,6 +168,9 @@ export function ChatView(props: Props) {
   const modelRef = useRef(model);
   cwdRef.current = cwd;
   modeRef.current = mode;
+  /** 云端实际生效的权限模式，和已发出还没回执的切换（请求 id → 模式） */
+  const liveMode = useRef<PermissionMode>(mode);
+  const modeSent = useRef(new Map<string, PermissionMode>());
   modelRef.current = model;
   /** 刚打开、云端 claude 还没响应时显示启动画面 */
   const [booting, setBooting] = useState(true);
@@ -228,6 +232,11 @@ export function ChatView(props: Props) {
     args: () => ({ cwd: cwdRef.current, resume: sessionIdRef.current, model: modelRef.current, mode: modeRef.current }),
     onEvent: (e) => onEvent(e),
     onConn: (st) => propsRef.current.onConn(st),
+    onStarted: (started, early) => {
+      liveMode.current = started;
+      // 启动途中切了模式：那时发不出去，现在补上
+      if (!early && modeRef.current !== started) sendMode(modeRef.current);
+    },
     onWriteError: (message) => setState((s) => system(s, message, "error")),
   });
   const { chatIdRef, early, genRef, startingRef, forkRef, ensureStarted, stopChat, write } = proc;
@@ -235,11 +244,14 @@ export function ChatView(props: Props) {
   const [showCommands, setShowCommands] = useState(false);
   // 已传到云主机、随下一条消息发出的附件（远端路径）
   const [files, setFiles] = useState<string[]>([]);
-  // 进行中的上传批数：连着粘贴两次，先传完的那批不能把状态清掉
-  const [uploads, setUploads] = useState(0);
-  const uploading = uploads > 0;
+  /** 还没传完、没读完的附件，一批一项，记着属于哪个会话（key 同 attachKey）：切走再切回来照样算没传完 */
+  const [attachJobs, setAttachJobs] = useState<{ key: string }[]>([]);
   /** 没传上去的文件（本机路径），附件行里标红，可重试 */
   const [failedFiles, setFailedFiles] = useState<FailedFile[]>([]);
+  /** 审查意见：跨轮攒着，放进输入框后清空 */
+  const [notes, setNotes] = useState<ReviewNote[]>([]);
+  /** 写了一半、还没保存的审查意见 */
+  const [noteDrafts, setNoteDrafts] = useState<NoteDrafts>({});
   /** 远端路径 → 本机路径，用来认出重复上传的同一个文件 */
   const uploadedFrom = useRef<Record<string, string>>({});
   const panels = useChatPanels({ proc, native: state.native, setState, startFailed });
@@ -247,7 +259,8 @@ export function ChatView(props: Props) {
 
   // 会话有了 id 后，把当前权限模式和模型记到这个会话上（下次继续时恢复）
   useEffect(() => {
-    if (state.sessionId) rememberSessionPrefs(state.sessionId, { mode, model });
+    // 分叉出来还没拿到新 id 时，state 里是原会话的 id，不记到原会话上
+    if (state.sessionId && state.sessionId !== forkRef.current) rememberSessionPrefs(host.id, state.sessionId, { mode, model });
   }, [state.sessionId, mode, model]);
   const { chatWidth, resizing, startResize, resetWidth } = useChatWidth();
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -266,14 +279,13 @@ export function ChatView(props: Props) {
     const f = props.initialFork;
     if (f) {
       // 分叉标签：沿用原会话的消息和设置，第一次启动带 --fork-session，之后发的消息都进新会话
-      forkRef.current = true;
       setMode(f.mode);
       setModel(f.model);
       modeRef.current = f.mode;
       modelRef.current = f.model;
       lastModel.current = f.model;
       nearBottom.current = true;
-      switchTo({ ...emptyState, sessionId: f.sessionId, items: f.items, results: f.results, subs: f.subs, tasks: f.tasks }, f.cwd);
+      switchTo({ ...emptyState, sessionId: f.sessionId, items: f.items, results: f.results, subs: f.subs, tasks: f.tasks }, f.cwd, f.sessionId);
       setShownFrom(Math.max(0, f.items.length - PAGE));
       setState((s) => system(s, `分叉自「${f.title}」：这里发的消息存到新会话，原会话不受影响`));
       propsRef.current.onTitle(`⑂ ${f.title.slice(0, 28)}`);
@@ -285,11 +297,14 @@ export function ChatView(props: Props) {
       resumeSeq.current++;
       cancelPanels();
       stopChat();
+      // 文字草稿留在本机，下次在这个目录开新对话还在；附件随窗格丢掉，不带进别的新对话
+      closedDrafts.current = releaseDrafts(draftOwner);
+      closedDrafts.current.forEach((k) => attachedBy.delete(k));
     };
   }, []);
 
   useEffect(() => {
-    const id = state.sessionId;
+    const id = state.sessionId === forkRef.current ? null : state.sessionId; // 分叉还没拿到新 id：不算开着原会话
     const file = cacheFile.current;
     propsRef.current.onSession(id, id && file ? { file, sessionId: id, cwd, title: basename(cwd), mtime: Math.floor(Date.now() / 1000) } : null);
   }, [state.sessionId]);
@@ -336,45 +351,69 @@ export function ChatView(props: Props) {
       .catch(() => {});
   }, [host]);
 
-  // 草稿按主机+目录保存，切回来或重启应用都还在
-  /** 草稿按会话存（还没有会话 id 的新对话按目录），切会话时换成那个会话的草稿 */
-  const loadDraft = (sessionId: string | null, dir: string) => {
+  // 没发出的文字和附件按会话存，切会话时换成那个会话的；还没有会话 id 的新对话按「目录 + 窗格」，同目录的几个新对话互不影响
+  const draftOwner = useRef({}).current;
+  /** 关窗格时让出的草稿 key：可能已被别的新对话占用，迟到的附件不能再写进去 */
+  const closedDrafts = useRef<string[]>([]);
+  /** 「新标签打开」的历史会话：载入完之前就用它的 key，不占新对话的 */
+  const opening = useRef(props.initialSession?.sessionId ?? null);
+  const draftKeyOf = (sessionId: string | null, dir: string) => {
+    // 分叉出来、还没拿到新会话 id：state 里暂时是原会话的 id，不能动原会话的草稿
+    const id = sessionId === forkRef.current ? null : sessionId;
+    const known = id ?? opening.current;
+    return known ? draftKey(host.id, known) : newDraftKey(draftOwner, host.id, dir);
+  };
+  const loadDraft = (key: string) => {
     try {
-      return localStorage.getItem(draftKey(host.id, sessionId ?? dir)) ?? "";
+      return localStorage.getItem(key) ?? "";
     } catch {
       return ""; // 存储不可用时只是没有草稿
     }
   };
-  const preset = useRef(props.initialInput);
-  useEffect(() => {
-    setInput(preset.current ?? loadDraft(null, cwd));
-    preset.current = undefined;
-  }, []);
-  useEffect(() => {
+  const saveDraft = (key: string, text: string) => {
     try {
-      const key = draftKey(host.id, state.sessionId ?? cwd);
-      if (input) localStorage.setItem(key, input);
+      if (text) localStorage.setItem(key, text);
       else localStorage.removeItem(key);
     } catch {
       // 同上
     }
-  }, [input]);
-
-  // 没发出的附件也按会话存，切走再切回来还在（switchTo 里取）
-  const attachKey = draftKey(host.id, state.sessionId ?? cwd);
+  };
+  const attachKey = draftKeyOf(state.sessionId, cwd);
   const attachKeyRef = useRef(attachKey);
   attachKeyRef.current = attachKey;
+  const preset = useRef(props.initialInput);
+  useEffect(() => {
+    setInput(preset.current ?? loadDraft(attachKeyRef.current));
+    preset.current = undefined;
+  }, []);
+  /** 刚打开时输入框还是空的，这一次不能存：会把上面正要取的草稿清掉 */
+  const draftReady = useRef(false);
+  useEffect(() => {
+    if (draftReady.current) saveDraft(attachKey, input);
+    draftReady.current = true;
+  }, [input]);
+
+  // 没发出的附件切走再切回来还在（switchTo 里取）
+  /** 这个会话有附件没传完：先不能发 */
+  const uploading = attachJobs.some((j) => j.key === attachKey);
   const attachSaved = useRef<{ key: string; gen: number } | null>(null);
   useEffect(() => {
     const prev = attachSaved.current;
     attachSaved.current = { key: attachKey, gen: viewGen.current };
     if (!prev) return; // 刚打开，还没有附件
     // 没换会话而 key 变了：新对话拿到了会话 id，旧 key 下的那份作废
-    if (prev.key !== attachKey && prev.gen === viewGen.current) attachedBy.delete(prev.key);
-    if (skill || [images, pastes, files, quotes, failedFiles].some((l) => l.length))
-      attachedBy.set(attachKey, { skill, images, pastes, files, quotes, failed: failedFiles });
+    if (prev.key !== attachKey && prev.gen === viewGen.current) {
+      attachedBy.delete(prev.key);
+      saveDraft(prev.key, "");
+      saveDraft(attachKey, input);
+      releaseDrafts(draftOwner, prev.key);
+      // 没传完的跟着改归属：直接改任务自己的 key，传完时才找得到新 key
+      setAttachJobs((l) => l.map((j) => (j.key === prev.key ? Object.assign(j, { key: attachKey }) : j)));
+    }
+    if (skill || [images, pastes, files, quotes, failedFiles, notes, Object.keys(noteDrafts)].some((l) => l.length))
+      attachedBy.set(attachKey, { skill, images, pastes, files, quotes, failed: failedFiles, notes, noteDrafts });
     else attachedBy.delete(attachKey);
-  }, [attachKey, skill, images, pastes, files, quotes, failedFiles]);
+  }, [attachKey, skill, images, pastes, files, quotes, failedFiles, notes, noteDrafts]);
 
   const scroll = useChatScroll({ running: state.running, permissionCount: state.permissions.length, visible });
   const { scrollRef, nearBottom, toBottom, shownFrom, setShownFrom } = scroll;
@@ -414,6 +453,7 @@ export function ChatView(props: Props) {
       setRelinking(false);
       propsRef.current.onConn("ok");
     }
+    if (e.type === "control_response" && modeReply(e.response ?? {})) return;
     if (e.type === "exit") {
       setBooting(false);
       propsRef.current.onConn(null);
@@ -612,14 +652,67 @@ export function ChatView(props: Props) {
     post(prompt, []);
   };
 
-  const decide = (req: PermissionRequest, decision: "allow" | "always" | "deny") => {
-    write(permissionReply(req, decision));
-    setState((s) => ({ ...s, permissions: s.permissions.filter((p) => p.requestId !== req.requestId) }));
+  /** 正在提交答复的审批、问答、计划卡片：等结果期间再点不算 */
+  const replying = useRef(new Set<string>());
+  /** 答复一张卡片，返回是否送到了。没发出去的卡片（连同填的内容）留着可以再点；进程已经不在的作废收起 */
+  const reply = async (req: PermissionRequest, message: unknown) => {
+    if (replying.current.has(req.requestId)) return false;
+    replying.current.add(req.requestId);
+    const gen = viewGen.current;
+    const r = await write(message);
+    replying.current.delete(req.requestId);
+    if (r === "failed" || gen !== viewGen.current) return false;
+    setState((s) => {
+      const next = { ...s, permissions: s.permissions.filter((p) => p.requestId !== req.requestId) };
+      return r === "gone" ? system(next, `「${req.toolName}」的答复没有发出：等它的 Claude 进程已经结束`, "error") : next;
+    });
+    return r === "sent";
   };
+  const decide = (req: PermissionRequest, decision: "allow" | "always" | "deny") => reply(req, permissionReply(req, decision));
 
+  /** 最近一次切换权限模式的请求；它没成功时为 null，界面跟着实际模式走 */
+  const lastMode = useRef<string | null>("");
+  const sendMode = async (m: PermissionMode) => {
+    const req = controlRequest({ subtype: "set_permission_mode", mode: m });
+    modeSent.current.set(req.request_id, m);
+    lastMode.current = req.request_id;
+    const r = await write(req);
+    if (r === "sent") return;
+    modeSent.current.delete(req.request_id);
+    // gone：没有进程，选的模式留到下次启动时用
+    if (r === "failed") modeFailed(req.request_id, m, "请求没有发出去");
+  };
+  /** 没切成：最近一次就是它时退回实际生效的模式（后来又切过的不动），并说明原因 */
+  const modeFailed = (id: string, m: PermissionMode, why: string) => {
+    if (lastMode.current === id) {
+      lastMode.current = null;
+      modeRef.current = liveMode.current;
+      setMode(liveMode.current);
+    }
+    const label = (v: PermissionMode) => MODES.find((x) => x.value === v)?.label;
+    setState((s) => system(s, `没能切到「${label(m)}」，现在是「${label(modeRef.current)}」：${why}`, "error"));
+  };
   const changeMode = (m: PermissionMode) => {
+    modeRef.current = m;
     setMode(m);
-    write(controlRequest({ subtype: "set_permission_mode", mode: m }));
+    sendMode(m);
+  };
+  /** 切换权限模式的回执。返回是否已处理 */
+  const modeReply = (r: Record<string, any>) => {
+    const m = modeSent.current.get(r.request_id);
+    if (!m) return false;
+    modeSent.current.delete(r.request_id);
+    if (r.subtype !== "error") {
+      liveMode.current = m;
+      // 后一次切换已经失败退回过，这一次才生效：界面跟上
+      if (lastMode.current === null) {
+        modeRef.current = m;
+        setMode(m);
+      }
+      return true;
+    }
+    modeFailed(r.request_id, m, r.error_code === "bypass_not_launched" ? "Claude Code 不允许 root 用户跳过权限，要用普通用户登录这台主机" : r.error);
+    return true;
   };
 
   /** 选了模型立即生效；进程未启动时只记下，启动时作为 --model 传入 */
@@ -633,11 +726,13 @@ export function ChatView(props: Props) {
     write(settingsRequest());
   };
 
-  /** 切换到另一个会话：结束当前进程，按新会话（或 --resume）立刻重新预热 */
-  const switchTo = (next: ChatState, nextCwd: string) => {
+  /** 切换到另一个会话：结束当前进程，按新会话（或 --resume）立刻重新预热。forkFrom：打开分叉时为原会话 id */
+  const switchTo = (next: ChatState, nextCwd: string, forkFrom: string | null = null) => {
     // 还在读的历史作废（新建对话、切到别的会话后，迟到的结果不再覆盖）；resume 自己调用时切完再认领新序号
     resumeSeq.current++;
     viewGen.current++;
+    opening.current = null;
+    forkRef.current = forkFrom;
     deletedShown.current = null;
     setLoadingSession(null);
     cancelPanels();
@@ -648,9 +743,15 @@ export function ChatView(props: Props) {
     early.current = null;
     propsRef.current.onWarming([]);
     if (!pre) stopChat();
+    // 上个会话的文件补全、↑↓ 正在翻的历史提问都不带过来
     filesRef.current = null;
+    setCompletion(null);
+    recall.current = null;
     cacheFile.current = null;
+    // 右侧抽屉都是上个会话的；文件预览的相对路径换了目录会读成另一个项目的同名文件
+    setPreview(null);
     setAgentView(null);
+    setReview(null);
     sessionIdRef.current = next.sessionId;
     cwdRef.current = nextCwd;
     freshRef.current = !next.sessionId && !next.items.length;
@@ -658,14 +759,15 @@ export function ChatView(props: Props) {
     setColdArmed(false);
     setSuggestion(null);
     // 输入框和附件换成新会话自己没发出的那份
-    setInput(loadDraft(next.sessionId, nextCwd));
-    attachKeyRef.current = draftKey(host.id, next.sessionId ?? nextCwd);
+    attachKeyRef.current = draftKeyOf(next.sessionId, nextCwd);
+    setInput(loadDraft(attachKeyRef.current));
     const a = attachedBy.get(attachKeyRef.current) ?? NO_ATTACHED;
     setImages(a.images);
     setPastes(a.pastes);
     setFiles(a.files);
     setFailedFiles(a.failed);
-    setUploads(0);
+    setNotes(a.notes);
+    setNoteDrafts(a.noteDrafts);
     setQuotes(a.quotes);
     setSkill(a.skill);
     setQueue([]);
@@ -722,7 +824,7 @@ export function ChatView(props: Props) {
   const syncCache = () => {
     const file = cacheFile.current;
     if (!file || !sessionIdRef.current || !file.includes(sessionIdRef.current)) return;
-    cacheSync.current = cacheSync.current.then(() => api.chatHistory(host.id, file).catch(() => {}));
+    cacheSync.current = cacheSync.current.then(() => api.chatHistorySync(host.id, file).catch(() => {}));
   };
 
   /**
@@ -761,7 +863,7 @@ export function ChatView(props: Props) {
     // 这个会话上次的权限模式和模型：预热按它们启动（存在 early 里）；界面上的要等切过去时
     // 和会话一起换（applyPrefs），不然读历史期间界面还是原会话，偏好会被记到原会话上
     // 本机没记过的（别处建的、记录被清了）用默认值，不沿用原会话的：原会话开了宽松权限也不能带过去
-    const saved = sessionPrefs()[s.sessionId] ?? { mode: "default" as PermissionMode, model: "" };
+    const saved = sessionPrefs(host.id, s.sessionId);
     const applyPrefs = () => {
       modeRef.current = saved.mode;
       modelRef.current = saved.model;
@@ -783,7 +885,11 @@ export function ChatView(props: Props) {
       }
       // 排进缓存同步队列，免得和上一轮结束时的同步同时写缓存
       const remote = cacheSync.current.then(() => api.chatHistory(host.id, s.file));
-      cacheSync.current = remote.catch(() => {}); // 失败由 refreshFromCloud 提示
+      // 队列只留「做完了」，不留结果：否则整份历史一直占着内存，到下一轮同步才放。失败由 refreshFromCloud 提示
+      cacheSync.current = remote.then(
+        () => {},
+        () => {},
+      );
       const t1 = performance.now();
       nearBottom.current = true;
       const hist = fromHistory(lines);
@@ -923,25 +1029,14 @@ export function ChatView(props: Props) {
     return true;
   };
 
-  const removePermission = (req: PermissionRequest) =>
-    setState((s) => ({ ...s, permissions: s.permissions.filter((p) => p.requestId !== req.requestId) }));
+  const answerQuestion = (req: PermissionRequest, answers: Record<string, string>) => reply(req, permissionAllow(req, { ...req.input, answers }));
 
-  const answerQuestion = (req: PermissionRequest, answers: Record<string, string>) => {
-    write(permissionAllow(req, { ...req.input, answers }));
-    removePermission(req);
+  /** 批准计划：先放行 ExitPlanMode（CLI 随之退出计划模式），送到了再切到所选的执行模式 */
+  const approvePlan = async (req: PermissionRequest, next: "acceptEdits" | "default") => {
+    if (await reply(req, permissionAllow(req, req.input))) changeMode(next);
   };
 
-  /** 批准计划：先放行 ExitPlanMode（CLI 随之退出计划模式），再切到所选的执行模式 */
-  const approvePlan = (req: PermissionRequest, next: "acceptEdits" | "default") => {
-    write(permissionAllow(req, req.input));
-    removePermission(req);
-    changeMode(next);
-  };
-
-  const revisePlan = (req: PermissionRequest, feedback: string) => {
-    write(permissionDeny(req, `用户希望修改计划：${feedback}`));
-    removePermission(req);
-  };
+  const revisePlan = (req: PermissionRequest, feedback: string) => reply(req, permissionDeny(req, `用户希望修改计划：${feedback}`));
 
   /** 直接发一条文字消息（常用命令按钮用，不动输入框） */
   const sendText = async (text: string) => {
@@ -981,37 +1076,50 @@ export function ChatView(props: Props) {
     // 归属从点按钮那一刻算：选文件期间换了会话，选完也不传进新会话
     const gen = viewGen.current;
     const picked = await open({ multiple: true });
-    uploadPaths(Array.isArray(picked) ? picked : picked ? [picked] : [], gen);
+    if (gen === viewGen.current) uploadPaths(Array.isArray(picked) ? picked : picked ? [picked] : []);
   };
-  /** gen：发起时的会话代次；选文件期间换了会话就不传。上传期间换了会话，传好的记到原会话名下，切回去能看到 */
-  const uploadPaths = async (paths: string[], gen = viewGen.current) => {
-    if (!paths.length || gen !== viewGen.current) return;
-    const key = attachKeyRef.current;
-    const update = (files: (l: string[]) => string[], failed: (l: FailedFile[]) => FailedFile[]) => {
-      if (gen === viewGen.current || key === attachKeyRef.current) {
-        setFiles(files);
-        setFailedFiles(failed);
-      } else {
-        const a: Attached = attachedBy.get(key) ?? NO_ATTACHED;
-        attachedBy.set(key, { ...a, files: files(a.files), failed: failed(a.failed) });
-      }
-    };
-    setUploads((n) => n + 1);
-    setFailedFiles((l) => l.filter((x) => !paths.includes(x.path)));
+  /**
+   * 添加一批附件（传文件、读截图）：归发起时的会话，没完成前那个会话不能发送。
+   * 期间换了会话或关了窗格，结果记到原会话名下，再打开能看到；还没有会话 id 的新对话随窗格丢掉
+   */
+  const attach = async (run: (put: (change: (a: Attached) => Partial<Attached>) => void) => Promise<void>) => {
+    const gen = viewGen.current;
+    const job = { key: attachKeyRef.current };
+    const here = () => !closedRef.current && (gen === viewGen.current || job.key === attachKeyRef.current);
+    setAttachJobs((l) => [...l, job]);
+    try {
+      await run((change) => {
+        if (!here()) {
+          if (closedDrafts.current.includes(job.key)) return;
+          const a = attachedBy.get(job.key) ?? NO_ATTACHED;
+          return void attachedBy.set(job.key, { ...a, ...change(a) });
+        }
+        setImages((images) => change({ ...NO_ATTACHED, images }).images ?? images);
+        setFiles((files) => change({ ...NO_ATTACHED, files }).files ?? files);
+        setFailedFiles((failed) => change({ ...NO_ATTACHED, failed }).failed ?? failed);
+      });
+    } finally {
+      setAttachJobs((l) => l.filter((j) => j !== job));
+      if (here()) inputRef.current?.focus();
+    }
+  };
+  type Put = Parameters<Parameters<typeof attach>[0]>[0];
+  const uploadPaths = async (paths: string[]) => {
+    if (paths.length) await attach((put) => uploadAll(paths, put));
+  };
+  const uploadAll = async (paths: string[], put: Put) => {
+    put((a) => ({ failed: a.failed.filter((x) => !paths.includes(x.path)) }));
     // 逐个传、传好一个显示一个；失败的单独标出来可重试，不影响其他的
     for (const p of paths) {
       try {
         const r = await api.chatUpload(host.id, p);
         uploadedFrom.current[r] = p;
         // 同一个本机文件又传了一次：换成新传的，不重复列
-        update((f) => [...f.filter((old) => uploadedFrom.current[old] !== p), r], (l) => l);
+        put((a) => ({ files: [...a.files.filter((old) => uploadedFrom.current[old] !== p), r] }));
       } catch (e) {
-        update((f) => f, (l) => [...l.filter((x) => x.path !== p), { path: p, error: errorText(e) }]);
+        put((a) => ({ failed: [...a.failed.filter((x) => x.path !== p), { path: p, error: errorText(e) }] }));
       }
     }
-    if (gen !== viewGen.current) return; // 换了会话时计数已清零（switchTo）
-    setUploads((n) => n - 1);
-    inputRef.current?.focus();
   };
   const dropHover = useFileDrop(paneRef, (paths) => uploadPaths(paths));
 
@@ -1081,8 +1189,6 @@ export function ChatView(props: Props) {
     setReview(null);
     setAgentView(id);
   }, []);
-  /** 审查意见：跨轮攒着，放进输入框后清空 */
-  const [notes, setNotes] = useState<ReviewNote[]>([]);
   /** 每一轮（按这轮最后一条回复的 key）改了哪些文件 */
   const changesByTurn = useMemo(() => {
     const m = new Map<string, TurnChanges>();
@@ -1167,6 +1273,7 @@ export function ChatView(props: Props) {
       setState((st) => system(st, `删除失败：${errorText(e)}`, "error"));
       return;
     }
+    sessionDeleted(host.id, s.sessionId);
     // 删除等待期间窗格关了：不再切会话、起进程（列表是这个窗格的，也不用更新）
     if (closedRef.current) return;
     // 按此刻窗格里的会话判断（等待期间可能已切走）；正在为它载入（含还在读本机缓存的）、预热的只作废载入，界面留在原会话。
@@ -1186,6 +1293,7 @@ export function ChatView(props: Props) {
   // ---- 对话内搜索 ----
   const srch = useChatSearch(state.items, scrollRef, shownFrom, setShownFrom);
   const { search, setSearch, matches, currentMatch, stepMatch, openSearch, setReveal } = srch;
+  useTrimOld(scroll, state.items, visible && !search);
 
   /** 一段内容（引用、代码片段）接到输入框末尾，前后空一行，光标放到最后接着写 */
   const appendInput = (block: string) => {
@@ -1402,18 +1510,14 @@ export function ChatView(props: Props) {
     }
     e.preventDefault();
     // 事件里的内容过了这一拍就取不到，先拿出来
-    const shots = items.filter((i) => i.type.startsWith("image/")).map((i) => i.getAsFile());
-    const gen = viewGen.current;
-    // 网页拿不到本机路径：让后端看剪贴板里是不是复制的文件
-    const paths = await api.clipboardFiles().catch(() => []);
-    if (paths.length) return uploadPaths(paths, gen);
-    if (gen !== viewGen.current) return;
-    for (const f of shots) {
-      if (!f) continue;
-      const reader = new FileReader();
-      reader.onload = () => setImages((imgs) => [...imgs, reader.result as string]);
-      reader.readAsDataURL(f);
-    }
+    const shots = items.filter((i) => i.type.startsWith("image/")).flatMap((i) => i.getAsFile() ?? []);
+    await attach(async (put) => {
+      // 网页拿不到本机路径：让后端看剪贴板里是不是复制的文件
+      const paths = await api.clipboardFiles().catch(() => []);
+      if (paths.length) return uploadAll(paths, put);
+      const read = await Promise.all(shots.map(readImage));
+      put((a) => ({ images: [...a.images, ...read] }));
+    }).catch((err) => message(errorText(err), { title: "图片读取失败", kind: "error" }));
   };
 
   const pickSession = (s: ChatSession) => {
@@ -1745,7 +1849,7 @@ export function ChatView(props: Props) {
               queued={queue.length}
               tz={tz}
               onRetry={() => q.autoGoRef.current()}
-              onCancel={() => q.setAutoWait(null)}
+              onCancel={q.stopWait}
             />
           )}
           {!q.autoWait && coldTokens() !== null && (
@@ -1902,6 +2006,8 @@ export function ChatView(props: Props) {
           changes={review}
           notes={notes}
           onNotes={setNotes}
+          drafts={noteDrafts}
+          onDrafts={setNoteDrafts}
           onClose={() => setReview(null)}
           onSend={appendInput}
           onOpenFile={(path) => setPreview({ path, edits: review.files.find((f) => !f.local && f.path === path)?.edits })}

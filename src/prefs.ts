@@ -41,13 +41,23 @@ export const defaultPrefs: UiPrefs = {
   ],
 };
 
-/** ui.json 可能缺字段（早期版本或手改），逐项补齐默认值 */
+/** ui.json 可能缺字段（早期版本或手改），逐项补齐默认值；类型不对就报错，和文件损坏一样由设置页提示恢复 */
 export function mergePrefs(raw: Record<string, unknown>): UiPrefs {
-  const r = raw as Partial<UiPrefs>;
-  return {
-    terminal: { ...defaultPrefs.terminal, ...(r.terminal ?? {}) },
-    snippets: r.snippets ?? defaultPrefs.snippets,
+  const bad = (what: string) => new Error(`ui.json 内容不对：${what}`);
+  const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  /** 有值的字段类型要和默认值一样，没有的用默认值 */
+  const fill = <T extends object>(base: T, v: unknown, what: string): T => {
+    if (!isObject(v)) throw bad(what);
+    const given = Object.entries(v).filter(([, x]) => x != null);
+    for (const [k, x] of given) if (k in base && typeof x !== typeof base[k as keyof T]) throw bad(`${what}的 ${k}`);
+    return { ...base, ...Object.fromEntries(given) };
   };
+  const terminal = fill(defaultPrefs.terminal, raw.terminal ?? {}, "终端设置");
+  if (!["neon", "dark", "light"].includes(terminal.theme)) throw bad("终端设置的 theme");
+  const list = raw.snippets ?? defaultPrefs.snippets;
+  if (!Array.isArray(list)) throw bad("快捷命令");
+  const snippets = list.map((s, i) => fill<Snippet>({ id: crypto.randomUUID(), name: "", command: "", run: true }, s, `第 ${i + 1} 条快捷命令`));
+  return { terminal, snippets };
 }
 
 /** 对话的「下一步预测」开关（存本机，默认开）：开着时云端 claude 带 --prompt-suggestions 启动，每轮多一次小请求 */
