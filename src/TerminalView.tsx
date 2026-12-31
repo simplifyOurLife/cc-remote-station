@@ -18,6 +18,7 @@ import { openMenu } from "./ContextMenu";
 import { copyText } from "./copy";
 import { TerminalPrefs, terminalTheme } from "./prefs";
 import { getUiTheme, useUiTheme } from "./theme";
+import { CliStatus, STATUS_REPLY } from "./cliStatus";
 import { ConnectScreen } from "./ConnectScreen";
 import { LinkAlert } from "./LinkAlert";
 import { TypeAhead } from "./typeahead";
@@ -61,6 +62,9 @@ interface Props {
   onTitle: (title: string) => void;
   /** 远端响铃 / 发通知且用户没在看这个窗格 */
   onAttention: () => void;
+  /** 里面的命令行 Claude 开始/结束干活、开始/不再等你处理，标签据此显示 */
+  onRunning: (running: boolean) => void;
+  onNeeds: (needs: boolean) => void;
   onFocus: () => void;
   onSplit: (dir: "row" | "col") => void;
   onClose: () => void;
@@ -95,6 +99,7 @@ export function TerminalView(props: Props) {
   // xterm 的回调只在初始化时注册一次，用 ref 读最新的 props
   const propsRef = useRef(props);
   propsRef.current = props;
+  const cliRef = useRef<CliStatus | null>(null);
   const retryRef = useRef({ count: 0, timer: 0 });
   const commandSent = useRef(false);
   const [status, setStatus] = useState<Status>({ kind: "connecting" });
@@ -274,7 +279,20 @@ export function TerminalView(props: Props) {
         .catch((e) => term.write(`\r\n\x1b[31m[系统通知失败：${errorText(e)}]\x1b[0m\r\n`));
       getCurrentWindow().requestUserAttention(UserAttentionType.Informational);
     };
-    term.onBell(() => notify("终端响铃，可能在等你输入"));
+    const cli = new CliStatus(notify, (running, needs) => {
+      propsRef.current.onRunning(running);
+      propsRef.current.onNeeds(needs);
+    });
+    cliRef.current = cli;
+    // OSC 7501：命令行 Claude 的运行状态；收到询问就应答，它才会上报
+    term.parser.registerOscHandler(7501, (data) => {
+      if (data === "?") {
+        cli.reset(); // 新起的程序，上一个没来得及清掉的状态作废
+        send(encoder.encode(STATUS_REPLY));
+      } else cli.report(data);
+      return true;
+    });
+    term.onBell(() => cli.active || notify("终端响铃，可能在等你输入"));
     // OSC 9：iTerm2 风格通知（Claude Code preferredNotifChannel=iterm2 时使用）；9;4 是进度条，忽略
     term.parser.registerOscHandler(9, (data) => {
       if (!data.startsWith("4;")) notify(data);
@@ -298,7 +316,10 @@ export function TerminalView(props: Props) {
       }
       return true;
     });
-    term.onTitleChange((t) => propsRef.current.onTitle(t));
+    term.onTitleChange((t) => {
+      const title = cli.title(t);
+      if (title !== null) propsRef.current.onTitle(title);
+    });
 
     term.onData((s) => {
       // tmux 接入时会问外层终端型号（DA 查询），xterm 自动应答 ESC[?1;2c / ESC[>0;276;0c。
@@ -328,6 +349,7 @@ export function TerminalView(props: Props) {
         : Promise.resolve(exitedRef.current && !session);
       propsRef.current.onClosed?.(done);
       closed = true;
+      cli.reset();
       idRef.current = null;
       typeAhead.dispose();
       term.dispose();
@@ -360,6 +382,8 @@ export function TerminalView(props: Props) {
 
   const onExit = (code: number | null) => {
     idRef.current = null;
+    // tmux 断线后里面的 claude 还在跑：留着断开前的状态，重连后发现已做完的照样通知
+    if (!session || code != null) cliRef.current?.reset();
     if (code == null) {
       termRef.current!.write("\r\n\x1b[33m[连接已断开，正在重连…]\x1b[0m\r\n");
       scheduleRetry();

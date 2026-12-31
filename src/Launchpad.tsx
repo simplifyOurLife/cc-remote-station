@@ -159,7 +159,7 @@ export function Launchpad({
         <div className="launchpad-title">
           <h2>{fresh ? "欢迎使用 cc-remote-station" : "开始工作"}</h2>
           {/* 新用户阶段把卖点说清楚；上手完成后不再占地方 */}
-          {!finished && <p className="muted">让云端 Claude 操作你的电脑：读写本机文件、执行命令、用剪贴板，全程走 SSH，权限由你决定。</p>}
+          {!finished && <p className="muted">让云端 Claude Code 直接改你本地的文件，改完就在本机跑起来。不用 git 来回推拉，也不用同步文件，权限由你决定。</p>}
         </div>
         <span className="grow" />
         {claudeHosts.length > 0 && (

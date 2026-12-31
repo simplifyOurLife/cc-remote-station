@@ -33,13 +33,13 @@ const MAIN_WINDOWS = ["five_hour", "seven_day"];
 
 const kTokens = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
-/** 距重置还有多久：44m / 4h44m / 4天14h */
+/** 距重置还有多久：44m / 4h44m / 4d14h */
 function left(sec: number): string {
   const m = Math.max(1, Math.ceil(sec / 60));
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h${m % 60 ? `${m % 60}m` : ""}`;
-  return `${Math.floor(h / 24)}天${h % 24 ? `${h % 24}h` : ""}`;
+  return `${Math.floor(h / 24)}d${h % 24 ? `${h % 24}h` : ""}`;
 }
 
 interface ChipView {
@@ -91,6 +91,7 @@ function windowView(r: RateLimit | undefined, now: number, tz: HostTz | null): C
 
 /** 切角芯片：底色按比例从左填充，重置倒计时跟在后面 */
 function Chip({ label, v, title, onClick }: { label: string; v: ChipView; title?: string; onClick?: () => void }) {
+  const minimal = useMinimal();
   return (
     <span
       className={`q-chip ${v.cls}${onClick ? " clickable" : ""}`}
@@ -100,7 +101,11 @@ function Chip({ label, v, title, onClick }: { label: string; v: ChipView; title?
     >
       <b>{label}</b>
       <span className="q-val">{v.value}</span>
-      {v.reset && <span className="q-reset">⟳ {v.reset}</span>}
+      {v.reset && (
+        <span className="q-reset">
+          {minimal ? v.reset : `⟳ ${v.reset}`}
+        </span>
+      )}
     </span>
   );
 }
@@ -189,8 +194,8 @@ export function ChatStatus({
   );
   const quota = (
     <>
-      <Chip label={minimal ? "5 小时" : "5H"} v={h5} title={`${quotaTitle}\n点击查看详细用量（/usage）`} onClick={() => onOpen("usage")} />
-      <Chip label={minimal ? "7 天" : "7D"} v={d7} title={`${quotaTitle}\n点击查看详细用量（/usage）`} onClick={() => onOpen("usage")} />
+      <Chip label={minimal ? "5h" : "5H"} v={h5} title={`${quotaTitle}\n点击查看详细用量（/usage）`} onClick={() => onOpen("usage")} />
+      <Chip label={minimal ? "7d" : "7D"} v={d7} title={`${quotaTitle}\n点击查看详细用量（/usage）`} onClick={() => onOpen("usage")} />
     </>
   );
 

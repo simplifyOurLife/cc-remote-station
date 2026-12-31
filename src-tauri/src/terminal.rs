@@ -12,6 +12,45 @@ use crate::ssh::Conn;
 /// 关闭终端后等远端报进程退出的上限
 const CLOSE_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// 让 tmux 里命令行 Claude 的状态（干活 / 等确认 / 空闲）传到终端，前端 cliStatus.ts 据此提醒。
+/// CLI 靠 OSC 7501 问终端支不支持状态上报，tmux 不认这个询问，所以改读它登记在
+/// ~/.claude/sessions/<pid>.json 里的 status（记有所在的 tmux 会话名），每秒看一次，有变化才写进会话选项，
+/// 由 tmux 当窗口标题发出来。不改主机上的任何配置文件；会话没了、或重连后有了新的监视就自己退出。
+/// 参数 $1 为会话名。后台循环要在子 shell 里先 exec 重定向：直接给函数重定向时 dash 会留着原来的输出，通道关不掉
+const TMUX_WATCH: &str = r#"n=$1
+command -v tmux >/dev/null 2>&1 || exit 0
+i=0
+until tmux has-session -t "$n" 2>/dev/null; do
+  i=$((i+1)); [ $i -gt 10 ] && exit 0; sleep 0.5
+done
+s='ccws7501;#{@ccws7501}'
+[ "$(tmux show-options -gv set-titles)" = on ] && s="$s␞$(tmux show-options -gv set-titles-string)"
+tmux set-option -q -t "$n" @ccws_watch $$ \; set-option -q -t "$n" set-titles-string "$s" \; set-option -q -t "$n" set-titles on
+(
+  exec </dev/null >/dev/null 2>&1
+  trap '' HUP
+  last=? k=0
+  while :; do
+    st= why=
+    for f in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/sessions/*.json; do
+      l=; [ -r "$f" ] && read -r l < "$f"
+      case $l in *"\"tmux\":\"$n:"*'"status":"'*) ;; *) continue ;; esac
+      p=${f##*/}; kill -0 "${p%.json}" 2>/dev/null || continue
+      v=${l##*'"status":"'}; v=${v%%'"'*}
+      case $v in
+        waiting) st=waiting; case $l in *'"waitingFor":"'*) why=${l##*'"waitingFor":"'}; why=${why%%'"'*} ;; esac ;;
+        busy) [ "$st" = waiting ] || st=busy ;;
+        *) [ -n "$st" ] || st=idle ;;
+      esac
+    done
+    [ "$st;$why" = "$last" ] || { last="$st;$why"; tmux set-option -q -t "$n" @ccws7501 "$last"; }
+    k=$((k+1))
+    [ $((k%10)) = 0 ] && [ "$(tmux show-options -qv -t "$n" @ccws_watch 2>/dev/null)" != $$ ] && exit
+    sleep 1
+  done
+) &
+"#;
+
 pub enum Input {
     Data(Vec<u8>),
     Resize(u32, u32),
@@ -68,6 +107,13 @@ pub async fn open(
                  || exec {hide}\"$SHELL\" -l"
             );
             channel.exec(false, cmd).await?;
+            // 起不来只是没有完成提醒，不影响终端
+            let (conn, watch) = (conn.clone(), format!("sh -s {name}"));
+            tokio::spawn(async move {
+                if let Err(e) = conn.exec(&watch, Some(TMUX_WATCH.as_bytes())).await {
+                    eprintln!("tmux 状态监视没启动：{e:#}");
+                }
+            });
         }
         None => channel.exec(false, format!("{cd}exec {hide}\"${{SHELL:-bash}}\" -l")).await?,
     }

@@ -99,6 +99,20 @@ export function SessionSidebar(p: {
         </button>
       </div>
       <input value={p.filter} onChange={(e) => p.onFilter(e.target.value)} placeholder="搜索会话" />
+      {/* 对列表的操作放在列表上方，不和左下角的额度挨着，免得「刷新」被当成刷新额度 */}
+      <div className="row chat-list-head">
+        {minimal && <span>{p.allDirs ? "全部目录" : "最近会话"}</span>}
+        <div className="grow" />
+        <RefreshButton icon={minimal} className={minimal ? "" : "link"} title="刷新会话列表" onClick={p.onRefresh} />
+        <button
+          className={minimal ? `icon${p.allDirs ? " on" : ""}` : "link"}
+          title={p.allDirs ? "只看当前目录" : "查看全部目录（扫一遍所有目录最近的会话，会慢一些）"}
+          aria-pressed={p.allDirs}
+          onClick={() => (p.allDirs ? p.onShowDir(p.listDir) : p.onAllDirs())}
+        >
+          {minimal ? <LineIcon name="folders" /> : p.allDirs ? "只看当前目录" : "查看全部目录"}
+        </button>
+      </div>
       <div className="chat-session-list">
         {p.sessions === null && <Loading text={p.allDirs ? "正在读取全部历史会话" : "正在读取这个目录的会话"} />}
         {p.sessions?.length === 0 &&
@@ -193,19 +207,6 @@ export function SessionSidebar(p: {
             ))}
           </div>
         ))}
-      </div>
-      <div className="row chat-sessions-foot">
-        <RefreshButton className="link" onClick={p.onRefresh} />
-        <div className="grow" />
-        {p.allDirs ? (
-          <button className="link" onClick={() => p.onShowDir(p.listDir)}>
-            只看当前目录
-          </button>
-        ) : (
-          <button className="link" title="扫一遍所有目录最近的会话，会慢一些" onClick={p.onAllDirs}>
-            查看全部目录
-          </button>
-        )}
       </div>
     </aside>
   );

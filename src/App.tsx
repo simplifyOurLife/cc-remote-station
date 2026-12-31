@@ -769,6 +769,8 @@ export default function App() {
       aria-label={label}
       title={railCollapsed ? label : undefined}
       onClick={() => {
+        // 有对话在等你处理：整个「工作区」都能点着跳过去，不用瞄准小数字
+        if (key === "workspace" && needsTabs) return jumpNeeds();
         setPage(key);
         // 回到工作区就算看过当前标签了
         if (key === "workspace" && activeKey) patchTab(activeKey, { attention: false });
@@ -864,21 +866,15 @@ export default function App() {
           "工作区",
           <>
             {/* 一行放不下几个标：有待处理时只留它 */}
-            {!needsTabs && tabs.length > 0 && <span className="rail-count">{tabs.length}</span>}
+            {/* 标签数只在展开时显示：收起后它挂在图标角上，会被当成待处理的数量 */}
+            {!needsTabs && !railCollapsed && tabs.length > 0 && <span className="rail-count" title={`打开了 ${tabs.length} 个标签`}>{tabs.length}</span>}
             {!needsTabs && !onboarding.hidden && onboarding.done < onboarding.total && (
               <span className="rail-count rail-onboard" title="上手清单进度；工作区没有标签时显示清单">
                 上手 {onboarding.done}/{onboarding.total}
               </span>
             )}
             {needsTabs > 0 ? (
-              <span
-                className="rail-count rail-needs"
-                title="有对话在等你处理（权限确认、提问或额度选项），点击跳过去"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  jumpNeeds();
-                }}
-              >
+              <span className="rail-count rail-needs" title="有标签在等你处理（权限确认、提问或额度选项），点击跳过去，多个时轮流">
                 <span className="rail-needs-text">待处理 </span>
                 {needsTabs}
               </span>
@@ -1232,6 +1228,8 @@ export default function App() {
                       prefs={prefs.terminal}
                       onTitle={(title) => p.key === t.activePane && patchTab(t.key, { title })}
                       onAttention={() => (t.key !== activeKey || page !== "workspace") && patchTab(t.key, { attention: true })}
+                      onRunning={(on) => setPaneRunning(p.key, on)}
+                      onNeeds={(on) => setPaneNeeds(p.key, on)}
                       onFocus={() => t.activePane !== p.key && patchTab(t.key, { activePane: p.key })}
                       onSplit={(dir) => splitPane(t.key, dir, undefined, p.key)}
                       onClose={() => closePane(t, p.key)}

@@ -764,6 +764,18 @@ html[data-theme="minimal"] button.new-chat:hover:not(:disabled) {
 html[data-theme="minimal"] .chat-sessions :is(input) {
   background-color: transparent;
 }
+/* 列表小标题：左边范围，右边刷新、全部目录两个图标 */
+html[data-theme="minimal"] .chat-list-head {
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 0 10px;
+  font-size: 12px;
+  color: var(--dim);
+}
+html[data-theme="minimal"] .chat-list-head button.icon.on {
+  color: var(--ink);
+  background-color: var(--active);
+}
 html[data-theme="minimal"] .chat-session-list,
 html[data-theme="minimal"] .chat-session-list > div {
   gap: 1px;
@@ -1565,7 +1577,7 @@ html[data-theme="minimal"] .chat-input-actions button.ctx-ring.crit {
 .ctx-ring.est .ctx-ring-fill {
   opacity: 0.5;
 }
-/* 额度：左下角一行小字，和版本号同一行，接近上限才变色 */
+/* 额度：左下角两行小字（5h、7d 各一行：已用比例、多久后刷新），版本号在右边，接近上限才变色 */
 html[data-theme="minimal"] .rail-foot {
   flex-shrink: 0;
   display: flex;
@@ -1573,19 +1585,35 @@ html[data-theme="minimal"] .rail-foot {
   justify-content: space-between;
   gap: 8px;
   min-height: 22px;
+  /* 分隔线贯通侧栏（抵消 .rail 的左右内边距），和上面的会话列表分开 */
+  margin: 4px -8px 0;
+  padding: 8px 8px 0;
+  border-top: 1px solid var(--wire);
 }
 html[data-theme="minimal"] .chat-status.quota {
+  flex-direction: column;
   flex-wrap: nowrap;
-  gap: 14px;
-  padding: 0 0 0 6px;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0 0 0 10px;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* 名称、比例定宽，两行对齐 */
+html[data-theme="minimal"] .rail:not(.collapsed) .q-chip b {
+  width: 18px;
+}
+html[data-theme="minimal"] .rail:not(.collapsed) .q-val {
+  min-width: 34px;
 }
 /* 导航收起：窄条里竖着排，名称在上、数字在下 */
 html[data-theme="minimal"] .rail.collapsed .rail-foot {
   flex-direction: column;
+  margin: 4px -6px 0;
+  padding: 8px 0 0;
 }
 html[data-theme="minimal"] .rail.collapsed .chat-status.quota {
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
   padding: 0;
 }
@@ -1594,7 +1622,7 @@ html[data-theme="minimal"] .rail.collapsed .q-chip {
   align-items: center;
   gap: 0;
 }
-html[data-theme="minimal"] .rail.collapsed .q-chip :is(b, .q-val) {
+html[data-theme="minimal"] .rail.collapsed .q-chip :is(b, .q-val, .q-reset) {
   font-size: 11px;
 }
 html[data-theme="minimal"] .q-chip,
@@ -1604,11 +1632,10 @@ html[data-theme="minimal"] .q-chip.clickable:hover {
   background: none;
   box-shadow: none;
 }
-html[data-theme="minimal"] .q-chip::after,
-html[data-theme="minimal"] .q-reset {
+html[data-theme="minimal"] .q-chip::after {
   display: none;
 }
-html[data-theme="minimal"] .q-chip :is(b, .q-val) {
+html[data-theme="minimal"] .q-chip :is(b, .q-val, .q-reset) {
   font-size: 12px;
   font-weight: 400;
   letter-spacing: 0;
@@ -1620,7 +1647,7 @@ html[data-theme="minimal"] .q-chip.warn :is(b, .q-val) {
 html[data-theme="minimal"] .q-chip:is(.crit, .bad) :is(b, .q-val) {
   color: var(--red);
 }
-html[data-theme="minimal"] .q-chip.clickable:hover :is(b, .q-val) {
+html[data-theme="minimal"] .q-chip.clickable:hover :is(b, .q-val, .q-reset) {
   color: var(--ink);
 }
 html[data-theme="minimal"] .chat-input-actions button.hot-compact {
