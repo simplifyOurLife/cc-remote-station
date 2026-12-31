@@ -3,625 +3,551 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cc-remote-station · 让云端 Claude 操作你的电脑</title>
-<meta name="description" content="让云端 Claude 操作你的电脑：Claude Code 跑在云主机上，照样能读写本机文件、执行命令、用剪贴板和本机 MCP。全程走 SSH，权限由你决定，路径和身份信息先脱敏再发出。开源免费，支持 Windows 与 macOS。">
-<meta property="og:title" content="cc-remote-station · 让云端 Claude 操作你的电脑">
-<meta property="og:description" content="Claude Code 跑在云主机上，照样能读写本机文件、执行命令、用剪贴板和本机 MCP">
-<meta name="theme-color" content="#0a0817">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -1 16 16' shape-rendering='crispEdges'%3E%3Crect x='6' y='0' width='4' height='1' fill='%232de2ff'/%3E%3Cg fill='%23ff3d9a'%3E%3Crect x='7' y='1' width='2' height='1'/%3E%3Crect x='2' y='2' width='12' height='9'/%3E%3Crect x='0' y='5' width='2' height='3'/%3E%3Crect x='14' y='5' width='2' height='3'/%3E%3Crect x='3' y='11' width='2' height='3'/%3E%3Crect x='6' y='11' width='2' height='3'/%3E%3Crect x='9' y='11' width='2' height='3'/%3E%3Crect x='12' y='11' width='2' height='3'/%3E%3C/g%3E%3Crect x='3' y='4' width='10' height='3' fill='%230a0817'/%3E%3Crect x='4' y='5' width='3' height='1' fill='%232de2ff'/%3E%3Crect x='9' y='5' width='3' height='1' fill='%232de2ff'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<title>cc-remote-station：让云端 Claude Code 直接改你本地的文件</title>
+<meta name="description" content="Claude Code 跑在云主机上，直接读写你本地的代码，在本机跑服务、跑测试。不用 git 来回推拉，不用文件同步。开源免费，支持 Windows 与 macOS。">
+<meta property="og:title" content="cc-remote-station：让云端 Claude Code 直接改你本地的文件">
+<meta property="og:description" content="不用 git 来回推拉，不用文件同步，改完直接在你电脑上跑起来">
+<meta name="theme-color" content="#cfe6da">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' rx='4.4' fill='%232b2a28'/%3E%3Cg transform='translate(2 2.5)'%3E%3Cg fill='%23d97757'%3E%3Crect x='6' width='4' height='1.2' rx='.6'/%3E%3Crect x='7.3' y='.6' width='1.4' height='2'/%3E%3Crect x='2' y='2' width='12' height='9.4' rx='2'/%3E%3Crect y='5' width='3' height='3' rx='.9'/%3E%3Crect x='13' y='5' width='3' height='3' rx='.9'/%3E%3Crect x='2.5' y='9' width='2' height='5' rx='.8'/%3E%3Crect x='5.5' y='9' width='2' height='5' rx='.8'/%3E%3Crect x='8.5' y='9' width='2' height='5' rx='.8'/%3E%3Crect x='11.5' y='9' width='2' height='5' rx='.8'/%3E%3C/g%3E%3Crect x='3.4' y='4' width='9.2' height='3.4' rx='1.4' fill='%23262624'/%3E%3Crect x='4.6' y='5.1' width='2.4' height='1.2' rx='.6' fill='%23f0eee6'/%3E%3Crect x='9' y='5.1' width='2.4' height='1.2' rx='.6' fill='%23f0eee6'/%3E%3C/g%3E%3C/svg%3E">
 <style>
+/* 首屏是一台抓娃娃机：云端的机器人挂在轨道上，伸爪子够你桌上的东西。
+   大色块平涂，没有渐变和阴影；陶土橙只给机器人和主按钮 */
 :root {
-  --void: #0a0817;
-  --deck: #120f26;
-  --deck-2: #1b1736;
-  --wire: #2e2852;
-  --wire-hi: #463e7a;
-  --ink: #e6e3ff;
-  --dim: #8a84b8;
-  --cyan: #2de2ff;
-  --magenta: #ff3d9a;
-  --amber: #ffc14d;
-  --red: #ff5470;
-  --mint: #5cf2b0;
-  --cut: 14px;
-  --font-ui: "Chakra Petch", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", Consolas, Menlo, "Microsoft YaHei UI", "PingFang SC", monospace;
-  color-scheme: dark;
+  --mint: #cfe6da;
+  --mint-2: #b4d6c5;
+  --pale: #f4f9f6;
+  --pine: #12382f;
+  --pine-2: #1d4c41;
+  --soft: #41635a;
+  --butter: #f6ca5f;
+  --butter-2: #dca93a;
+  --clay: #d97757;
+  --clay-btn: #b9522f;
+  --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, "Microsoft YaHei UI", "PingFang SC", monospace;
 }
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
-body {
-  margin: 0;
-  font-family: var(--font-ui);
-  font-size: 16px;
-  line-height: 1.65;
-  color: var(--ink);
-  background: var(--void);
-  overflow-x: hidden;
-}
-/* 背景：透视网格 + 扫描线 */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: -2;
-  background:
-    radial-gradient(ellipse 80% 50% at 50% -10%, rgb(255 61 154 / 0.18), transparent 70%),
-    radial-gradient(ellipse 60% 40% at 90% 30%, rgb(45 226 255 / 0.10), transparent 70%),
-    linear-gradient(rgb(46 40 82 / 0.35) 1px, transparent 1px) 0 0 / 48px 48px,
-    linear-gradient(90deg, rgb(46 40 82 / 0.35) 1px, transparent 1px) 0 0 / 48px 48px,
-    var(--void);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 60%, transparent 100%);
-}
-body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 100;
-  pointer-events: none;
-  background: repeating-linear-gradient(0deg, rgb(0 0 0 / 0.12) 0 1px, transparent 1px 3px);
-}
-::selection { background: rgb(255 61 154 / 0.35); }
-a { color: var(--cyan); text-decoration: none; }
-a:hover { text-shadow: 0 0 10px rgb(45 226 255 / 0.7); }
-code { font-family: var(--font-mono); font-size: 0.9em; color: var(--cyan); }
-.wrap { width: min(1120px, calc(100% - 32px)); margin: 0 auto; }
-
-/* 顶栏 */
-.nav {
-  position: sticky;
-  top: 0;
-  z-index: 50;
-  backdrop-filter: blur(10px);
-  background: rgb(10 8 23 / 0.7);
-  border-bottom: 1px solid var(--wire);
-}
-.nav .wrap { display: flex; align-items: center; gap: 24px; height: 60px; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.02em; color: var(--ink); }
-.brand:hover { text-shadow: none; }
-.nav-links { display: flex; gap: 22px; margin-left: auto; font-size: 14px; }
-.nav-links a { color: var(--dim); }
-.nav-links a:hover { color: var(--cyan); }
-@media (max-width: 680px) { .nav-links a:not(.gh) { display: none; } }
-
-/* 像素机器人 */
-.logo .eye { animation: blink 5s steps(1) infinite; }
-.logo .antenna { animation: antenna 1.6s steps(1) infinite; }
-@keyframes blink { 0%, 92%, 100% { opacity: 1; } 94% { opacity: 0; } }
-@keyframes antenna { 50% { fill: var(--magenta); } }
+*, ::before, ::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; background: var(--pine); }
+body { margin: 0; color: var(--pine); background: var(--pale); font: 17px/1.7 "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; overflow-x: clip; }
+[hidden] { display: none !important; }
+h1, h2, h3, p, ol, dl, dd { margin: 0; padding: 0; }
+h1, h2 { font-weight: 800; line-height: 1.16; letter-spacing: -.02em; text-wrap: balance; word-break: keep-all; overflow-wrap: anywhere; }
+h2 { font-size: clamp(31px, 3.8vw, 48px); }
+h3 { font-size: 20px; line-height: 1.4; }
+p { text-wrap: pretty; }
+a { color: inherit; text-underline-offset: .22em; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--clay-btn); outline-offset: 3px; border-radius: 6px; }
+code { font: .92em var(--mono); }
+.wrap { width: min(100% - 48px, 1080px); margin-inline: auto; }
+.block { padding: clamp(72px, 8.5vw, 124px) 0; }
+.lead { max-width: 36em; margin-top: 14px; font-size: 18px; color: var(--soft); }
+.skip { position: absolute; top: -60px; left: 24px; z-index: 9; padding: 10px 16px; color: #fff; background: var(--pine); }
+.skip:focus { top: 0; }
 
 /* 首屏 */
-.hero { padding: 88px 0 56px; text-align: center; }
-.tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 12px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  color: var(--cyan);
-  border: 1px solid rgb(45 226 255 / 0.4);
-  background: rgb(45 226 255 / 0.06);
-}
-.tag .dot { width: 6px; height: 6px; background: var(--mint); box-shadow: 0 0 8px var(--mint); }
-h1 {
-  margin: 22px 0 12px;
-  font-size: clamp(40px, 8vw, 84px);
-  line-height: 1.05;
-  letter-spacing: -0.01em;
-  font-weight: 700;
-}
-.glitch { position: relative; display: inline-block; color: var(--ink); text-shadow: 0 0 24px rgb(255 61 154 / 0.35); }
-.glitch::before, .glitch::after {
-  content: attr(data-text);
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.glitch::before { color: var(--magenta); clip-path: inset(0 0 60% 0); animation: glitch-a 4s steps(1) infinite; }
-.glitch::after { color: var(--cyan); clip-path: inset(55% 0 0 0); animation: glitch-b 4s steps(1) infinite; }
-@keyframes glitch-a { 0%, 88%, 100% { transform: none; opacity: 0; } 89% { transform: translate(-4px, -1px); opacity: 0.9; } 91% { transform: translate(3px, 0); opacity: 0.9; } 93% { opacity: 0; } }
-@keyframes glitch-b { 0%, 89%, 100% { transform: none; opacity: 0; } 90% { transform: translate(4px, 1px); opacity: 0.9; } 92% { transform: translate(-3px, 0); opacity: 0.9; } 94% { opacity: 0; } }
-.accent { color: var(--magenta); }
-.lead { max-width: 640px; margin: 0 auto; font-size: clamp(16px, 2.2vw, 19px); color: var(--dim); }
-.lead b { color: var(--ink); font-weight: 600; }
+.hero { background: var(--mint); overflow: hidden; }
+.nav { display: flex; align-items: center; gap: 28px; padding: 18px 0; font-size: 15.5px; font-weight: 600; }
+.nav a { text-decoration: none; }
+.nav a:hover { text-decoration: underline; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; font-size: 17.5px; font-weight: 800; white-space: nowrap; }
+.pitch { padding-top: clamp(16px, 3.4vh, 42px); text-align: center; }
+h1 { font-size: clamp(33px, 4vw, 58px); }
+.pitch p { text-wrap: balance; max-width: 38em; margin: 16px auto 0; font-size: clamp(16.5px, 1.35vw, 19px); }
+.links { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px 26px; margin-top: 22px; font-weight: 700; }
+.button { display: inline-block; padding: 12px 26px; color: #fff; background: var(--clay-btn); border-radius: 10px; font-size: 17.5px; text-decoration: none; }
+.button:hover { background: #9c4224; }
 
-.cta { display: flex; justify-content: center; flex-wrap: wrap; gap: 14px; margin: 34px 0 14px; }
-.btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 13px 24px;
-  font-family: var(--font-ui);
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--void);
-  background: var(--magenta);
-  border: 1px solid var(--magenta);
-  clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
-  transition: box-shadow 0.15s, transform 0.15s;
-}
-.btn:hover { text-shadow: none; transform: translateY(-1px); box-shadow: 0 0 24px rgb(255 61 154 / 0.6); }
-.btn.ghost { color: var(--cyan); background: rgb(45 226 255 / 0.06); border-color: rgb(45 226 255 / 0.6); }
-.btn.ghost:hover { color: var(--void); background: var(--cyan); box-shadow: 0 0 24px rgb(45 226 255 / 0.5); }
-.btn svg { width: 18px; height: 18px; fill: currentColor; }
-.btn small { font-family: var(--font-mono); font-size: 11px; font-weight: 400; opacity: 0.75; }
-.meta { font-family: var(--font-mono); font-size: 12.5px; color: var(--dim); }
-.meta span + span::before { content: " · "; color: var(--wire-hi); }
+/* 抓娃娃机 */
+.stage { position: relative; height: 480px; margin-top: 18px; }
+.track { position: absolute; left: 0; right: 0; top: 34px; height: 12px; background: var(--pine); }
+.track::after { content: ""; position: absolute; inset: 12px 0 auto; height: 5px; background: repeating-linear-gradient(90deg, var(--pine) 0 12px, #0000 12px 30px); }
+.desk { position: absolute; left: 0; right: 0; bottom: 0; height: 74px; background: var(--butter); border-bottom: 26px solid var(--butter-2); }
+.floor { position: absolute; inset: 0; width: min(100% - 48px, 1080px); margin-inline: auto; }
+.crane { position: absolute; left: 0; top: 20px; width: 104px; margin-left: -52px; z-index: 3; pointer-events: none; transition: transform .75s cubic-bezier(.45, 0, .2, 1); }
+.crane .hook { width: 34px; height: 34px; margin: 0 auto -9px; background: var(--pine); border-radius: 8px; }
+.crane .bot { position: relative; z-index: 1; display: block; width: 104px; height: 91px; }
+.arm { position: relative; width: 12px; height: 16px; margin: -9px auto 0; background: repeating-linear-gradient(var(--pine) 0 9px, var(--pine-2) 9px 12px); transition: height .6s cubic-bezier(.45, 0, .2, 1); }
+.claw { position: absolute; left: 50%; top: 100%; width: 68px; margin-left: -34px; overflow: visible; }
+.claw g { transition: transform .25s; }
+.claw .l { transform-origin: 34px 6px; transform: rotate(16deg); }
+.claw .r { transform-origin: 34px 6px; transform: rotate(-16deg); }
+.shut .claw .l { transform: rotate(-3deg); }
+.shut .claw .r { transform: rotate(3deg); }
+.things { position: absolute; left: 0; right: 0; bottom: 44px; display: grid; grid-template-columns: repeat(5, 1fr); align-items: end; z-index: 2; }
+.things button { display: grid; justify-items: center; gap: 0; padding: 0; background: none; border: 0; }
+.things svg { width: min(100%, 150px); height: auto; overflow: visible; transition: transform .25s cubic-bezier(.2, .8, .2, 1.6); transform-origin: 50% 100%; }
+.things button:hover svg { transform: translateY(-5px); }
+.things span { padding: 1px 12px; margin-top: 7px; font-size: 14.5px; font-weight: 700; line-height: 1.6; border-radius: 6px; }
+.things [aria-pressed=true] span { color: #fff; background: var(--pine); }
+.things .after { opacity: 0; transition: opacity .3s; }
+.things .hot .after { opacity: 1; }
+.things .hot .before { opacity: 0; }
+.say { position: absolute; top: 74px; left: 0; z-index: 4; width: 318px; padding: 14px 18px 16px; background: #fff; border-radius: 14px; font-size: 15.5px; line-height: 1.6; transition: transform .75s cubic-bezier(.45, 0, .2, 1); }
+.say::before { content: ""; position: absolute; top: 24px; left: -9px; border: solid #0000; border-width: 8px 10px 8px 0; border-right-color: #fff; }
+.say.flip::before { left: auto; right: -9px; border-width: 8px 0 8px 10px; border-left-color: #fff; }
+.say .ask { font-size: 14px; color: var(--soft); }
+.say .reply { font-weight: 700; }
+.yesno { display: flex; gap: 8px; margin-top: 10px; }
+.yesno button { flex: 1; min-height: 40px; font-weight: 700; background: var(--mint); border: 0; border-radius: 8px; }
+.yesno button:last-child { color: #fff; background: var(--clay-btn); }
 
-/* 应用示意窗口 */
-.shot { margin: 56px auto 0; max-width: 980px; text-align: left; }
-.window {
-  position: relative;
-  background: var(--deck);
-  border: 1px solid var(--wire-hi);
-  clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
-  box-shadow: 0 30px 80px rgb(0 0 0 / 0.5);
-}
-.window::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  box-shadow: inset 0 0 0 1px rgb(45 226 255 / 0.25);
-}
-.titlebar { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 14px; font-family: var(--font-mono); font-size: 12px; color: var(--dim); background: var(--void); border-bottom: 1px solid var(--wire); }
-.titlebar b { color: var(--ink); font-weight: 600; }
-.titlebar .sep { color: var(--wire-hi); }
-.app { display: grid; grid-template-columns: 168px 1fr; min-height: 380px; }
-.rail { padding: 12px 8px; background: var(--void); border-right: 1px solid var(--wire); font-size: 13px; }
-.rail div { display: flex; align-items: center; gap: 8px; padding: 7px 10px; color: var(--dim); }
-.rail .on { color: var(--ink); background: var(--deck-2); box-shadow: inset 2px 0 0 var(--magenta); }
-.rail .count { margin-left: auto; padding: 0 6px; font-size: 11px; color: var(--void); background: var(--cyan); }
-.pane { display: flex; flex-direction: column; min-width: 0; }
-.tabs { display: flex; gap: 2px; padding: 6px 8px 0; background: var(--void); border-bottom: 1px solid var(--wire); font-size: 12.5px; }
-.tabs span { padding: 6px 14px; color: var(--dim); }
-.tabs .on { color: var(--ink); background: var(--deck); box-shadow: inset 0 2px 0 var(--cyan); }
-.term { flex: 1; padding: 14px 18px; font-family: var(--font-mono); font-size: 13px; line-height: 1.7; white-space: pre-wrap; word-break: break-all; }
-.term .p { color: var(--magenta); }
-.term .c { color: var(--cyan); }
-.term .d { color: var(--dim); }
-.term .m { color: var(--mint); }
-.term .a { color: var(--amber); }
-.term .line { opacity: 0; animation: line-in 0.01s forwards; }
-.term .cursor { display: inline-block; width: 8px; height: 15px; vertical-align: -2px; background: var(--cyan); animation: blink-c 1s steps(1) infinite; }
-@keyframes line-in { to { opacity: 1; } }
-@keyframes blink-c { 50% { opacity: 0; } }
-@media (max-width: 520px) {
-  .hero { padding-top: 56px; }
-  h1 { overflow-wrap: anywhere; }
-  .tag { font-size: 10.5px; letter-spacing: 0.04em; }
-  .cta .btn { width: 100%; justify-content: center; }
-}
-@media (max-width: 680px) {
-  .app { grid-template-columns: 1fr; }
-  .rail { display: none; }
-  .term { font-size: 11.5px; padding: 12px; }
-}
+/* 三条路：步数本身就是对比，走得越短越好 */
+.routes { display: grid; gap: 34px; margin-top: 44px; }
+.route { display: grid; grid-template-columns: 222px 1fr; align-items: start; }
+.route p { font-size: 15.5px; color: var(--soft); }
+.route ol { display: flex; list-style: none; }
+.route li { position: relative; flex: 0 0 min(143px, (100% - 30px) / 6); padding-top: 34px; font-size: 16px; font-weight: 600; }
+.route li::before { content: ""; position: absolute; z-index: 1; left: 0; top: 4px; width: 20px; height: 20px; background: var(--mint-2); border-radius: 50%; }
+.route li:not(:last-child)::after { content: ""; position: absolute; left: 20px; right: 0; top: 12px; height: 4px; background: var(--mint-2); }
+.route.ours li::before, .route.ours li::after { background: var(--clay) !important; }
+.route.ours li:last-child::before { background: var(--clay) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 12.500 3.500 3.500L17 9'/%3E%3C/svg%3E") !important; }
+.why .more { margin-top: 40px; max-width: 44em; }
 
-/* 区块 */
-section { padding: 72px 0; }
-.kicker { font-family: var(--font-mono); font-size: 12.5px; letter-spacing: 0.16em; color: var(--magenta); text-transform: uppercase; }
-h2 { margin: 8px 0 14px; font-size: clamp(28px, 4.5vw, 40px); line-height: 1.2; }
-.sub { max-width: 680px; margin: 0 0 36px; color: var(--dim); }
+/* 权限表 */
+.table { margin-top: 38px; width: 100%; border-collapse: collapse; }
+.table th, .table td { padding: 15px 12px; text-align: center; border-top: 2px solid var(--mint); }
+.table thead th { padding-top: 0; border: 0; vertical-align: bottom; font-size: 18px; line-height: 1.4; }
+.table thead small { display: block; font-size: 14px; font-weight: 400; color: var(--soft); }
+.table tbody th { padding-left: 0; text-align: left; font-weight: 400; }
+.table td { width: 17%; font-weight: 700; }
+.table td::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 8px; border-radius: 50%; }
+.run { color: #1c6b46; } .run::before { background: #35a06c; }
+.ask-me { color: #80570a; } .ask-me::before { border: 3px solid #cf9420; }
+.no { color: #96341f; } .no::before { height: 3px !important; border-radius: 0 !important; background: #c2492d; vertical-align: 4px; }
+.table + p { margin-top: 20px; font-size: 16px; color: var(--soft); max-width: 46em; }
 
-.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-@media (max-width: 920px) { .grid { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
-.card {
-  position: relative;
-  padding: 24px 22px 22px;
-  background: linear-gradient(160deg, var(--deck-2), var(--deck));
-  border: 1px solid var(--wire);
-  clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%);
-  transition: border-color 0.2s, transform 0.2s;
-}
-.card:hover { border-color: var(--wire-hi); transform: translateY(-2px); }
-.card::after { content: ""; position: absolute; top: 0; right: 0; width: calc(var(--cut) * 1.42); height: 1px; background: var(--wire-hi); transform-origin: right top; transform: rotate(45deg); }
-.card .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; margin-bottom: 14px; font-family: var(--font-mono); font-size: 18px; color: var(--cyan); border: 1px solid rgb(45 226 255 / 0.45); background: rgb(45 226 255 / 0.06); }
-.card.mag .ico { color: var(--magenta); border-color: rgb(255 61 154 / 0.45); background: rgb(255 61 154 / 0.06); }
-.card.amb .ico { color: var(--amber); border-color: rgb(255 193 77 / 0.45); background: rgb(255 193 77 / 0.06); }
-.card h3 { margin: 0 0 8px; font-size: 19px; }
-.card p { margin: 0; font-size: 14.5px; color: var(--dim); }
+/* 隐私：一条边界，左边是你这边，右边是云端 */
+.border { display: grid; grid-template-columns: 1fr 1fr; }
+.border > div { padding: clamp(64px, 7.5vw, 108px) 56px; }
+.border .here { background: var(--butter); padding-left: max(24px, calc((100vw - 1080px) / 2)); }
+.border .there { color: #e3f1ea; background: var(--pine); padding-right: max(24px, calc((100vw - 1080px) / 2)); }
+.border h2 { font-size: clamp(27px, 3.1vw, 40px); }
+.lines { margin-top: 28px; font: clamp(14px, 1.45vw, 18.5px)/1.5 var(--mono); }
+.lines div { display: flex; align-items: center; min-height: 58px; border-top: 2px solid #12382f2e; overflow-wrap: anywhere; }
+.there .lines div { border-color: #ffffff26; }
+.there mark { padding: 2px 8px; color: var(--pine); background: var(--mint); border-radius: 5px; }
+.border p { margin-top: 24px; font-size: 16.5px; }
 
-/* MCP 原理图 */
-.flow { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 0; margin-top: 8px; }
-.node { padding: 22px; border: 1px solid var(--wire-hi); background: var(--deck); clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut))); }
-.node .label { font-family: var(--font-mono); font-size: 12px; letter-spacing: 0.12em; color: var(--dim); }
-.node h4 { margin: 4px 0 14px; font-size: 20px; }
-.node ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-family: var(--font-mono); font-size: 13px; }
-.node li { padding: 7px 10px; background: var(--void); border-left: 2px solid var(--cyan); }
-.node.local li { border-left-color: var(--magenta); }
-.pipe { position: relative; width: 140px; height: 2px; background: repeating-linear-gradient(90deg, var(--cyan) 0 10px, transparent 10px 18px); background-size: 18px 2px; animation: pipe 0.8s linear infinite; }
-.pipe span { position: absolute; left: 50%; top: -30px; transform: translateX(-50%); white-space: nowrap; font-family: var(--font-mono); font-size: 11.5px; color: var(--cyan); text-shadow: 0 0 8px rgb(45 226 255 / 0.6); }
-.pipe::after { content: ""; position: absolute; right: -2px; top: -5px; border: 6px solid transparent; border-left: 8px solid var(--cyan); border-right: 0; }
-@keyframes pipe { to { background-position: 18px 0; } }
-@media (max-width: 760px) {
-  .flow { grid-template-columns: 1fr; gap: 18px; }
-  .pipe { width: 2px; height: 60px; margin: 0 auto; background: repeating-linear-gradient(180deg, var(--cyan) 0 10px, transparent 10px 18px); background-size: 2px 18px; animation-name: pipe-v; }
-  .pipe span { top: 50%; left: 14px; transform: translateY(-50%); }
-  .pipe::after { right: auto; left: -5px; top: auto; bottom: -2px; border: 6px solid transparent; border-top: 8px solid var(--cyan); border-bottom: 0; }
-}
-@keyframes pipe-v { to { background-position: 0 18px; } }
+/* 应用窗口 */
+.room { background: var(--mint); }
+.tabs { display: flex; gap: 8px; margin-top: 32px; }
+.tabs button { padding: 10px 22px; font-weight: 700; background: none; border: 0; border-radius: 10px 10px 0 0; }
+.tabs button:hover { background: var(--mint-2); }
+.tabs [aria-selected=true], .tabs [aria-selected=true]:hover { color: #f0eee6; background: #262624; }
+.app { height: 410px; overflow: hidden; color: #dedcd2; background: #262624; border-radius: 0 14px 14px 14px; font-size: 15px; }
+.pane { height: 100%; }
+.chat { display: flex; flex-direction: column; gap: 15px; max-width: 760px; margin: 0 auto; padding: 28px 24px 24px; }
+.chat .me { align-self: flex-end; max-width: 82%; padding: 9px 15px; background: #3c3b38; border-radius: 14px; }
+.chat .step { color: #a09e95; }
+.chat .files { padding: 10px 15px; border: 1px solid #4a4944; border-radius: 10px; font: 13.5px/1.8 var(--mono); }
+.files div { display: flex; gap: 12px; } .files span:first-child { margin-right: auto; }
+.plus { color: #8fb573; } .minus { color: #e5776d; }
+.chat .box { display: flex; justify-content: space-between; margin-top: auto; padding: 12px 16px; color: #a09e95; background: #30302e; border: 1px solid #55534d; border-radius: 14px; }
+.shell { display: grid; grid-template-columns: 1.5fr 1fr; }
+.shell pre { margin: 0; padding: 24px; font: 14px/1.85 var(--mono); white-space: pre-wrap; overflow: hidden; }
+.shell pre + pre { border-left: 1px solid #4a4944; }
+.shell i { font-style: normal; color: #a09e95; } .shell b { font-weight: 400; color: #8fb573; }
+.vnc { position: relative; background: #3d6f7c; }
+.vnc .bar { height: 30px; padding: 0 14px; font-size: 13px; line-height: 30px; color: #eef3f1; background: #1c2f35; }
+.vnc .web { position: absolute; left: 12%; right: 12%; top: 62px; bottom: 34px; overflow: hidden; color: #24333a; background: #fff; border-radius: 8px; }
+.vnc .url { padding: 9px 16px; font: 13px var(--mono); background: #dfe6e8; }
+.vnc .page { padding: 20px 26px; }
+.vnc .page b { font-size: 20px; }
+.vnc .cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; }
+.vnc .cols span { height: 88px; padding: 10px 12px; font-size: 13.5px; background: #edf2f2; border-radius: 6px; }
+.under { margin-top: 20px; font-size: 17px; }
 
-/* 安全 */
-.modes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-@media (max-width: 820px) { .modes { grid-template-columns: repeat(2, 1fr); } }
-.mode { padding: 16px; border: 1px solid var(--wire); background: var(--deck); }
-.mode b { display: block; margin-bottom: 4px; font-size: 16px; }
-.mode span { font-size: 13.5px; color: var(--dim); }
-.mode.off b { color: var(--red); }
-.mode.confirm b { color: var(--amber); }
-.mode.list b { color: var(--cyan); }
-.mode.all b { color: var(--mint); }
-
-/* 隐私：本机原文与发给云端的对照 */
-.compare { margin-bottom: 18px; border: 1px solid var(--wire-hi); background: var(--deck); font-family: var(--font-mono); font-size: 13.5px; }
-.compare > div { display: grid; grid-template-columns: 1fr 1fr; }
-.compare > div + div { border-top: 1px solid var(--wire); }
-.compare span { padding: 10px 18px; min-width: 0; overflow-wrap: anywhere; }
-.compare span + span { border-left: 1px solid var(--wire); color: var(--mint); }
-.compare .head { font-size: 12px; letter-spacing: 0.08em; background: var(--void); }
-.compare .head span { color: var(--dim); }
-@media (max-width: 600px) { .compare { font-size: 11.5px; } .compare span { padding: 8px 10px; } }
-
-/* 步骤 */
-.steps { counter-reset: s; display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
-.steps li { counter-increment: s; position: relative; padding: 18px 20px 18px 74px; background: var(--deck); border: 1px solid var(--wire); }
-.steps li::before { content: "0" counter(s); position: absolute; left: 20px; top: 16px; font-family: var(--font-mono); font-size: 24px; font-weight: 600; color: var(--magenta); text-shadow: 0 0 12px rgb(255 61 154 / 0.5); }
-.steps b { display: block; font-size: 17px; margin-bottom: 2px; }
-.steps span { color: var(--dim); font-size: 14.5px; }
+/* 上手 */
+.start { display: grid; grid-template-columns: 1fr 1.5fr; gap: 36px 72px; }
+.start ol { list-style: none; counter-reset: n; }
+.start li { counter-increment: n; display: grid; grid-template-columns: 58px 1fr; padding: 20px 0; border-top: 2px solid var(--mint); }
+.start li:last-child { border-bottom: 2px solid var(--mint); }
+.start li::before { content: counter(n); grid-row: span 2; font-size: 38px; font-weight: 800; line-height: 1; color: var(--clay-btn); }
+.start li p { color: var(--soft); }
+.qa { columns: 2; column-gap: 72px; margin-top: 34px; }
+.qa div { break-inside: avoid; padding-bottom: 30px; }
+.qa p { margin-top: 5px; color: var(--soft); font-size: 16.5px; }
 
 /* 下载 */
-.download { text-align: center; }
-.dl-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 340px)); justify-content: center; gap: 18px; margin-top: 30px; }
-@media (max-width: 860px) { .dl-grid { grid-template-columns: minmax(0, 460px); } }
-.dl { display: block; padding: 26px 22px; text-align: left; color: var(--ink); background: var(--deck); border: 1px solid var(--wire-hi); clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, 0 100%); transition: border-color 0.2s, box-shadow 0.2s; }
-.dl:hover { text-shadow: none; border-color: var(--magenta); box-shadow: inset 0 0 30px rgb(255 61 154 / 0.12); }
-.dl .os { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; }
-.dl .os svg { width: 24px; height: 24px; fill: var(--cyan); }
-.dl .os small { font-size: 14px; font-weight: 500; color: var(--dim); }
-.dl .file { margin: 8px 0 10px; font-family: var(--font-mono); font-size: 12.5px; color: var(--cyan); word-break: break-all; }
-.dl .note { font-size: 13.5px; color: var(--dim); }
-.dl .go { display: inline-block; margin-top: 14px; font-family: var(--font-mono); font-size: 13px; color: var(--magenta); }
+.get { color: #e3f1ea; background: var(--pine); }
+.get ul { margin: 34px 0 0; padding: 0; list-style: none; }
+.get li a { display: grid; grid-template-columns: 1.1fr 1.7fr auto; align-items: center; gap: 6px 28px; padding: 22px 20px; margin-inline: -20px; text-decoration: none; border-top: 2px solid #ffffff26; }
+.get li a:hover { background: var(--pine-2); }
+.get b { font-size: clamp(21px, 2.3vw, 28px); line-height: 1.3; }
+.get li span { color: #b7d2c7; font-size: 16px; }
+.get li em { padding: 8px 20px; font-style: normal; font-weight: 700; color: var(--pine); background: var(--mint); border-radius: 8px; }
+.get .yours em { color: var(--pine); background: var(--butter); }
+.get .lead { color: #b7d2c7; }
+footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; margin-top: 84px; font-size: 15px; font-weight: 600; }
+footer a { text-decoration: none; } footer a:hover { text-decoration: underline; }
 
-footer { padding: 36px 0 48px; border-top: 1px solid var(--wire); font-size: 13.5px; color: var(--dim); }
-footer .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
-footer .grow { flex: 1; }
-
-.reveal { opacity: 0; transform: translateY(16px); transition: opacity 0.6s, transform 0.6s; }
-.reveal.in { opacity: 1; transform: none; }
+@media (max-width: 860px) {
+  .border, .start { grid-template-columns: 1fr; }
+  .border > div { padding: 56px 24px; }
+  .qa { columns: 1; }
+  .get li a { grid-template-columns: 1fr auto; }
+  .get li span { grid-column: 1; }
+  .get li em { grid-area: 1 / 2 / 3 / 3; }
+}
+@media (max-width: 720px) {
+  .wide { display: none; }
+  .wrap { width: calc(100% - 40px); }
+  .floor { width: calc(100% - 24px); }
+  .stage { height: 360px; margin-bottom: 172px; }
+  .crane { width: 80px; margin-left: -40px; }
+  .crane .bot { width: 80px; height: 70px; }
+  .things { grid-template-columns: repeat(3, 1fr); }
+  .things .extra { display: none; }
+  .things svg { width: 92px; }
+  /* 小屏放不下气泡，挪到桌子下面 */
+  .say { top: calc(100% + 14px); width: 100%; transform: none !important; }
+  .say::before { display: none; }
+  .route { grid-template-columns: 1fr; gap: 12px; }
+  .route ol { flex-direction: column; }
+  .route li { flex: none; padding: 0 0 14px 34px; }
+  .route li::before { top: 4px; }
+  .route li:not(:last-child)::after { left: 8px; right: auto; top: 24px; bottom: -4px; width: 4px; height: auto; }
+  .table th, .table td { padding: 13px 4px; font-size: 14px; }
+  .table thead small { display: none; }
+  .table thead th { font-size: 14px; }
+  .table td::before { display: none; }
+  .table code { font-size: 12.5px; }
+  .tabs button { padding: 9px 14px; }
+  .app { height: 440px; }
+  .shell { grid-template-columns: 1fr; }
+  .shell pre + pre { display: none; }
+  .vnc .web { left: 14px; right: 14px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; }
-  .reveal { opacity: 1; transform: none; }
-  .term .line { opacity: 1; }
+  html { scroll-behavior: auto; }
+  *, ::before, ::after { transition: none !important; }
 }
 </style>
 </head>
 <body>
-
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="robot" viewBox="0 -1 16 16">
-    <rect class="antenna" x="6" y="0" width="4" height="1" fill="#2de2ff"/>
-    <g fill="#ff3d9a">
-      <rect x="7" y="1" width="2" height="1"/><rect x="2" y="2" width="12" height="9"/>
-      <rect x="0" y="5" width="2" height="3"/><rect x="14" y="5" width="2" height="3"/>
-      <rect x="3" y="11" width="2" height="3"/><rect x="6" y="11" width="2" height="3"/>
-      <rect x="9" y="11" width="2" height="3"/><rect x="12" y="11" width="2" height="3"/>
-    </g>
-    <rect x="3" y="4" width="10" height="3" fill="#0a0817"/>
-    <rect class="eye" x="4" y="5" width="3" height="1" fill="#2de2ff"/>
-    <rect class="eye" x="9" y="5" width="3" height="1" fill="#2de2ff"/>
-    <rect x="4" y="8" width="3" height="1" fill="#ffc14d"/>
+  <symbol id="bot" viewBox="0 0 16 14">
+    <g fill="#d97757"><rect x="6" width="4" height="1.2" rx=".6"/><rect x="7.3" y=".6" width="1.4" height="2"/><rect x="2" y="2" width="12" height="9.4" rx="2"/><rect y="5" width="3" height="3" rx=".9"/><rect x="13" y="5" width="3" height="3" rx=".9"/><rect x="2.5" y="9" width="2" height="5" rx=".8"/><rect x="5.5" y="9" width="2" height="5" rx=".8"/><rect x="8.5" y="9" width="2" height="5" rx=".8"/><rect x="11.5" y="9" width="2" height="5" rx=".8"/></g>
+    <rect x="3.4" y="4" width="9.2" height="3.4" rx="1.4" fill="#262624"/>
+    <g fill="#f0eee6"><rect x="4.6" y="5.1" width="2.4" height="1.2" rx=".6"/><rect x="9" y="5.1" width="2.4" height="1.2" rx=".6"/></g>
   </symbol>
-  <symbol id="win" viewBox="0 0 24 24"><path d="M3 5.5 10.5 4.5v7H3zM11.5 4.3 21 3v8.5h-9.5zM3 12.5h7.5v7L3 18.5zM11.5 12.5H21V21l-9.5-1.3z"/></symbol>
-  <symbol id="apple" viewBox="0 0 24 24"><path d="M16.4 12.6c0-2.5 2-3.7 2.1-3.8-1.2-1.7-3-1.9-3.6-2-1.5-.2-3 .9-3.8.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.1 2.5-1.8 3.1-.5 7.6 1.3 10.1.8 1.2 1.8 2.6 3.1 2.5 1.2 0 1.7-.8 3.2-.8s1.9.8 3.2.8c1.3 0 2.2-1.2 3-2.4.9-1.4 1.3-2.7 1.3-2.8-.1 0-2.4-.9-2.4-4.1zM14 5.2c.7-.8 1.1-1.9 1-3-1 0-2.1.7-2.8 1.5-.6.7-1.2 1.8-1 2.9 1 .1 2.1-.6 2.8-1.4z"/></symbol>
-  <symbol id="gh" viewBox="0 0 24 24"><path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.9 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.2c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/></symbol>
+  <symbol id="logo" viewBox="0 0 20 20"><rect width="20" height="20" rx="4.6" fill="#2b2a28"/><use href="#bot" x="2" y="2.5" width="16" height="14"/></symbol>
 </svg>
 
-<nav class="nav">
-  <div class="wrap">
-    <a class="brand" href="#">
-      <svg class="logo" width="26" height="26" shape-rendering="crispEdges"><use href="#robot"/></svg>
-      cc-remote-station
-    </a>
-    <div class="nav-links">
-      <a href="#mcp">本机能力</a>
-      <a href="#security">权限</a>
-      <a href="#privacy">隐私</a>
-      <a href="#chat">对话</a>
-      <a href="#desktop">桌面</a>
-      <a href="#features">特性</a>
-      <a href="#start">上手</a>
-      <a href="#download">下载</a>
-      <a class="gh" href="https://github.com/simplifyOurLife/cc-remote-station">GitHub</a>
-    </div>
-  </div>
-</nav>
-
+<a class="skip" href="#main">跳到正文</a>
 <header class="hero">
-  <div class="wrap">
-    <span class="tag"><span class="dot"></span>OPEN SOURCE · MIT · WINDOWS / MACOS</span>
-    <h1><span class="glitch" data-text="cc-remote-station">cc-remote-station</span></h1>
-    <p class="lead"><span class="accent">让云端 Claude 操作你的电脑。</span><b>Claude Code</b> 跑在云主机上，照样能读写本机文件、执行命令、用剪贴板和你本机的 MCP——全程走 SSH，不用公网 IP，权限由你决定。</p>
-    <div class="cta">
-      <a class="btn" id="cta-main" href="https://github.com/simplifyOurLife/cc-remote-station/releases/latest">
-        <svg><use href="#win"/></svg><span id="cta-label">下载最新版</span>
-      </a>
-      <a class="btn ghost" href="https://github.com/simplifyOurLife/cc-remote-station">
-        <svg><use href="#gh"/></svg>在 GitHub 查看
-      </a>
-    </div>
-    <div class="meta"><span id="ver">最新版本读取中…</span><span>免费开源</span><span>内置在线升级</span></div>
+  <nav class="nav wrap" aria-label="主导航">
+    <a class="brand" href="#"><svg width="32" height="32" aria-hidden="true"><use href="#logo"/></svg>cc-remote-station</a>
+    <a class="wide" href="#control">权限</a>
+    <a class="wide" href="#privacy">隐私</a>
+    <a class="wide" href="#start">上手</a>
+    <a href="https://github.com/simplifyOurLife/cc-remote-station">GitHub</a>
+  </nav>
+  <div class="pitch wrap">
+    <h1>让云端 Claude Code 直接改你本地的文件</h1>
+    <p>不用 git 来回推拉，不用搞文件同步。<br class="wide">改完直接在你电脑上跑起来，报错它自己看、自己接着改。</p>
+    <div class="links"><a class="button" id="get" href="#download">下载最新版</a><span>免费开源，支持 Windows 和 macOS</span></div>
+  </div>
 
-    <div class="shot reveal">
-      <div class="window" role="img" aria-label="应用界面示意：左侧导航，右侧终端里云端 Claude Code 调用本机工具">
-        <div class="titlebar"><b>cc-remote-station</b><span class="sep">/</span>工作区<span class="sep">/</span>dev-box · 终端</div>
-        <div class="app">
-          <div class="rail">
-            <div>▣ 主机</div>
-            <div class="on">▤ 工作区 <span class="count">3</span></div>
-            <div>▦ MCP 工具箱</div>
-            <div>⚙ 设置</div>
-          </div>
-          <div class="pane">
-            <div class="tabs"><span class="on">dev-box · 终端</span><span>dev-box · 对话</span><span>gpu-01 · 终端</span></div>
-            <div class="term" id="term"></div>
-          </div>
+  <div class="stage" id="stage">
+    <div class="track" aria-hidden="true"></div>
+    <div class="desk" aria-hidden="true"></div>
+    <div class="floor" id="floor">
+      <div class="crane" id="crane" aria-hidden="true">
+        <div class="hook"></div>
+        <svg class="bot"><use href="#bot"/></svg>
+        <div class="arm" id="arm">
+          <svg class="claw" viewBox="0 0 68 46" fill="none" stroke="#12382f" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><g class="l"><path d="M34 6 10 18v14l9 9"/></g><g class="r"><path d="M34 6 58 18v14l-9 9"/></g><circle cx="34" cy="6" r="6" fill="#12382f" stroke="none"/></svg>
         </div>
       </div>
+      <div class="things" role="group" aria-label="你桌上的东西，点一个让 Claude 去够">
+        <button type="button" data-thing="paper" aria-pressed="false">
+          <svg viewBox="0 0 150 150" aria-hidden="true"><path d="M32 18h62l26 26v106H32z" fill="#fff"/><path d="M94 18v26h26z" fill="#b4d6c5"/><g stroke-width="7" stroke-linecap="round"><path d="M48 64h40M48 84h56M48 104h50M48 124h34" stroke="#b4d6c5"/><path class="after" d="M48 64h40M48 84h56M48 104h50M48 124h34" stroke="#d97757"/></g></svg>
+          <span>order.ts</span>
+        </button>
+        <button type="button" class="extra" data-thing="shot" aria-pressed="false">
+          <svg viewBox="0 0 150 150" aria-hidden="true"><path d="M118 150 98 60h-14l24 90z" fill="#0d2a23"/><rect x="12" y="40" width="126" height="92" rx="6" fill="#12382f"/><rect x="21" y="49" width="108" height="74" fill="#f4f9f6"/><g stroke-width="6" stroke-linecap="round" stroke="#b4d6c5"><path d="M32 63h44M32 77h66M32 105h52"/><path d="M32 91h58" stroke="#c2492d"/></g><rect class="after" x="26" y="83" width="98" height="16" rx="5" fill="none" stroke="#d97757" stroke-width="4"/></svg>
+          <span>报错截图.png</span>
+        </button>
+        <button type="button" data-thing="term" aria-pressed="false">
+          <svg viewBox="0 0 190 170" style="width:min(118%,186px)" aria-hidden="true"><path d="M78 138h34l8 32H70z" fill="#0d2a23"/><rect width="190" height="142" y="0" rx="12" fill="#12382f"/><rect x="11" y="11" width="168" height="116" rx="4" fill="#1d4c41"/><g fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path class="before" d="m28 34 9 8-9 8M48 50h20" stroke="#cfe6da"/><path class="after" d="M28 34h60M28 54h88M28 74h72M28 94h50" stroke="#8fd6a4"/><path class="after" d="m128 88 12 12 22-24" stroke="#f6ca5f" stroke-width="9"/></g></svg>
+          <span>终端</span>
+        </button>
+        <button type="button" class="extra" data-thing="clip" aria-pressed="false">
+          <svg viewBox="0 0 150 150" aria-hidden="true"><rect x="28" y="26" width="94" height="124" rx="8" fill="#8a5a3b"/><rect x="37" y="42" width="76" height="98" fill="#fff"/><rect x="54" y="14" width="42" height="24" rx="6" fill="#12382f"/><g class="after" stroke="#d97757" stroke-width="7" stroke-linecap="round"><path d="M50 64h48M50 84h38M50 104h44"/></g></svg>
+          <span>剪贴板</span>
+        </button>
+        <button type="button" data-thing="env" aria-pressed="false">
+          <svg viewBox="0 0 150 130" aria-hidden="true"><path d="M20 120h22v10H20zM108 120h22v10h-22z" fill="#0d2a23"/><rect x="8" y="14" width="134" height="110" rx="10" fill="#41635a"/><rect x="20" y="26" width="110" height="86" rx="5" fill="#5b8175"/><g class="before"><circle cx="75" cy="69" r="24" fill="#cfe6da"/><path d="M75 69V52M75 69l14 9M75 69l-14 9" stroke="#12382f" stroke-width="6" stroke-linecap="round"/></g><g class="after"><rect x="28" y="34" width="94" height="70" fill="#12382f"/><path d="M46 46h42l14 14v44H46z" fill="#fff"/><path d="M56 68h34M56 82h28" stroke="#d97757" stroke-width="6" stroke-linecap="round"/></g></svg>
+          <span>.env</span>
+        </button>
+      </div>
+      <div class="say" id="say" role="status"><p class="ask" id="ask">点桌上的一样东西</p><p class="reply" id="reply">我去够一下。</p><div class="yesno" id="yesno" hidden><button type="button" data-ok="">拒绝</button><button type="button" data-ok="1">允许一次</button></div></div>
     </div>
   </div>
 </header>
 
-<section id="mcp">
-  <div class="wrap">
-    <div class="kicker reveal">// how it works</div>
-    <h2 class="reveal">云端的 CC，用上你本机的能力</h2>
-    <p class="sub reveal">应用在本机起 MCP 服务，通过 SSH 反向端口转发映射到云主机的 127.0.0.1。不用公网 IP、不开防火墙，流量全部走你已有的 SSH 连接。</p>
-    <div class="flow reveal">
-      <div class="node">
-        <div class="label">CLOUD HOST</div>
-        <h4>云主机 · Claude Code</h4>
-        <ul>
-          <li>mcp → 127.0.0.1:47823</li>
-          <li>mcp → 127.0.0.1:7824</li>
-          <li>mcp → 127.0.0.1:7825</li>
-        </ul>
+<main id="main">
+  <section class="block why" id="why" style="padding-bottom: 0">
+    <div class="wrap">
+      <h2>以前每改一轮，都得绕一圈</h2>
+      <p class="lead">Claude Code 在云主机上，代码、服务和测试环境在你电脑上，它够不着。要么用 git 推来拉去，要么搞文件同步。</p>
+      <div class="routes">
+        <div class="route"><div><h3>用 git 中转</h3><p>没写完也得先提交</p></div><ol><li>云端改代码</li><li>提交</li><li>推送</li><li>本地拉取</li><li>你来跑测试</li><li>报错贴回去</li></ol></div>
+        <div class="route"><div><h3>搞文件同步</h3><p>两边都改就冲突</p></div><ol><li>云端改代码</li><li>等同步</li><li>你来跑测试</li><li>报错贴回去</li></ol></div>
+        <div class="route ours"><div><h3>cc-remote-station</h3><p>只有你本地这一份</p></div><ol><li>改你本地的文件</li><li>在本机跑测试</li></ol></div>
       </div>
-      <div class="pipe"><span>SSH -R 反向转发</span></div>
-      <div class="node local">
-        <div class="label">YOUR MACHINE</div>
-        <h4>你的电脑 · cc-remote-station</h4>
-        <ul>
-          <li>内置能力：文件 / 命令 / 剪贴板</li>
-          <li>本机 stdio MCP（自动桥接成 HTTP）</li>
-          <li>本机或局域网的 HTTP MCP</li>
-        </ul>
+      <p class="more">测试没过，它自己看到报错，接着改。命令就在你电脑上跑，所以只有本机连得上的数据库和内网服务，也照样能用。</p>
+    </div>
+  </section>
+
+  <section class="block" id="control">
+    <div class="wrap">
+      <h2>爪子能伸多远，你来定</h2>
+      <p class="lead">执行本机命令分四档，默认不允许，每台云主机可以单独设。同样四条命令，在每一档会这样处理：</p>
+      <table class="table">
+        <thead><tr><td style="border:0"></td><th scope="col">不允许<small>默认</small></th><th scope="col">每条确认</th><th scope="col">白名单</th><th scope="col">全部放行</th></tr></thead>
+        <tbody>
+          <tr><th scope="row"><code>git status</code></th><td class="no">拒绝</td><td class="ask-me">问你</td><td class="run">执行</td><td class="run">执行</td></tr>
+          <tr><th scope="row"><code>npm test</code></th><td class="no">拒绝</td><td class="ask-me">问你</td><td class="ask-me">问你</td><td class="run">执行</td></tr>
+          <tr><th scope="row"><code>git log &gt; log.txt</code></th><td class="no">拒绝</td><td class="ask-me">问你</td><td class="ask-me">问你</td><td class="run">执行</td></tr>
+          <tr><th scope="row"><code>del /s build</code></th><td class="no">拒绝</td><td class="ask-me">问你</td><td class="ask-me">问你</td><td class="run">执行</td></tr>
+        </tbody>
+      </table>
+      <p>「问你」就是在你桌面上弹窗，60 秒没人理按拒绝处理。git log 在默认白名单里，但带了重定向，所以照样要问。文件只能碰你勾选的目录，改动和删除之前会先备份。</p>
+    </div>
+  </section>
+
+  <section class="border" id="privacy" aria-label="隐私">
+    <div class="here">
+      <h2>你电脑上是这样</h2>
+      <div class="lines"><div>D:\work\shop\src\order.ts</div><div>DESKTOP-8F2K\zhangsan</div><div>192.168.1.23</div></div>
+      <p>读 .env、私钥这类文件要你先同意。名字里带 TOKEN、PASSWORD 的环境变量，云端执行的命令拿不到。</p>
+    </div>
+    <div class="there">
+      <h2>云端看到的是这样</h2>
+      <div class="lines"><div><span><mark>[shop]</mark>\src\order.ts</span></div><div><span><mark>[&#64;pc]</mark>\<mark>[&#64;user]</mark></span></div><div><span><mark>[&#64;ip]</mark></span></div></div>
+      <p>它把代号传回来，本机会自动换成真实值，不影响干活。图片发出前，也会去掉拍摄时间和 GPS 定位。</p>
+    </div>
+  </section>
+
+  <section class="block room" id="room">
+    <div class="wrap">
+      <h2>和云主机打交道，开这一个窗口就够</h2>
+      <div class="tabs" role="tablist" aria-label="应用里的三种标签页">
+        <button type="button" role="tab" id="t-chat" aria-controls="p-chat" aria-selected="true">对话</button>
+        <button type="button" role="tab" id="t-shell" aria-controls="p-shell" aria-selected="false" tabindex="-1">终端</button>
+        <button type="button" role="tab" id="t-vnc" aria-controls="p-vnc" aria-selected="false" tabindex="-1">远程桌面</button>
+      </div>
+      <div class="app">
+        <div class="pane chat" role="tabpanel" id="p-chat" aria-labelledby="t-chat">
+          <p class="me">按桌面上的需求.md 给我本地的 shop 项目加订单导出接口，改完跑测试</p>
+          <p class="step">读取了 1 个本机文件，修改了 2 个本机文件，执行了 1 条本机命令</p>
+          <p>导出接口加好了，支持按日期筛选。你电脑上的 42 个测试全部通过。</p>
+          <div class="files"><div><span>src/order.ts</span><span class="plus">+24</span><span class="minus">-7</span></div><div><span>src/order.test.ts</span><span class="plus">+31</span><span class="minus">-0</span></div></div>
+          <div class="box"><span>继续说点什么</span></div>
+        </div>
+        <div class="pane shell" role="tabpanel" id="p-shell" aria-labelledby="t-shell" hidden>
+<pre>dev@dev-box:~/shop$ claude
+
+> 看看测试为什么变慢了
+
+<b>●</b> 执行 npm test
+  <i>42 passed，用时 38 秒</i>
+
+每个用例都在重新连数据库。
+改成共用一个连接，大约能降到 9 秒，要改吗？
+
+> </pre>
+<pre>dev@dev-box:~/shop$ npm run dev
+
+<b>ready</b> in 412 ms
+<i>Local  http://localhost:5173</i>
+
+<i>10:42:07</i> page reload
+<i>10:42:31</i> hmr update
+  src/order.ts</pre>
+        </div>
+        <div class="pane vnc" role="tabpanel" id="p-vnc" aria-labelledby="t-vnc" hidden>
+          <div class="bar">dev-box 的桌面</div>
+          <div class="web"><div class="url">localhost:5173/orders</div><div class="page"><b>订单</b><div class="cols"><span>今日订单</span><span>待发货</span><span>退款中</span></div></div></div>
+        </div>
+      </div>
+      <p class="under" id="under"></p>
+    </div>
+  </section>
+
+  <section class="block" id="start">
+    <div class="wrap start">
+      <div><h2>四步接上</h2><p class="lead">云主机能用 SSH 登录就行。你的电脑不用公网 IP，也不用开端口。</p></div>
+      <ol>
+        <li><h3>添加主机</h3><p>填地址和用户名，或者从 <code>~/.ssh/config</code> 导入。</p></li>
+        <li><h3>检查环境</h3><p>看云主机有没有装好 Claude Code，缺什么就给出安装命令。</p></li>
+        <li><h3>定好权限</h3><p>勾选云端能访问的目录，再选命令执行的档位。</p></li>
+        <li><h3>打开转发</h3><p>开启端口转发，一键注册到云端 Claude Code，就能用了。</p></li>
+      </ol>
+    </div>
+    <div class="wrap" style="margin-top: clamp(64px, 7vw, 100px)">
+      <h2>可能想问</h2>
+      <div class="qa">
+        <div><h3>不用公网 IP，它怎么连到我的电脑？</h3><p>应用在你电脑上起一个 MCP 服务，再用 SSH 反向转发映射到云主机自己的 127.0.0.1，流量都在你原有的 SSH 连接里。</p></div>
+        <div><h3>放行的命令也受目录限制吗？</h3><p>不受。勾选的目录只管文件工具，命令是以你的身份在本机运行的，所以命令执行默认关着。</p></div>
+        <div><h3>我电脑上已有的 MCP 能用吗？</h3><p>能。本机命令启动的、本机 HTTP 的、局域网里的都可以一起转发，也能从 Claude Desktop、Cursor 的配置导入。</p></div>
+        <div><h3>要花钱吗？</h3><p>应用免费，代码以 MIT 许可证开源。云主机和能用 Claude Code 的账号需要你自己有。</p></div>
       </div>
     </div>
+  </section>
+</main>
+
+<section class="block get" style="padding-bottom: 32px" aria-labelledby="download">
+  <div class="wrap">
+    <h2 id="download">下载</h2>
+    <p class="lead"><span id="ver"></span>装一次就好，之后的新版本会在应用里提示升级。</p>
+    <ul>
+      <li><a id="dl-win" href="https://github.com/simplifyOurLife/cc-remote-station/releases/latest"><b>Windows 10 / 11</b><span>没有代码签名。系统拦截时点「更多信息」，再点「仍要运行」。</span><em>下载</em></a></li>
+      <li><a id="dl-mac-arm" href="https://github.com/simplifyOurLife/cc-remote-station/releases/latest"><b>Mac，Apple 芯片</b><span>macOS 11 及以上。没有公证，首次打开请右键点应用，再选「打开」。</span><em>下载</em></a></li>
+      <li><a id="dl-mac-intel" href="https://github.com/simplifyOurLife/cc-remote-station/releases/latest"><b>Mac，Intel 芯片</b><span>首次打开方式同上。不确定是哪种芯片，看苹果菜单里的「关于本机」。</span><em>下载</em></a></li>
+    </ul>
+    <footer>
+      <a class="brand" href="#"><svg width="28" height="28" aria-hidden="true"><use href="#logo"/></svg>cc-remote-station</a>
+      <a href="https://github.com/simplifyOurLife/cc-remote-station/releases">更新日志</a>
+      <a href="https://github.com/simplifyOurLife/cc-remote-station/issues">反馈问题</a>
+      <a href="https://github.com/simplifyOurLife/cc-remote-station/blob/main/LICENSE.txt">MIT 许可证</a>
+      <a href="https://github.com/simplifyOurLife/cc-remote-station">GitHub</a>
+    </footer>
   </div>
 </section>
-
-<section id="security">
-  <div class="wrap">
-    <div class="kicker reveal">// command control</div>
-    <h2 class="reveal">本机命令，你说了算</h2>
-    <p class="sub reveal">云端想在你电脑上跑命令？按风险选一档，还能按主机单独设置。链式、重定向等可疑写法一律弹窗确认，60 秒没人理就拒绝。</p>
-    <div class="modes reveal">
-      <div class="mode off"><b>不允许</b><span>默认。云端完全不能执行本机命令</span></div>
-      <div class="mode confirm"><b>每条确认</b><span>每一条都在桌面弹窗问你</span></div>
-      <div class="mode list"><b>白名单</b><span>命中规则直接跑，其余弹窗；「总是允许」自动加规则</span></div>
-      <div class="mode all"><b>全部放行</b><span>完全信任这台主机时使用</span></div>
-    </div>
-  </div>
-</section>
-
-<section id="privacy">
-  <div class="wrap">
-    <div class="kicker reveal">// privacy gateway</div>
-    <h2 class="reveal">发给云端之前，先在本机脱敏</h2>
-    <p class="sub reveal">内置能力返回的结果都先过隐私网关，云端 Claude 看到的是代号；它传回代号时，本机自动换回真实值，不影响干活。默认开启，每一项都能单独关。</p>
-    <div class="compare reveal">
-      <div class="head"><span>你电脑上</span><span>发给云端</span></div>
-      <div><span>D:\work\shop\src\a.ts</span><span>[shop]\src\a.ts</span></div>
-      <div><span>DESKTOP-8F2K\zhangsan</span><span>[@pc]\[@user]</span></div>
-      <div><span>IPv4 192.168.1.23</span><span>IPv4 [@ip]</span></div>
-    </div>
-    <div class="grid">
-      <div class="card amb reveal"><div class="ico">◈</div><h3>敏感文件先问你</h3><p>读 .env、私钥这类文件前在本机弹窗确认，规则可以自己加。</p></div>
-      <div class="card amb reveal"><div class="ico">⊘</div><h3>令牌不外带</h3><p>云端执行的命令拿不到名字里带 TOKEN、PASSWORD、API_KEY 这类的环境变量。</p></div>
-      <div class="card amb reveal"><div class="ico">▨</div><h3>图片去元数据</h3><p>看图前去掉拍摄时间、设备型号和 GPS 定位。</p></div>
-    </div>
-  </div>
-</section>
-
-<section id="chat">
-  <div class="wrap">
-    <div class="kicker reveal">// chat</div>
-    <h2 class="reveal">不只是终端，还有图形对话</h2>
-    <p class="sub reveal">聊天界面直连云端 Claude Code：Markdown 渲染、工具调用卡片、权限审批、历史会话续聊，文件拖进来或粘贴就上传。</p>
-    <div class="grid">
-      <div class="card reveal"><div class="ico">❖</div><h3>子代理看得见</h3><p>实时显示调用次数和用时，点开看它做的每一步，后台运行的也能看。</p></div>
-      <div class="card reveal"><div class="ico">↪</div><h3>插话与排队</h3><p>回答到一半可以直接插话，不打断；也可以先排着队，答完按顺序发。</p></div>
-      <div class="card reveal"><div class="ico">❝</div><h3>引用追问</h3><p>选中对话或文件里的几行，带着路径和行号去追问。</p></div>
-      <div class="card mag reveal"><div class="ico">±</div><h3>本轮改动审查</h3><p>每轮回复下面列出改过的文件，逐个看改动、按行写意见，整理好发回给 Claude。</p></div>
-      <div class="card mag reveal"><div class="ico">▧</div><h3>文件预览</h3><p>点对话里的文件路径，右侧直接打开云主机上的文件，带行号和语法高亮。</p></div>
-      <div class="card mag reveal"><div class="ico">%</div><h3>额度心里有数</h3><p>5 小时 / 7 天额度一直显示；隔久了再聊会先提醒要多耗多少，额度恢复后可以自动接着做。</p></div>
-    </div>
-  </div>
-</section>
-
-<section id="desktop">
-  <div class="wrap">
-    <div class="kicker reveal">// remote desktop</div>
-    <h2 class="reveal">云主机的桌面，也在标签页里</h2>
-    <p class="sub reveal">要在云主机上开浏览器、看网页效果，或者用只有图形界面的工具？直接在标签页里打开它的桌面，不用另装 VNC 客户端。</p>
-    <div class="grid">
-      <div class="card reveal"><div class="ico">⊞</div><h3>不开端口</h3><p>桌面只监听云主机本机，画面走 SSH 加密通道；密码自动生成，存在系统凭据里。</p></div>
-      <div class="card reveal"><div class="ico">↓</div><h3>没装也能带你装</h3><p>自动检测环境，按提示装好桌面和中文字体。自动安装支持 Ubuntu / Debian。</p></div>
-      <div class="card reveal"><div class="ico">⤢</div><h3>跟随窗口</h3><p>分辨率随窗口大小调整，不留黑边，也能全屏。关标签只是断开，桌面里的程序继续跑。</p></div>
-    </div>
-  </div>
-</section>
-
-<section id="features">
-  <div class="wrap">
-    <div class="kicker reveal">// features</div>
-    <h2 class="reveal">为「把 CC 放在云上」而生</h2>
-    <p class="sub reveal">云主机网络稳、机器强、合上笔记本任务也不断。碰不到本机的问题解决了，SSH 发黏、会话到处散落也一并管了。</p>
-    <div class="grid">
-      <div class="card mag reveal"><div class="ico">◆</div><h3>17 个内置能力</h3><p>文件读写搜索、看图、执行命令、剪贴板、桌面通知、打开文件，每个都能单独开关。</p></div>
-      <div class="card amb reveal"><div class="ico">◇</div><h3>改动可恢复</h3><p>写入、修改、删除前自动备份，删除或移动文件弹通知，每次调用都留记录。</p></div>
-      <div class="card mag reveal"><div class="ico">▦</div><h3>共享其他 MCP</h3><p>把你本机或局域网已有的 MCP 服务一起转发给云端，可从 Claude Desktop / Cursor 一键导入。</p></div>
-      <div class="card reveal"><div class="ico">⇄</div><h3>跳板机与代理</h3><p>支持跳板机，也能给主机单独设 SOCKS5 或 HTTP 代理；端口转发断了自动恢复。</p></div>
-      <div class="card reveal"><div class="ico">▤</div><h3>多标签 · tmux 接回</h3><p>每台主机同时开多个终端和对话，可分屏；断网、重启后云端会话还在，点一下接回去。</p></div>
-      <div class="card reveal"><div class="ico">⚡</div><h3>预测回显</h3><p>高延迟线路下按键立即上屏，不用等服务端回显，打字不再发黏。</p></div>
-    </div>
-  </div>
-</section>
-
-<section id="start">
-  <div class="wrap">
-    <div class="kicker reveal">// quick start</div>
-    <h2 class="reveal">三分钟上手</h2>
-    <ol class="steps">
-      <li class="reveal"><b>添加主机</b><span>填地址和用户名，密码 / 密钥 / ssh-agent 都支持；也能从 <code>~/.ssh/config</code> 一键导入（含跳板机）。</span></li>
-      <li class="reveal"><b>检查环境</b><span>启动台一键检查云主机有没有 Claude Code、登录了没有、装没装 tmux，缺什么给什么命令。</span></li>
-      <li class="reveal"><b>接上本机能力</b><span>在「MCP 工具箱 → 权限」勾选允许访问的目录，主机上开启转发并一键注册。</span></li>
-      <li class="reveal"><b>试一句</b><span>双击主机开终端或开一个图形对话，对云端 Claude 说「读一下我桌面上的 notes.md」。</span></li>
-    </ol>
-  </div>
-</section>
-
-<section id="download" class="download">
-  <div class="wrap">
-    <div class="kicker reveal">// download</div>
-    <h2 class="reveal">下载 cc-remote-station</h2>
-    <p class="sub reveal" style="margin: 0 auto">安装一次，之后的新版本会在应用内提示升级。</p>
-    <div class="dl-grid">
-      <a class="dl reveal" id="dl-win" href="https://github.com/simplifyOurLife/cc-remote-station/releases/latest">
-        <div class="os"><svg><use href="#win"/></svg>Windows</div>
-        <div class="file" id="file-win">x64-setup.exe</div>
-        <div class="note">Windows 10 / 11。未做代码签名，SmartScreen 提示时点「更多信息 → 仍要运行」。</div>
-        <span class="go">→ 下载安装包</span>
-      </a>
-      <a class="dl reveal" id="dl-mac-arm" href="https://github.com/simplifyOurLife/cc-remote-station/releases">
-        <div class="os"><svg><use href="#apple"/></svg>macOS <small>Apple 芯片</small></div>
-        <div class="file" id="file-mac-arm">aarch64.dmg</div>
-        <div class="note">macOS 11+，M 系列芯片。未公证，首次打开请右键 → 打开。</div>
-        <span class="go">→ 下载安装包</span>
-      </a>
-      <a class="dl reveal" id="dl-mac-intel" href="https://github.com/simplifyOurLife/cc-remote-station/releases">
-        <div class="os"><svg><use href="#apple"/></svg>macOS <small>Intel</small></div>
-        <div class="file" id="file-mac-intel">x64.dmg</div>
-        <div class="note">macOS 11+，Intel 芯片。不确定是哪种，点苹果菜单 →「关于本机」查看。</div>
-        <span class="go">→ 下载安装包</span>
-      </a>
-    </div>
-  </div>
-</section>
-
-<footer>
-  <div class="wrap">
-    <svg class="logo" width="22" height="22" shape-rendering="crispEdges"><use href="#robot"/></svg>
-    <span>cc-remote-station · <a href="https://github.com/simplifyOurLife/cc-remote-station/blob/main/LICENSE.txt">MIT License</a> © 2026 qiyifeng</span>
-    <span class="grow"></span>
-    <a href="https://github.com/simplifyOurLife/cc-remote-station">GitHub</a>
-    <a href="https://github.com/simplifyOurLife/cc-remote-station/releases">更新日志</a>
-    <a href="https://github.com/simplifyOurLife/cc-remote-station/issues">反馈问题</a>
-  </div>
-</footer>
 
 <script>
-// 终端示意：逐行打出一段云端 CC 调用本机工具的过程
-const lines = [
-  ['<span class="p">dev@dev-box</span>:<span class="c">~/project</span>$ claude', 300],
-  ['<span class="d">── Claude Code · MCP: cc-remote-station ✓ · figma ✓ · postgres ✓</span>', 500],
-  ['', 200],
-  ['<span class="p">&gt;</span> 把我桌面上的 需求.md 读一下，照着改接口，改完在本机跑一下测试', 900],
-  ['', 200],
-  ['<span class="c">●</span> cc-remote-station · <span class="c">read_file</span> <span class="d">C:\\Users\\me\\Desktop\\需求.md</span>', 700],
-  ['  <span class="m">⎿  读取 86 行</span>', 400],
-  ['<span class="c">●</span> Edit <span class="d">src/api/order.ts</span>  <span class="m">+24</span> <span class="a">-7</span>', 800],
-  ['<span class="c">●</span> cc-remote-station · <span class="c">run_command</span> <span class="d">npm test</span>', 600],
-  ['  <span class="a">◆ 等待你在本机确认…</span>  <span class="m">✓ 已允许一次</span>', 1100],
-  ['  <span class="m">⎿  Tests: 42 passed, 42 total</span>', 500],
-  ['', 200],
-  ['接口已按需求文档改好，本机测试全部通过。', 400],
-];
-const term = document.getElementById("term");
-const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-let started = false;
-function play() {
-  if (started) return;
-  started = true;
-  let t = 0;
-  lines.forEach(([html, delay]) => {
-    t += reduce ? 0 : delay;
-    setTimeout(() => {
-      const div = document.createElement("div");
-      div.className = "line";
-      div.innerHTML = html || "&nbsp;";
-      term.querySelector(".cursor")?.remove();
-      term.appendChild(div);
-      const cur = document.createElement("span");
-      cur.className = "cursor";
-      div.appendChild(cur);
-    }, t);
-  });
-}
+const $ = (q, from = document) => from.querySelector(q);
+const $$ = (q, from = document) => [...from.querySelectorAll(q)];
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, still ? 0 : ms));
 
-// 滚动渐显；示意窗口进入视口才开始打字
-const io = new IntersectionObserver((entries) => {
-  for (const e of entries) {
-    if (!e.isIntersecting) continue;
-    e.target.classList.add("in");
-    if (e.target.classList.contains("shot")) play();
-    io.unobserve(e.target);
+/* ---------- 抓娃娃机 ---------- */
+const things = {
+  paper: { ask: "给订单加个导出接口", done: "改好了，就改在你本地的 order.ts 里，改之前备份过。" },
+  shot: { ask: "看看这张截图哪里报错", done: "第 12 行少了一个右括号。" },
+  term: { ask: "跑一下测试", wait: "要在你电脑上执行 npm test，可以吗？", done: "42 个测试全部通过。", no: "好，没有执行。" },
+  clip: { ask: "把结论复制到我的剪贴板", done: "复制好了，直接粘贴就行。" },
+  env: { ask: "看看 .env 里配了什么", wait: "这是受保护的文件，可以读吗？", done: "读到了，一共 4 项配置。", no: "好，没有读。告诉我变量名也行。" },
+};
+const floor = $("#floor"), crane = $("#crane"), arm = $("#arm"), say = $("#say");
+const buttons = $$("[data-thing]");
+let current = buttons[0], turn = 0, answer;
+
+function moveTo(button) {
+  const base = floor.getBoundingClientRect(), box = button.getBoundingClientRect();
+  const x = box.left + box.width / 2 - base.left;
+  crane.style.transform = `translateX(${x}px)`;
+  // 气泡放在机器人空的那一边
+  const flip = x + 70 + say.offsetWidth > base.width;
+  say.classList.toggle("flip", flip);
+  say.style.transform = `translateX(${flip ? x - 70 - say.offsetWidth : x + 70}px)`;
+}
+// part：伸到目标的几成
+function reach(part) {
+  const top = $("svg", current).getBoundingClientRect().top;
+  // 爪子搭住物件上沿；显示器和爪子同色，只碰到边
+  const full = top - arm.getBoundingClientRect().top - (current.dataset.thing === "term" ? 43 : 22);
+  arm.style.height = Math.max(16, full * part) + "px";
+}
+function tell(ask, reply, asking = false) {
+  $("#ask").textContent = ask;
+  $("#reply").textContent = reply;
+  $("#yesno").hidden = !asking;
+}
+async function go(button) {
+  const mine = ++turn;
+  const thing = things[button.dataset.thing];
+  current = button;
+  buttons.forEach((b) => (b.setAttribute("aria-pressed", b === button), b.classList.remove("hot")));
+  crane.classList.remove("shut");
+  arm.style.height = "";
+  tell(thing.ask, "我去够一下。");
+  await sleep(250);
+  if (mine !== turn) return;
+  moveTo(button);
+  await sleep(800);
+  if (mine !== turn) return;
+  if (thing.wait) {
+    reach(0.45); // 停在半空等你点头
+    tell(thing.ask, thing.wait, true);
+    const ok = await new Promise((done) => (answer = done));
+    if (mine !== turn) return;
+    if (!ok) {
+      arm.style.height = "";
+      return tell(thing.ask, thing.no);
+    }
+    tell(thing.ask, "收到。");
   }
-}, { threshold: 0.15 });
-document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
-
-// 读取最新版本，把下载按钮直接指向安装包；读不到就保持指向发布页
-const isMac = /Mac/i.test(navigator.platform || navigator.userAgent);
-if (isMac) {
-  // 浏览器分不出 Mac 是哪种芯片，主按钮跳到下载区让用户自己选
-  document.querySelector("#cta-main use").setAttribute("href", "#apple");
-  document.getElementById("cta-main").href = "#download";
-  document.getElementById("cta-label").textContent = "下载 macOS 版";
+  reach(1);
+  await sleep(620);
+  if (mine !== turn) return;
+  crane.classList.add("shut");
+  await sleep(250);
+  if (mine !== turn) return;
+  button.classList.add("hot");
+  tell(thing.ask, thing.done);
 }
+buttons.forEach((b) => (b.onclick = () => go(b)));
+$$("[data-ok]").forEach((b) => (b.onclick = () => answer?.(!!b.dataset.ok)));
+moveTo(current);
+new ResizeObserver(() => {
+  moveTo(current);
+  if (current.classList.contains("hot")) reach(1);
+}).observe(floor);
+setTimeout(() => turn || go(current), 700); // 开场自己演示一次，之后等人点
+
+/* ---------- 应用窗口的标签 ---------- */
+const about = {
+  "t-chat": "文件拖进来就上传，回答到一半可以插话。每轮改了哪些文件，能逐个看、按行写意见。",
+  "t-shell": "多标签、随意分屏。云主机装了 tmux，断网重启后还能接回原来的会话。",
+  "t-vnc": "在云主机上开浏览器、看网页效果。画面走 SSH，不另开端口。",
+};
+const tabs = $$("[role=tab]");
+function pick(tab) {
+  tabs.forEach((t) => {
+    t.setAttribute("aria-selected", t === tab);
+    t.tabIndex = t === tab ? 0 : -1;
+    $("#" + t.getAttribute("aria-controls")).hidden = t !== tab;
+  });
+  $("#under").textContent = about[tab.id];
+}
+tabs.forEach((t, i) => {
+  t.onclick = () => pick(t);
+  t.onkeydown = (e) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!step) return;
+    const next = tabs[(i + step + tabs.length) % tabs.length];
+    pick(next);
+    next.focus();
+  };
+});
+pick(tabs[0]);
+
+/* ---------- 下载：直接指向最新安装包，读不到就留在发布页 ---------- */
+const platform = navigator.platform || navigator.userAgent;
+const isMac = /Mac/i.test(platform), isWin = /Win/i.test(platform);
+if (isWin) $("#dl-win").classList.add("yours");
+$("#get").textContent = isMac ? "下载 macOS 版" : isWin ? "下载 Windows 版" : "下载最新版";
 fetch("https://api.github.com/repos/simplifyOurLife/cc-remote-station/releases/latest")
   .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
   .then((rel) => {
-    document.getElementById("ver").textContent = `最新版本 ${rel.tag_name}`;
     const link = (id, suffix) => {
       const asset = rel.assets.find((a) => a.name.endsWith(suffix));
-      const card = document.getElementById(`dl-${id}`);
-      if (asset) card.href = asset.browser_download_url;
-      else card.querySelector(".go").textContent = "→ 这一版暂缺，查看其他版本";
-      document.getElementById(`file-${id}`).textContent = asset ? asset.name : `${rel.tag_name} 没有这个安装包`;
+      if (asset) $(id).href = asset.browser_download_url;
+      else $("em", $(id)).textContent = "看其他版本";
       return asset;
     };
-    const win = link("win", "_x64-setup.exe");
-    link("mac-arm", "_aarch64.dmg");
-    link("mac-intel", "_x64.dmg");
-    if (isMac) {
-      document.getElementById("cta-label").textContent = `下载 macOS 版 ${rel.tag_name}`;
-    } else if (win) {
-      document.getElementById("cta-main").href = win.browser_download_url;
-      document.getElementById("cta-label").textContent = `下载 Windows 版 ${rel.tag_name}`;
-    }
+    const win = link("#dl-win", "_x64-setup.exe");
+    link("#dl-mac-arm", "_aarch64.dmg");
+    link("#dl-mac-intel", "_x64.dmg");
+    // 浏览器分不出 Mac 是哪种芯片，留在下载区让用户选
+    if (isWin && win) $("#get").href = win.browser_download_url;
+    $("#ver").textContent = `当前版本 ${rel.tag_name}。`;
   })
-  .catch(() => {
-    document.getElementById("ver").textContent = "到 GitHub Releases 下载";
-  });
+  .catch(() => {});
 </script>
 </body>
 </html>
