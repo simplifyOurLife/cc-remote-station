@@ -1530,6 +1530,26 @@ fn ssh_prompt_answer(state: State<'_, AppState>, id: String, answers: Option<Vec
     state.prompter.answer(&id, answers);
 }
 
+/// 窗口（任务栏）和托盘图标跟随界面主题。macOS 的程序坞图标改不了，菜单栏是系统着色的单色图，都不用换
+#[tauri::command]
+fn theme_icon(app: AppHandle, theme: String) -> CmdResult<()> {
+    if cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    let (icon, tray_icon) = if theme == "neon" {
+        (tauri::include_image!("icons/neon.png"), tauri::include_image!("icons/tray.png"))
+    } else {
+        (tauri::include_image!("icons/minimal.png"), tauri::include_image!("icons/tray-minimal.png"))
+    };
+    if let Some(w) = app.get_webview_window("main") {
+        w.set_icon(icon)?;
+    }
+    if let Some(tray) = app.tray_by_id("main") {
+        tray.set_icon(Some(tray_icon))?;
+    }
+    Ok(())
+}
+
 /// 把主窗口从托盘里叫出来
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -1555,7 +1575,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(true);
     #[cfg(not(target_os = "macos"))]
     let tray = TrayIconBuilder::with_id("main")
-        .icon(tauri::include_image!("icons/tray.png"))
+        .icon(tauri::include_image!("icons/tray-minimal.png")) // 默认主题；界面加载后由 theme_icon 按设置换
         .show_menu_on_left_click(false);
     tray.tooltip("cc-remote-station")
         .menu(&menu)
@@ -1657,6 +1677,7 @@ pub fn run() {
         })
         .setup(|app| {
             setup_tray(app)?;
+            let _ = theme_icon(app.handle().clone(), "minimal".into()); // 换不了图标不影响启动
             let dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&dir)?;
             // 本机标识放本机专用目录（Windows 是 Local，不随漫游配置、目录重定向跑到别的电脑）
@@ -1739,6 +1760,7 @@ pub fn run() {
             tmux_sessions,
             tmux_kill,
             notify,
+            theme_icon,
             settings_get,
             settings_save,
             privacy_revoke,

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { api } from "./api";
 
 /** 界面主题：minimal 简约深色（默认）/ neon 霓虹；简约的样式见 styles/minimal.css */
 export type UiTheme = "minimal" | "neon";
@@ -21,6 +22,8 @@ export const getUiTheme = () => current;
 /** 渲染前先挂到 <html> 上，避免启动时闪一下另一套配色 */
 export function applyUiTheme() {
   document.documentElement.dataset.theme = current;
+  // 任务栏和托盘图标跟着换；换不了不影响界面
+  api.themeIcon(current).catch(() => {});
 }
 
 export function setUiTheme(theme: UiTheme) {

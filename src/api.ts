@@ -474,6 +474,8 @@ export const api = {
   /** 回答命令确认弹窗；always 时 rule 加进白名单 */
   commandConfirmAnswer: (id: string, decision: "once" | "always" | "deny", rule: string | null) =>
     invoke<void>("command_confirm_answer", { id, decision, rule }),
+  /** 窗口（任务栏）和托盘图标换成对应主题的 */
+  themeIcon: (theme: "minimal" | "neon") => invoke<void>("theme_icon", { theme }),
   notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
   /** 剪贴板有图片则上传到远端并返回路径，没有图片返回 null */
   terminalPasteImage: (id: string) => invoke<string | null>("terminal_paste_image", { id }),
